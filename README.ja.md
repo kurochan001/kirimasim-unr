@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md)
+[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
-[![次の段階は U0 の scan](https://img.shields.io/badge/next-U0%20scan-40556B)](docs/development-priorities.ja.md#開発の順序と依存関係)
-[![Python 3.12 以降（予定）](https://img.shields.io/badge/Python-3.12%2B%20planned-326487?logo=python&logoColor=white)](docs/spec.ja.md#2-開発段階)
+[![U0 の scan は実装済み](https://img.shields.io/badge/U0%20scan-implemented-40556B)](#u0-の-scan-を動かす)
+[![Python 3.12 以降](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
 kirimasim-unr は、シミュレーションで未達だったカバレッジ点を、到達例を作れるもの、到達不能を証明できたもの、まだ判断できないものに分けるための、提案中のツールです。RTL の不具合、テスト不足、過剰な仮定を見分けることを目的とします。
@@ -15,16 +15,52 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 
 ## 開発の状況
 
-仕様案 0.2 と、既存ツールで試せる小さな例を収録しています。`kirimasim-unr` コマンドは未実装です。現在の資料だけでカバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
+仕様案 0.2、既存ツールで試せる小さな例、U0 の `scan` コマンドを収録しています。`scan` はシミュレーション結果を読んで計画の点を分類するだけで、検証器は起動せず、レビュー候補は常に0件です。`analyze` はコマンドとして受け付けますが未実装で、成功を返しません。カバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
-| U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 次に着手 |
-| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | 未着手 |
+| U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 実装済み。確認記録から作った固定入力で試験済み。kirimasim 0.6.1 の実出力では未確認 |
+| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | 次に着手（U1a） |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | 未着手 |
 | U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | 未着手 |
 
 段階ごとの開始条件と順序は[開発の優先順位](docs/development-priorities.ja.md)にあります。
+
+## U0 の scan を動かす
+
+Python 3.12 以降が必要です。標準ライブラリ以外の依存はありません。
+
+```bash
+git clone https://github.com/kurochan001/kirimasim-unr.git
+cd kirimasim-unr
+./check.sh                       # 単体試験（S01〜S15）と例題の scan
+```
+
+`scan` は kirimasim が出力した結果ファイルとカバレッジファイルを読みます。例題を scan するには、先に [FSM の再現手順](docs/example/README.md)の手順1を kirimasim 0.6.1 で実行して `runs/example` を作り、次を実行します。
+
+```bash
+python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
+```
+
+`kirimasim-unr` コマンドとして入れる場合は仮想環境を使います。
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install .
+.venv/bin/kirimasim-unr scan docs/example/plan.json --out runs/scan-02
+```
+
+`--out` にはまだ存在しないディレクトリを指定します。`points.json`、`report.json`、`review-candidates.json` を書き、最後に `manifest.json` を書きます。`manifest.json` のない出力先は未完成です。計画の中のパスは計画ファイルの場所からの相対パスです。
+
+| 終了値 | 意味 |
+| --- | --- |
+| 0 | 選んだ点がすべて HIT か MISS |
+| 2 | 入力・計画・対応付けの誤り、または出力先が既にある |
+| 3 | 内部の失敗、または `analyze`（未実装） |
+| 4 | 試行が0回の点（NO_ATTEMPT）か、U0 の対象外の点（UNSUPPORTED）がある |
+| 130 | 割り込み |
+
+`runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
 
 ## 何を判断するか
 

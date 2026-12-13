@@ -2,13 +2,13 @@
 
 2026年12月13日 · Claude Code 向け
 
-**最初の作業は U0 の `scan` です。** [仕様書](docs/spec.ja.md) の第3・4節、[受け入れ試験](docs/acceptance.ja.md) の S01〜S15、[FSM の再現手順](docs/example/README.md) を読み、手元の既存ファイルから未達点を正しく取り出せる状態にしてください。初回は検証器やシミュレータ本体に手を入れず、このリポジトリ内で完結できます。
+**U0 の `scan` は実装しました（2026年12月13日）。** S01〜S15 は確認記録から作った固定入力で通っています。U0 で残っているのは、kirimasim 0.6.1 の実出力で例題の S01・S02 を確かめることです（[U0 の実装記録](#u0-の実装記録2026年12月13日)）。実装は[仕様書](docs/spec.ja.md) の第3・4節、[受け入れ試験](docs/acceptance.ja.md) の S01〜S15、[FSM の再現手順](docs/example/README.md) に沿っています。検証器やシミュレータ本体には手を入れていません。
 
 [開発の優先順位と背景](docs/development-priorities.ja.md) に沿って、独自版の機能拡張を待たずに進めます。段階は U0、U1a〜U1d、U2a〜U2c、U3〜U5 です。U0 の次は U1a で、`formal.backends` を `["informal"]` にした計画で到達例を再生してください。元の両方式の計画は U1b の比較試験に残します。U2 は調査の U2a から始めます。検証器側の機能と本体 P12 の計測機能は別リポジトリの作業で、求める内容は開発の優先順位の「他リポジトリへの要求」にあります。
 
 ## 現在地
 
-- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl です。UNR の実装、パッケージ、CI、実際の除外処理はまだありません。
+- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl と、U0 の `scan` を実装した Python パッケージ `kirimasim_unr` です。`analyze`（U1a 以降）、CI、実際の除外処理はまだありません。
 - 2026年12月13日に計画をレビューし、仕様を 0.2 にしました。変更の理由と確認した範囲は[レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)にあります。計画の例には `formal.inputs` が加わっています。
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
 - 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。文や分岐などは本体 P12 の計画段階です。既存の `points` は機能カバレッジの bin です。
@@ -37,14 +37,58 @@ python3 -m unittest discover -s tests -v
 python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
 ```
 
-- [ ] `kirimasim_unr/__main__.py` から CLI を呼び出し、`pyproject.toml` の `kirimasim-unr` と同じ入口を使えるようにする。未実装の `analyze` は成功を返さない。
-- [ ] `plan.py` で JSON の重複キー、必須欄、整数、ID、パスと同一対象の重複、`formal.inputs` を検査する。計画ファイルの位置とシミュレーションを実行した場所を分ける。
-- [ ] `coverage.py` で結果・診断・引数とカバレッジの対応を確認し、種類・完全階層名・行・列で照合する。ファイル番号だけの違いは警告にする。終了値とは別に `reports` の `error`、`fatal`、`assertion_failures` を検査する。`vacuous` を `successes` から引かない。
-- [ ] `report.py` で仕様の4つの JSON と終了値を実装する。処理途中の出力が完成品に見えないようにし、既存の出力先を保護する。
-- [ ] 実出力を参考に、個人パス・実行時間・秘密情報を含まない最小の固定入力をテスト用に作る。検証器のビルドなしで S01〜S15 が走るようにする。値は[再現例の確認記録](docs/example/README.md#確認記録)と照合できる。
-- [ ] 単体試験と例題の `scan` をまとめて実行するローカルの入口（共通試験と同じ `check.sh`）を用意する。CI の設定は U0 の範囲外とする。
-- [ ] 例題の実出力でも S01・S02 を実行する。未達2点と、既達1点・未達1点を確認する。U0 のレビュー候補は常に0件とする。
-- [ ] README に実際に動いた導入手順とコマンドを記載し、仕様との差分、試験結果、残課題をこのファイルに追記する。
+- [x] `kirimasim_unr/__main__.py` から CLI を呼び出し、`pyproject.toml` の `kirimasim-unr` と同じ入口を使えるようにする。未実装の `analyze` は成功を返さない。
+- [x] `plan.py` で JSON の重複キー、必須欄、整数、ID、パスと同一対象の重複、`formal.inputs` を検査する。計画ファイルの位置とシミュレーションを実行した場所を分ける。
+- [x] `coverage.py` で結果・診断・引数とカバレッジの対応を確認し、種類・完全階層名・行・列で照合する。ファイル番号だけの違いは警告にする。終了値とは別に `reports` の `error`、`fatal`、`assertion_failures` を検査する。`vacuous` を `successes` から引かない。
+- [x] `report.py` で仕様の4つの JSON と終了値を実装する。処理途中の出力が完成品に見えないようにし、既存の出力先を保護する。
+- [x] 実出力を参考に、個人パス・実行時間・秘密情報を含まない最小の固定入力をテスト用に作る。検証器のビルドなしで S01〜S15 が走るようにする。値は[再現例の確認記録](docs/example/README.md#確認記録)と照合できる。
+- [x] 単体試験と例題の `scan` をまとめて実行するローカルの入口（共通試験と同じ `check.sh`）を用意する。CI の設定は U0 の範囲外とする。
+- [ ] 例題の実出力でも S01・S02 を実行する。未達2点と、既達1点・未達1点を確認する。U0 のレビュー候補は常に0件とする。（未実施。`../kirimasim` に 0.6.1 のビルドがありませんでした。固定入力では確認済みです。`KIRIMASIM=… ./check.sh` で実行できます）
+- [x] README に実際に動いた導入手順とコマンドを記載し、仕様との差分、試験結果、残課題をこのファイルに追記する。
+
+## U0 の実装記録（2026年12月13日）
+
+### 構成
+
+| ファイル | 役割 |
+|---|---|
+| `kirimasim_unr/cli.py`、`__main__.py` | `scan` と `analyze` の入口。`analyze` は終了3で何も書かない |
+| `kirimasim_unr/plan.py` | 計画（IN-01）の検査。パスは計画ファイルの場所が基準 |
+| `kirimasim_unr/coverage.py` | 結果ファイルとカバレッジの検査（IN-02）、分類（IN-03）、照合（IN-04） |
+| `kirimasim_unr/keys.py` | 点・モデル・実行のキー（IN-04）。`model_key` に depth、timeout_s、backends を入れない |
+| `kirimasim_unr/report.py` | 4つの JSON、終了値（OUT-01、OUT-02）、出力先の保護と公開（CLI-01） |
+| `kirimasim_unr/jsonutil.py` | 重複キー・NaN を拒否する JSON 読み込み、整数の範囲検査、正準形と SHA-256 |
+| `tests/`、`check.sh` | S01〜S15 の試験、固定入力、例題の scan。説明は [tests/README.md](tests/README.md) |
+
+### 仕様に書かれていない点で実装が決めたこと
+
+仕様と実出力の形式（kirimasim `2772e55f` の `result.cpp`、`coverage_file.cpp`、`tools/merge_coverage.py`）、仕様と受け入れ試験の間に食い違いは見つかりませんでした。次の点は仕様の範囲内で実装が決めたもので、変えるときは試験も合わせて直します。
+
+1. 結果ファイルの `args` は IN-02.2 の基準形だけを受理します。`--state=4`（省略可）、`--top`、`--coverage`、`--result`、ソース、`+` で始まる刺激です。`--seed`、`-D`、`--fail-on-error` などそれ以外のオプションがある結果は、扱えない入力として終了2にします。
+2. `--result` が相対パスなら、その各要素と計画が指す結果ファイルのパスの末尾を照合して実行場所を復元します。`.` は無視し、`..` を含む場合は一意に決まらないので終了2です。`--result` が絶対パスなら、絶対パスで記録した他の引数だけを解決できます。
+3. 計画や入力の形式の誤り（終了2）では出力先を作りません。点ごとの問題（MAPPING_ERROR、NO_ATTEMPT、UNSUPPORTED）は4つの JSON をすべて書き、その終了値を返します。
+4. `report.json` の `unselected` は計画外の件数の合計（整数）で、内訳は `unselected_by_kind` に種類別に置きます。`scan_counts`（5分類）と `verdict_counts`（9判定）は0件の欄も出します。
+5. 理由と警告の名前は `NOT_FOUND`、`KIND_MISMATCH`、`DUPLICATE_NAME`、`SOURCE_MISMATCH`、`UNSUPPORTED_KIND`、`VACUOUS_SUCCESSES_ONLY`、`SOURCE_FILE_NUMBER_CHANGED`、`SOURCE_CHANGE_NOT_DETECTABLE` です。`SOURCE_CHANGE_NOT_DETECTABLE`（IN-02.5）は毎回 `report.json` に出します。
+6. 計画の `targets[].name` は `simulation.instance` と `label` をつないだ名前と一致しなければなりません。
+7. `--out` の親ディレクトリがなければ作ります。出力先そのものが既にあれば、ディレクトリでもファイルでも終了2で何も書きません。各ファイルは一時ファイルに書いてから名前を変え、`manifest.json` を最後に書きます。割り込まれた出力先は消さずに残し、`manifest.json` がないことで未完成と分かるようにします。
+8. `manifest.json` の `inputs[].path` は計画に書いたままのパスで、基準が計画ファイルの場所であることを `input_path_base` に記録します。
+
+### 試験結果
+
+`./check.sh` が Python 3.14.7 と 3.12.14 の両方で通りました。単体試験は48件で、そのうち `KIRIMASIM` が必要な3件は skip です。`pip install .` で入れた `kirimasim-unr` コマンドも動きました。
+
+| ID | 結果 |
+|---|---|
+| S01〜S15 | 固定入力で合格（試験名と内容は [tests/README.md](tests/README.md)） |
+| S01・S02（例題の実出力） | 未実施。`../kirimasim/build` の実行ファイルはどれも 0.4.0 以前で、カバレッジに `directives` を出しません。指示どおりビルドは試みていません |
+| S11（キーボードの Ctrl-C） | 自動試験は scan 自身が送る SIGINT で確かめています。キーボードからの手順は [tests/README.md](tests/README.md) にあり、外部から SIGINT を送って同じ結果を確かめました |
+
+### 残課題
+
+- kirimasim 0.6.1 の実出力で手順1と S01・S02 を確かめる。固定入力の `end.time`、`tool.slang`、`diagnostics` は再構成した値で、実出力との差は未確認です（UNR はこれらを読みません）。
+- bin や cross を計画で選ぶと UNSUPPORTED になりますが、その bin は計画外の件数（`unselected_by_kind.points`）にも数えます。U0 では bin を名前で照合しないためです。U5 で bin を扱うときに見直します。
+- 基準形の外のオプション（`--seed` など）を持つ結果を受け入れるかどうかは、U1 の基準再実行（IN-02.5）を設計するときに決めます。
+- U0 の完了後に kirima-meta のシリーズの表へ登録します（README の記載どおり）。
 
 ## U1 以降で注意すること
 

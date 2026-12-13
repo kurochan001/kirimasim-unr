@@ -2,11 +2,11 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md)
+[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md)
 
 [![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
-[![Next stage: U0 scan](https://img.shields.io/badge/next-U0%20scan-40556B)](docs/development-priorities.ja.md#開発の順序と依存関係)
-[![Python 3.12+ (planned)](https://img.shields.io/badge/Python-3.12%2B%20planned-326487?logo=python&logoColor=white)](docs/spec.ja.md#2-開発段階)
+[![U0 scan: implemented](https://img.shields.io/badge/U0%20scan-implemented-40556B)](#running-u0-scan)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
 kirimasim-unr is a proposed tool that sorts the coverage points a simulation did not hit into three groups: points that a stimulus can reach, points proven unreachable, and points that cannot be decided yet. It aims to tell RTL bugs, missing tests and overly strong assumptions apart.
@@ -15,16 +15,52 @@ For each point that was not hit, it will give an input sequence that reaches the
 
 ## Development status
 
-The repository holds draft specification 0.2 and a small example that runs with existing tools. The `kirimasim-unr` command is not implemented yet, and nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
+The repository holds draft specification 0.2, a small example that runs with existing tools, and the U0 `scan` command. `scan` only reads simulation results and classifies the planned points: it starts no checker, and it always writes zero review candidates. `analyze` is accepted but not implemented, and never returns success. Nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
 
 | Stage | Scope | Status |
 | --- | --- | --- |
-| U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Next |
-| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | Not started |
+| U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Implemented. Tested with fixed inputs built from the run record; not yet run on real kirimasim 0.6.1 output |
+| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | Next (U1a) |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | Not started |
 | U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |
 
 The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).
+
+## Running U0 scan
+
+Python 3.12 or later is required; there are no dependencies outside the standard library. Messages are in Japanese.
+
+```bash
+git clone https://github.com/kurochan001/kirimasim-unr.git
+cd kirimasim-unr
+./check.sh                       # unit tests (S01–S15) and a scan of the example
+```
+
+`scan` reads the result file and coverage file that kirimasim wrote. To scan the example, first run step 1 of the [FSM walkthrough](docs/example/README.md) with kirimasim 0.6.1 so that `runs/example` exists, then:
+
+```bash
+python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
+```
+
+To install the `kirimasim-unr` command instead, use a virtual environment:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install .
+.venv/bin/kirimasim-unr scan docs/example/plan.json --out runs/scan-02
+```
+
+`--out` must name a directory that does not exist yet. It receives `points.json`, `report.json`, `review-candidates.json` and, written last, `manifest.json`; an output directory without `manifest.json` is incomplete. Paths in the plan are relative to the plan file.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every selected point is HIT or MISS |
+| 2 | Input, plan or mapping error, or the output directory already exists |
+| 3 | Internal failure, or `analyze` (not implemented) |
+| 4 | A point had no attempts (NO_ATTEMPT) or is outside U0 (UNSUPPORTED) |
+| 130 | Interrupted |
+
+Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
 
 ## What it decides
 

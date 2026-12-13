@@ -1,14 +1,14 @@
 # kirimasim-unr 開発引き継ぎ
 
-2026年12月13日 · Claude Code 向け
+2026年12月14日 · Claude Code 向け
 
-**U0 の `scan` は完了しました（2026年12月13日）。** S01〜S15 は確認記録から作った固定入力で、例題の S01・S02 は kirimasim 0.6.1 の実出力でも通っています（[U0 の実装記録](#u0-の実装記録2026年12月13日)）。次は U1a です。実装は[仕様書](docs/spec.ja.md) の第3・4節、[受け入れ試験](docs/acceptance.ja.md) の S01〜S15、[FSM の再現手順](docs/example/README.md) に沿っています。検証器やシミュレータ本体には手を入れていません。
+**U1a の `analyze` は完了しました（2026年12月14日）。** フォークの追加 CLI で未達の点の到達例を探し、元の DUT のまま kirimasim で再生して確かめます。受け入れ試験の B01〜B04、B06、B08〜B16 は偽の検証器と偽のシミュレータで通り、例題と4つの変種では実際のフォーク（2e6dd928）と kirimasim 0.6.1（7576f3bf）でも通っています（[U1a の実装記録](#u1a-の実装記録2026年12月14日)）。U0 の `scan` は2026年12月13日に完了しています（[U0 の実装記録](#u0-の実装記録2026年12月13日)）。検証器やシミュレータ本体には手を入れていません。
 
-[開発の優先順位と背景](docs/development-priorities.ja.md) に沿って、独自版の機能拡張を待たずに進めます。段階は U0、U1a〜U1d、U2a〜U2c、U3〜U5 です。U0 の次は U1a で、`formal.backends` を `["informal"]` にした計画で到達例を再生してください。元の両方式の計画は U1b の比較試験に残します。U2 は調査の U2a から始めます。検証器側の機能と本体 P12 の計測機能は別リポジトリの作業で、求める内容は開発の優先順位の「他リポジトリへの要求」にあります。
+[開発の優先順位と背景](docs/development-priorities.ja.md) に沿って、独自版の機能拡張を待たずに進めます。段階は U0、U1a〜U1d、U2a〜U2c、U3〜U5 です。次は U1b で、独自版 kirimasim-formal-native を接続し、両方式の計画（[plan.json](docs/example/plan.json)）で B05・B07 を通します。U2 は調査の U2a から始めます。検証器側の機能と本体 P12 の計測機能は別リポジトリの作業で、求める内容は開発の優先順位の「他リポジトリへの要求」にあります。
 
 ## 現在地
 
-- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl と、U0 の `scan` を実装した Python パッケージ `kirimasim_unr` です。`analyze`（U1a 以降）、CI、実際の除外処理はまだありません。
+- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl と、U0 の `scan` と U1a の `analyze` を実装した Python パッケージ `kirimasim_unr` です。独自版との接続（U1b）、証明の検査（U2）、CI、実際の除外処理はまだありません。
 - 2026年12月13日に計画をレビューし、仕様を 0.2 にしました。変更の理由と確認した範囲は[レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)にあります。計画の例には `formal.inputs` が加わっています。
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
 - 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。文や分岐などは本体 P12 の計画段階です。既存の `points` は機能カバレッジの bin です。
@@ -90,6 +90,76 @@ python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
 - 選択した bin の照合の規則を U5 で決めます。それまでは計画外の件数に残り、警告 `UNSELECTED_MAY_INCLUDE_TARGET` が出ます。
 - U1 の基準再実行（IN-02.5）では、記録した `--seed` と `--fail-on-error` を引き継ぎます。それ以外のオプションをどこまで受理するかは、そのときに決めます。
 - U3 でコードカバレッジを扱うときは、新しい本体（7576f3bf 以降）がカバレッジに加える `code` の欄（`definitions=code-1`）の契約を確認します。U0 は `--code-coverage` を含む結果を終了2で拒否します。
+
+## U1a の実装記録（2026年12月14日）
+
+### 構成
+
+| ファイル | 役割 |
+|---|---|
+| `kirimasim_unr/analyze.py` | `analyze` の全体。`scan` の入力段階を共有し、未達の点の振り分け、検証器の起動、到達例の検査、判定と終了値の組み立て、証拠の配置 |
+| `kirimasim_unr/scan.py` | 入力段階 `prepare` と、点の行・シミュレーションの記録・manifest の共通部分を `analyze` と共有するように分けた |
+| `kirimasim_unr/informal.py` | フォークの `kirimasim-formal TOP DEPTH SOURCE.sv NEW_DIR` の起動と、`kirimasim-formal/1` の報告の検査（BMC-01）。仮定と cover の一覧の照合 |
+| `kirimasim_unr/replay.py` | 到達例の構造検査、再生用テストベンチの生成、2回の再生、状態の照合、到達時点の確認（BMC-02） |
+| `kirimasim_unr/vcd.py` | フォークの到達例と kirimasim の波形を読む最小限の VCD 読み取り |
+| `kirimasim_unr/screen.py` | DUT の文字列の保守的な検査（1サンプルの cover の形、単一クロック、失敗したアサーションのラベル）。疑わしければ断る |
+| `kirimasim_unr/baseline.py` | 基準再実行（`--rerun-baseline`、IN-02.5） |
+| `kirimasim_unr/procs.py` | 子プロセスの起動。新しいプロセスグループで動かし、時間切れや割り込みではグループごと止める |
+| `tests/test_u1_acceptance.py`、`tests/fakes/` | B 試験と偽の検証器・シミュレータ。説明は [tests/README.md](tests/README.md) |
+| `tests/test_example_informal.py`、`tests/fixtures/u1/` | 実際のフォークと kirimasim での試験（`FORK` と `KIRIMASIM` を指定したとき） |
+
+### 判定と理由
+
+| 判定 | 理由 | 終了値 | いつ |
+|---|---|---:|---|
+| `REACHABLE` | `WITNESS_REPLAYED` | 0 | 構造検査、再生、状態の照合、到達時点の確認がすべて通った |
+| `NOT_RUN` | `ALREADY_HIT` | 0 | 既達の点。検証器を起動しない |
+| `NOT_RUN` | `NO_ATTEMPT` | 4 | scan で試行0回 |
+| `INCONCLUSIVE` | `NO_WITNESS_WITHIN_BUDGET` | 4 | フォークが `INCONCLUSIVE`。深さまでの探索の完了と内部予算の打ち切りを区別できない |
+| `INCONCLUSIVE` | `TIMEOUT` | 4 | 計画の `timeout_s` で外から止めた |
+| `INCONCLUSIVE` | `WITNESS_NEEDS_INITIAL_STATE` | 4 | 再生の時点0で、到達例が0か1と置いた値が X・Z |
+| `UNSUPPORTED` | `FOUR_STATE_DIFFERENCE` | 4 | 時点1以降で、到達例が0か1と置いた値が X・Z |
+| `UNSUPPORTED` | `COVER_NOT_SINGLE_SAMPLE`、`CLOCK_NOT_SUPPORTED` | 4 | cover の形や DUT のクロックが U1 の範囲外。起動前に判定 |
+| `UNSUPPORTED` | `BACKEND_REJECTED_INPUT` | 4 | フォークが終了値2で報告を書かない（未解決モジュールなど） |
+| `UNSUPPORTED`、`MAPPING_ERROR` | scan の理由 | 4、2 | scan と同じ |
+| `MAPPING_ERROR` | `FORMAL_INPUTS_MISMATCH` | 2 | 計画の入力が到達例にない、幅が違う、再生で未接続ポートの警告、DUT にないポート |
+| `INCONSISTENT` | `LEGAL_PATHS_END` | 2 | フォークが `INCONSISTENT`。早い到達例は検査と再生をして残す |
+| `ERROR` | `BACKEND_FAILED`、`REPORT_MISSING`、`REPORT_INVALID`、`ASSUMPTIONS_MISMATCH`、`PROPERTY_INVENTORY_MISMATCH`、`INPUT_CHANGED`、`EVIDENCE_UNSAFE` | 3 | 検証器の実行と報告の問題。その実行のすべての未達の点に付く |
+| `ERROR` | `WITNESS_MISSING`、`WITNESS_OUTSIDE`、`WITNESS_INVALID` | 3 | 構造検査の失敗 |
+| `ERROR` | `REPLAY_FAILED`、`REPLAY_WARNINGS`、`REPLAY_SIGNAL_MISSING`、`REPLAY_MISMATCH`、`WITNESS_VIOLATES_ASSUMPTION`、`REACH_TIME_MISMATCH` | 3 | 再生、状態の照合、到達時点の確認の失敗 |
+
+### 仕様に書かれていない点で実装が決めたこと
+
+1. U1a は `formal.backends` に `native` を含む計画で探索が必要になると、`NotImplementedCommand`（終了3）で何も書かない。既達だけの計画は `native` があっても動く。
+2. 検証器と再生の実行ファイルは `--informal` と `--kirimasim`、なければ環境変数 `FORK` と `KIRIMASIM`。`kirimasim-formal` と同じディレクトリに `informal` がなければ終了2。キーには実行ファイルの SHA-256 だけを入れ、パスは入れない。パスは `manifest.json` の `conditions` に記録する。
+3. 同じ DUT の未達の点はフォークの1回の実行でまとめて探す。その実行を `search_key`（対象を除いたモデル、深さ、`timeout_s`、検証器、実行ファイルのハッシュ）で表し、証拠を `evidence/<search_key>/` に置く。点ごとの検査は `evidence/<run_key>/`。
+4. 実行全体の問題（時間切れ、終了値3、報告の欠落・破損、仮定・cover の一覧の不一致、実行中の DUT の書き換え、検証器の出力先のリンクや特殊ファイル）は、その実行のすべての未達の点の判定にする。`INCONSISTENT` では早い到達例も検査・再生し、検査が `ERROR` ならそちらを残す。
+5. cover の一覧は、カバレッジの中で DUT のインスタンス直下にある cover（計画外も含む）と、フォークの報告の cover を比べる。仮定は計画の `formal.assumptions` と報告の `assumptions` を順序によらず比べる。
+6. 再生用のテストベンチのトップは `kirimasim_unr_replay`（`formal.top` と同じ名前なら `kirimasim_unr_replay_tb`）、インスタンスは `dut`。timescale は書かず、入力を時刻 10k で駆動し、立ち上がりを 10k+5 に置く。再生の時間制限は120秒で固定し、`timeout_s` は検証器だけに使う。
+7. 状態の照合は、到達例のトップのスコープにあるクロック以外のすべての信号を、再生の波形の立ち上がり直前の値と比べる。最初に食い違ったサンプルと値で、上の表の3つの理由に分ける。
+8. 再生でのアサーションの失敗は、kirimasim の標準エラーの `dut.sv:<行>: error: Assertion failed [<インスタンス> @ ...]` の行と件数を照合し、その行のラベルが検証器の報告にある `assert` なら所見として許す。`assume`、計画の仮定、ラベルの分からない失敗は `ERROR`。
+9. cover の形と DUT のクロックは、起動前に文字列で保守的に検査する（`screen.py`）。`label: cover property (@(posedge <clock>) 条件);` の形で、条件に時系列の演算子・関数・キーワードがなく、名前付きの sequence や property を使わないものだけを探す。DUT に `posedge <clock>` 以外の edge イベントがあれば、すべての未達の点を `CLOCK_NOT_SUPPORTED` にする。明示的な X・Z は文字列では断らず、再生の4値の比較で見つける。
+10. 基準再実行は、元の引数の `--coverage` と `--result` だけを一時ディレクトリに向け、元の実行場所で動かす。`design`、`instances`、`points`、`unmeasured`、`directives` が元のカバレッジと同じで、正常に完走し、種が同じことを求める。違えば終了2で何も書かない。一致した記録は `evidence/baseline/` に移す。
+11. `report.json` に `analysis` を加え、`backends`（検証器ごとの状態、終了値、時間切れ、内部予算、証拠の場所）、`findings`（assert の違反）、`baseline` を置く。各点の `results[]` には `backends`、`evidence`（証拠のディレクトリ）、`message` を入れる。
+12. `manifest.json` の `outputs` は、出力先のすべてのファイル（証拠を含む）のハッシュを持つ。リンクや特殊ファイルがあれば公開しない。
+
+### 試験結果
+
+`./check.sh` が Python 3.14.7 と 3.12.14 の両方で通りました。単体試験は111件で、`KIRIMASIM` と `FORK` を指定しないときは実ツールの9件（U0 の3件と U1a の6件）が skip になります。Python 3.12.14 では `FORK`（フォーク 2e6dd928 のリリースビルド）と `KIRIMASIM`（kirimasim 0.6.1 の 7576f3bf）を指定して、111件すべてが通りました。
+
+| ID | 結果 |
+|---|---|
+| B01〜B04、B06、B08〜B16 | 偽の検証器と偽のシミュレータで合格（試験名と内容は [tests/README.md](tests/README.md)） |
+| B01・B02・B15（例題）、B08・B10〜B12（変種） | 実際のフォークと kirimasim で合格。例題の深さ2は2点とも `INCONCLUSIVE`、深さ3・20は `state_10` がサンプル2で `REACHABLE`、`state_11` が `INCONCLUSIVE`、終了4 |
+| B05、B07 | 両方式が必要なので U1b |
+
+### 残課題
+
+- U1b で独自版を接続し、B05（片方・両方の時間切れ）と B07（`DISAGREEMENT`）を通す。独自版は slang と Z3 でビルドする。到達例は `report.json` の `trace` で、入力と状態の区別がないので、計画の `formal.inputs` で分ける。
+- フォークの未達は深さまでの探索の完了と区別できないので、`DISAGREEMENT` の根拠にしない（B16）。独自版の `NOT_REACHED` だけを、到達例の時点を含む完全探索として扱う。
+- 再生での X・Z の扱いは値の比較だけで決めている。`--init-values` などの本体の初期値の設定は変えない。U1c の多ビットとリセットの仮定では、ビットごとの X の扱いを決め直す。
+- 失敗したアサーションのラベルは標準エラーの行番号から引いている。本体が結果ファイルに失敗の一覧を出すようになれば、そちらに切り替える。
+- `screen.py` の文字列の検査は保守的で、正しい cover を断ることがある（例: 条件に `if` を含む関数呼び出し）。断った点は `UNSUPPORTED` で、到達可能とも到達不能とも言わない。
 
 ## U1 以降で注意すること
 

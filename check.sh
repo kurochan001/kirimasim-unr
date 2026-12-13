@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Local check for U0: the unit tests, then the scan of the example plan.
+# Local check for U0 and U1a: the unit tests, then the scan of the example plan.
 # Usage: ./check.sh [new output directory]   (default: runs/check-<UTC time>-<pid>)
-# PYTHON selects the interpreter; KIRIMASIM enables the test with a real simulator.
+# PYTHON selects the interpreter; KIRIMASIM enables the tests with a real simulator,
+# and FORK with it the analyze tests with the real kirimasim-formal fork.
 set -euo pipefail
 cd "$(dirname "$0")"
 python="${PYTHON:-python3}"

@@ -8,7 +8,7 @@ import traceback
 from typing import Sequence
 
 from . import __version__
-from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_INTERRUPTED, NotImplementedCommand, UnrError
+from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_INTERRUPTED, UnrError
 
 PROG = "kirimasim-unr"
 
@@ -22,23 +22,33 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog=PROG,
-        description="シミュレーションで未達だったカバレッジ点を分類します。U0 では scan だけを実装しています。",
+        description="シミュレーションで未達だったカバレッジ点を分類します。",
     )
     parser.add_argument("--version", action="version", version=f"{PROG} {__version__}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND",
                                      parser_class=_Parser)
     for name, summary in (
         ("scan", "結果ファイルとカバレッジを読み、計画の点を照合・分類します（検証器は起動しません）"),
-        ("analyze", "未実装です（U1a で実装予定）。成功を返しません"),
+        ("analyze", "scan の照合に加えて、未達の点の到達例を検証器で探し、元の DUT で再生して確かめます（U1a）"),
     ):
         command = commands.add_parser(name, help=summary, description=summary)
         command.add_argument("plan", help="検証計画の JSON ファイル")
         command.add_argument("--out", required=True,
                              help="新しく作る出力ディレクトリ（呼び出した場所から見たパス）")
+        if name == "analyze":
+            command.add_argument("--informal", metavar="PATH",
+                                 help="フォークの追加 CLI kirimasim-formal の実行ファイル（省略時は環境変数 FORK）。"
+                                      "同じディレクトリに informal が必要です")
+            command.add_argument("--kirimasim", metavar="PATH",
+                                 help="到達例の再生に使う kirimasim の実行ファイル（省略時は環境変数 KIRIMASIM）")
+            command.add_argument("--rerun-baseline", action="store_true",
+                                 help="元のシミュレーションを同じ引数と種で再実行し、design とカバレッジが"
+                                      "一致することを確かめてから解析します（仕様 IN-02.5）")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from .analyze import Executables, run_analyze, summary_lines
     from .scan import problem_lines, run_scan
 
     args_list = list(sys.argv[1:] if argv is None else argv)
@@ -49,8 +59,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if options.command == "analyze":
-            raise NotImplementedCommand(
-                "analyze は未実装です（U1a で実装予定）。U0 では scan を使ってください")
+            executables = Executables(informal=options.informal, kirimasim=options.kirimasim,
+                                      rerun_baseline=options.rerun_baseline)
+            analyzed = run_analyze(options.plan, options.out, args_list, executables)
+            print(f"analyze を終えました（終了値 {analyzed.exit_code}）")
+            for line in summary_lines(analyzed.report):
+                print(line)
+            print(f"  レビュー候補 0 件（U1 は到達不能を判定しません）")
+            print(f"  出力: {analyzed.out}")
+            return analyzed.exit_code
         outcome = run_scan(options.plan, options.out, args_list)
     except KeyboardInterrupt:
         print(f"{PROG}: 中断しました。出力先に manifest.json がなければ、その出力は未完成です",

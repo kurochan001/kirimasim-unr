@@ -12,11 +12,11 @@ from kirimasim_unr.jsonutil import canonical, load_json
 
 
 class Commands(ScanCase):
-    def test_analyze_is_accepted_but_never_succeeds(self) -> None:
+    def test_analyze_with_native_waits_for_u1b(self) -> None:
+        # The example plan names both backends; U1a connects only the fork.
         run = self.run_unr("analyze", PLAN, "--out", "out/analyze")
-        self.assertNotEqual(run.code, 0)
         self.assertEqual(run.code, 3)
-        self.assertIn("analyze は未実装です", run.stderr)
+        self.assertIn("U1b", run.stderr)
         self.assertFalse(self.out("analyze").exists())
 
     def test_usage_error_is_exit_2(self) -> None:

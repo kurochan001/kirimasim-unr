@@ -2,6 +2,8 @@
 
 `l0/` は例題 L0（[docs/example](../../docs/example/README.md)）の手順1の出力を、実行せずに再構成したものです。シミュレータのビルドなしで U0 の受け入れ試験 S01〜S15 を動かすために使います。
 
+`u1/` は U1a の試験で使う到達例と、手書きの DUT の変種です。説明は [u1/README.md](u1/README.md) にあります。
+
 | ファイル | 内容 |
 |---|---|
 | `idle.json`、`drive.json` | `kirimasim.coverage/1` のカバレッジ。`+idle` と `+drive` の実行 |

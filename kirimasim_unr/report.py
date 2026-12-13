@@ -98,13 +98,22 @@ def build_documents(
     points: list[PointResult],
     unselected: dict[str, Counter],
     simulation: dict[str, Any],
+    outcomes: dict[str, dict[str, Any]] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Documents:
+    """The three documents. ``outcomes`` gives analyze's verdict of each point by ID;
+    without it every point gets the scan verdict."""
     by_kind = unselected_by_kind(unselected)
     scan_counts = {name: 0 for name in SCAN_CLASSES}
     verdict_counts = {name: 0 for name in VERDICTS}
     results = []
     for point in points:
         verdict, reason = verdict_of(point)
+        row: dict[str, Any] = {"backends": {}, "evidence": []}
+        if outcomes is not None:
+            row = dict(outcomes[point.target.id])
+            verdict, reason = row.pop("verdict"), row.pop("reason")
+            row.pop("exit_code", None)
         scan_counts[point.scan] += 1
         verdict_counts[verdict] += 1
         results.append({
@@ -112,9 +121,10 @@ def build_documents(
             "scan": point.scan,
             "verdict": verdict,
             "reason": reason,
-            "backends": {},
-            "evidence": [],
+            "backends": row.pop("backends", {}),
+            "evidence": row.pop("evidence", []),
             "warnings": [w["code"] for w in point.warnings],
+            **row,
         })
     report = {
         "schema": REPORT_SCHEMA,
@@ -127,6 +137,7 @@ def build_documents(
         "verdict_counts": verdict_counts,
         "results": results,
         "simulation": simulation,
+        **(extra or {}),
         "warnings": [{"code": SOURCE_CHANGE_NOT_DETECTABLE, "message": SOURCE_CHANGE_MESSAGE}],
     }
     unmapped = [p.target.id for p in points
@@ -196,8 +207,14 @@ def publish(
     documents: Documents,
     manifest: dict[str, Any],
 ) -> None:
-    """Write the documents, then the manifest that lists their hashes."""
+    """Write the documents, then the manifest that lists their hashes and every
+    other file already in the output directory (the evidence)."""
     outputs = []
+    for path in sorted(p for p in out.path.rglob("*") if p.is_file() or p.is_symlink()):
+        relative = path.relative_to(out.path).as_posix()
+        if path.is_symlink() or not path.is_file():
+            raise OSError(f"出力先に通常のファイルでないもの {relative} があります")
+        outputs.append({"path": relative, "sha256": sha256_hex(path.read_bytes())})
     for name, document in zip(OUTPUT_NAMES, (documents.points, documents.report, documents.review)):
         outputs.append({"path": name, "sha256": out.write(name, document)})
     manifest = dict(manifest, outputs=outputs)

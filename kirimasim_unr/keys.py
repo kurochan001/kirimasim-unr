@@ -77,3 +77,26 @@ def run_key(
             "backends": list(plan.backends),
         },
     })
+
+
+def search_key(plan: Plan, dut_sha256: list[str], backend: str, tools: dict[str, Any]) -> str:
+    """One verifier run over the whole DUT: every cover of the same model at once.
+
+    The model parts of ``model_key`` without the target, the backend and its
+    executables, and the search limits. The evidence of the run is kept
+    under ``evidence/<search_key>/``.
+    """
+    return digest({
+        "key": "search",
+        "version": KEY_VERSION,
+        "dut_sources": dut_sha256,
+        "top": plan.formal_top,
+        "clock": plan.clock,
+        "edge": plan.edge,
+        "initial": plan.initial,
+        "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
+        "assumptions": list(plan.assumptions),
+        "backend": backend,
+        "tools": tools,
+        "search": {"depth": plan.depth, "timeout_s": plan.timeout_s},
+    })

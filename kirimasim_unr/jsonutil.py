@@ -59,6 +59,18 @@ def load_json(data: bytes, source: str) -> Any:
         raise InputError(source, None, "JSON の入れ子が深すぎます") from None
 
 
+class JsonError(Exception):
+    """A tool's output that is not the strict JSON UNR accepts."""
+
+
+def load_json_strict(data: bytes) -> Any:
+    """``load_json`` for the outputs of other tools: raises JsonError, not InputError."""
+    try:
+        return load_json(data, "JSON")
+    except InputError as error:
+        raise JsonError(error.message) from None
+
+
 def join(field: str | None, key: str | int) -> str:
     if isinstance(key, int):
         return f"{field}[{key}]"

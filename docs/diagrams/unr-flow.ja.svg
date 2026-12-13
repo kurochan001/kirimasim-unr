@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 816" role="img" aria-labelledby="title description" xml:lang="ja">
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
   <title id="title">UNR の全体の流れ</title>
-  <desc id="description">kirimasim のシミュレーションが結果ファイルとカバレッジを書き、UNR の scan（U0、実装済み）が計画の点を照合して既達と未達などに分けます。既達の点は探索しません。未達の点は、検証器で決めた深さまで到達例を探します（U1）。見つかった到達例は kirimasim で元の設計のまま再生して確かめ、REACHABLE としてテストを足す材料にします。見つからない点は、証明を独立に検査し（U2）、検査を通れば UNREACHABLE としてレビュー候補に、通らなければ INCONCLUSIVE として未決着のまま残します。レビュー候補は人がレビューし、除外するなら kirimasim-regress の計画に書きます。U1 以降はこれから作る段階です。</desc>
+  <desc id="description">kirimasim のシミュレーションが結果ファイルとカバレッジを書き、UNR の scan（U0、実装済み）が計画の点を照合して既達と未達などに分けます。既達の点は探索しません。未達の点は、analyze が検証器で決めた深さまで到達例を探します（U1a でフォークを実装済み、独自版は U1b）。見つかった到達例は kirimasim で元の設計のまま再生して確かめ（U1a、実装済み）、REACHABLE としてテストを足す材料にします。見つからない点は、証明を独立に検査し（U2）、検査を通れば UNREACHABLE としてレビュー候補に、通らなければ INCONCLUSIVE として未決着のまま残します。U2 ができるまでは、見つからない点はすべて INCONCLUSIVE です。レビュー候補は人がレビューし、除外するなら kirimasim-regress の計画に書きます。証明の検査とレビュー候補はこれから作る段階です。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -61,7 +61,7 @@
   </style>
   <rect x="1" y="1" width="978" height="814" rx="18" fill="#fff" stroke="#e0e8ec"/>
   <text x="36" y="46" class="heading">UNR の全体の流れ</text>
-  <text x="36" y="76" class="note">実線の枠は今あるもの、破線の枠はこれから作る段階（U1 以降）です。</text>
+  <text x="36" y="76" class="note">実線の枠は今あるもの（U0 と U1a）、破線の枠はこれから作る段階です。</text>
   <rect x="330" y="100" width="320" height="66" rx="12" class="sim"/>
   <text x="490" y="128.45" class="label" text-anchor="middle">kirimasim でシミュレーション</text>
   <text x="490" y="149.9" class="detail" text-anchor="middle">テストベンチを動かし、カバレッジを数える</text>
@@ -76,21 +76,21 @@
   <text x="822" y="266.4" class="detail" text-anchor="middle">ここで終わり。探索しない</text>
   <path d="M 490 286 V 334" class="link"/>
   <text x="504" y="316" class="small">未達（<tspan class="code">MISS</tspan>）の点</text>
-  <rect x="330" y="336" width="320" height="72" rx="12" class="box planned"/>
-  <text x="490" y="367.45" class="label" text-anchor="middle">到達例を探す（U1）</text>
-  <text x="490" y="388.9" class="detail" text-anchor="middle">2つの検証器で、決めた深さまで探す</text>
+  <rect x="330" y="336" width="320" height="72" rx="12" class="box"/>
+  <text x="490" y="367.45" class="label" text-anchor="middle"><tspan class="code">analyze</tspan> で到達例を探す（U1a）</text>
+  <text x="490" y="388.9" class="detail" text-anchor="middle">決めた深さまで探す。独自版との比較は U1b</text>
   <path d="M 490 408 V 440 H 250 V 470" class="link"/>
   <path d="M 490 408 V 440 H 730 V 470" class="link"/>
   <text x="370" y="432" class="small" text-anchor="middle">見つかった</text>
   <text x="610" y="432" class="small" text-anchor="middle">見つからない</text>
-  <rect x="100" y="472" width="300" height="72" rx="12" class="box planned"/>
-  <text x="250" y="503.45" class="label" text-anchor="middle">kirimasim で再生する（U1）</text>
+  <rect x="100" y="472" width="300" height="72" rx="12" class="box"/>
+  <text x="250" y="503.45" class="label" text-anchor="middle">kirimasim で再生する（U1a）</text>
   <text x="250" y="524.9" class="detail" text-anchor="middle">元の設計のまま動かして確かめる</text>
   <rect x="580" y="472" width="300" height="72" rx="12" class="box planned"/>
   <text x="730" y="503.45" class="label" text-anchor="middle">証明を独立に検査する（U2）</text>
   <text x="730" y="524.9" class="detail" text-anchor="middle">証明を出した検証器とは別の方法で</text>
   <path d="M 250 544 V 604" class="link"/>
-  <rect x="100" y="606" width="300" height="72" rx="12" class="ok planned"/>
+  <rect x="100" y="606" width="300" height="72" rx="12" class="ok"/>
   <text x="250" y="637.45" class="label" text-anchor="middle"><tspan class="code">REACHABLE</tspan></text>
   <text x="250" y="658.9" class="detail" text-anchor="middle">到達例をテストを足す材料にする</text>
   <path d="M 730 544 V 572 H 620 V 604" class="link"/>
@@ -100,9 +100,10 @@
   <rect x="520" y="606" width="200" height="72" rx="12" class="review planned"/>
   <text x="620" y="637.45" class="label" text-anchor="middle"><tspan class="code">UNREACHABLE</tspan></text>
   <text x="620" y="658.9" class="detail" text-anchor="middle">レビュー候補として渡す</text>
-  <rect x="740" y="606" width="200" height="72" rx="12" class="undecided planned"/>
+  <rect x="740" y="606" width="200" height="72" rx="12" class="undecided"/>
   <text x="840" y="637.45" class="label" text-anchor="middle"><tspan class="code">INCONCLUSIVE</tspan></text>
   <text x="840" y="658.9" class="detail" text-anchor="middle">未決着のまま残す</text>
+  <text x="840" y="700" class="small" text-anchor="middle">U2 までは見つからない点はすべてここ</text>
   <path d="M 620 678 V 718" class="link"/>
   <rect x="430" y="720" width="380" height="72" rx="12" class="plain planned"/>
   <text x="620" y="751.45" class="label" text-anchor="middle">人がレビューする</text>

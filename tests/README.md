@@ -1,4 +1,4 @@
-# U0 の試験
+# U0 と U1a の試験
 
 標準ライブラリの `unittest` だけを使います。リポジトリのルートで実行します。
 
@@ -6,6 +6,8 @@
 python3 -m unittest discover -s tests -v   # 単体試験
 ./check.sh                                 # 単体試験と例題の scan
 ```
+
+検証器もシミュレータも要りません。`analyze` の試験は、[tests/fakes](fakes) の偽のフォークと偽の kirimasim を使います（下の「偽の検証器とシミュレータ」）。
 
 各試験は一時ディレクトリに例題（`docs/example`）と[固定入力](fixtures/README.md)を複製して実行します。実行の前後で入力ファイルの SHA-256 が変わらないことも毎回検査します。リポジトリの `runs/` には書き込みません（`check.sh` の出力を除く）。
 
@@ -31,7 +33,49 @@ python3 -m unittest discover -s tests -v   # 単体試験
 | S14 | `test_s14_source_changed_after_simulation_is_not_detected` | シミュレーション後の RTL 変更は U0 では検出できない。manifest に変更後のハッシュ、report に警告 |
 | S15 | `test_s15_*`（2件） | ファイル番号だけの違いは SOURCE_FILE_NUMBER_CHANGED の警告で終了0。同じ種類と名前の行が2つなら MAPPING_ERROR、終了2 |
 
-`test_cli.py` は S01〜S15 以外の CLI の基本動作（`analyze` が成功を返さないこと、使い方の誤り、版の表示）と JSON の読み方を確かめます。
+`test_cli.py` は S01〜S15 以外の CLI の基本動作（独自版を含む計画の `analyze` が U1b まで終了3で止まること、使い方の誤り、版の表示）と JSON の読み方を確かめます。
+
+## U1a の受け入れ試験
+
+B01〜B04、B06、B08〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が ID です。B05 と B07 は両方式が必要なので U1b で扱います。計画は `formal.backends` を `["informal"]` に変えて使います。
+
+| ID | 試験 | 確かめること |
+|---|---|---|
+| B01 | `B01ShortDepth` | 深さ2で2点とも `INCONCLUSIVE`（`NO_WITNESS_WITHIN_BUDGET`）、終了4。検証器の起動1回、再生0回。到達不能の根拠にしないと書く |
+| B02 | `B02Reached`（2件） | 深さ3と20で `state_10` がサンプル2で `REACHABLE`、`state_11` は `INCONCLUSIVE`、終了4。立ち上がり2回と3回の再生で `successes` が0と1。全サンプルの値、再生の DUT が元のファイルと同じこと、`--state=4` と `--fail-on-error` |
+| B03 | `B03SelectedOnly` | `state_10` だけを選ぶと、検証器の全体の終了値は4でも UNR は終了0 |
+| B04 | `B04AlreadyHit` | `drive` で既達の点だけなら、検証器も再生も起動せず `ALREADY_HIT`、終了0。`FORK` が壊れていても動く |
+| B06 | `B06BrokenEvidence`（8件） | 到達例の削除、範囲外のパス、出力先の外へのリンク、状態・入力・サンプルの改変、到達フラグを1周期ずらす、0/1以外の値。どれも `ERROR`、終了3 |
+| B08 | `B08Assumptions`（3件） | 合法な経路が途中で途切れると `INCONSISTENT`、終了2で、途切れる前の到達例は再生して残す。報告から仮定が欠けると `ASSUMPTIONS_MISMATCH`、壊れた報告は `REPORT_INVALID`、どちらも終了3 |
+| B09 | `B09BadReport`（9件） | 空の `properties`、ラベルの重複、別のトップ、別の深さ、終了値の不整合、検証器の実行失敗、cover の欠落と余分、実行中の DUT の書き換え。どれも `ERROR`、終了3 |
+| B10 | `B10AssertAndCover`（3件） | assert の違反は `analysis.findings` に記録し、cover は自分の到達例で `REACHABLE`。再生で `assume` が破れたら `WITNESS_VIOLATES_ASSUMPTION`、ラベルの分からない失敗は `REPLAY_FAILED`、どちらも終了3 |
+| B11 | `B11Unsupported`（4件） | 明示的な X は `FOUR_STATE_DIFFERENCE`、2つ目のクロック（非同期リセット）は `CLOCK_NOT_SUPPORTED` で検証器を起動しない、未解決モジュールは `BACKEND_REJECTED_INPUT`、`##1` を使う cover は `COVER_NOT_SINGLE_SAMPLE`。どれも `UNSUPPORTED`、終了4 |
+| B12 | `B12FreeInitialState` | 宣言初期値を外すと、時点0の X で `INCONCLUSIVE`（`WITNESS_NEEDS_INITIAL_STATE`）、終了4 |
+| B13 | `B13FormalInputs`（3件） | `en` を外すと再生の未接続ポートの警告、存在しない入力は構造検査で `MAPPING_ERROR`（`FORMAL_INPUTS_MISMATCH`）、終了2。幅2は計画の検査で終了2 |
+| B14 | `B14ReachTime`（3件） | 成功数の差が0や2、`attempts` が立ち上がりの回数と違うと `REACH_TIME_MISMATCH`、終了3 |
+| B15 | `B15Baseline`（3件） | `--rerun-baseline` で同じ結果なら証拠を残して解析。テストベンチの変更（`design` の違い）と、カウンターの違いは終了2で何も書かず、検証器も起動しない |
+| B16 | `B16InternalBudget`（2件） | 内部予算（3秒、25秒）を `report.json` と `invocation.json` に記録し、`timeout_s` の長さを表示しない。`timeout_s` を超えた検証器はプロセスグループごと止めて `TIMEOUT`、終了4 |
+
+`NativeIsU1b` は、独自版を含む計画が終了3で何も書かないことと、`FORK` がないと終了2で止まることを確かめます。`test_u1_units.py` は VCD の読み取り、DUT の文字列の検査（cover の形、クロック、アサーションのラベル）、終了値の優先順位の単体試験です。
+
+## 偽の検証器とシミュレータ
+
+`AnalyzeCase`（[support.py](support.py)）は、一時ディレクトリに `kirimasim-formal`、`informal`、`kirimasim` の3つの実行ファイルを作り、環境変数 `FORK` と `KIRIMASIM` でそれを指定します。中身は次の2つの Python スクリプトです。
+
+| ファイル | 動作 |
+|---|---|
+| [fakes/fake_fork.py](fakes/fake_fork.py) | 例題について実際のフォークと同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（到達例は[固定の VCD](fixtures/u1/fsm.cp_10.vcd)）、`cp_11` は `INCONCLUSIVE`、終了4です。環境変数 `FAKE_FORK` の JSON で、報告・到達例・終了値などを1か所ずつ壊せます |
+| [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`FAKE_KIRIMASIM` の JSON で成功数や警告などを変えられます |
+
+どちらも起動のたびに引数を記録するので、試験は起動の回数と引数も確かめます。
+
+## 実際の検証器で確かめる試験
+
+`test_example_informal.py` は、環境変数 `FORK` にフォークの `kirimasim-formal`（同じディレクトリに `informal`）、`KIRIMASIM` に kirimasim 0.6.1 を指定したときだけ実行します。例題で B01・B02・B15 を、[手書きの4つの変種](fixtures/u1/README.md)で B08（仮定の矛盾）、B10（assert の違反）、B11（明示的な X）、B12（初期値なし）を確かめます。2026年12月14日に、フォーク 2e6dd928 と kirimasim 0.6.1 の 7576f3bf で6件とも合格しました。
+
+```bash
+FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim ./check.sh
+```
 
 ## 実際の kirimasim で確かめる試験
 

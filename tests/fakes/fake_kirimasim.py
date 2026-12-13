@@ -1,0 +1,236 @@
+"""A stand-in for kirimasim 0.6.1 in the U1 tests: no build needed.
+
+Two uses, told apart by --top:
+
+- Replay (top kirimasim_unr_replay or kirimasim_unr_replay_tb): reads the
+  generated tb.sv and runs a hand-written model of the example FSM
+  (docs/example/fsm.sv). A DUT without the two initial values starts at X;
+  ``1'bx`` on hi makes its update X. Writes result.json, coverage.json and
+  wave.vcd in kirimasim's formats.
+- Baseline re-run (any other top): copies the fixed L0 coverage for +idle
+  or +drive. The design value changes when the sources differ from the
+  repository's example, as a real design hash would.
+
+The environment variable FAKE_KIRIMASIM names a JSON file of changes that
+the tests use to break one thing at a time (see ``SCENARIO``). Every call
+is logged in FAKE_KIRIMASIM_LOG when that is set.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+L0 = REPO / "tests" / "fixtures" / "l0"
+REPLAY_TOPS = ("kirimasim_unr_replay", "kirimasim_unr_replay_tb")
+COMMIT = "2772e55f5980"
+SCENARIO = {
+    "successes_delta": {},   # label -> added to successes, for every replay
+    "successes_by_edges": {},  # "edges" -> {label: successes}, replaces the count
+    "attempts_delta": 0,
+    "flip": [],              # [{"sample": t, "signal": "hi", "value": "x"}]: the wave shows this value
+    "warning": None,         # "unconnected" or "other": one diagnostics warning
+    "assert_fail_line": None,  # every sample where hi && !lo is true fails this line of dut.sv
+    "no_wave": False,
+    "sleep": 0,
+    "baseline_successes_delta": 0,  # baseline: added to the first directive's successes
+}
+
+
+def not_(a: str) -> str:
+    return {"0": "1", "1": "0"}.get(a, "x")
+
+
+def and_(a: str, b: str) -> str:
+    if "0" in (a, b):
+        return "0"
+    return "1" if a == b == "1" else "x"
+
+
+def scenario() -> dict:
+    data = dict(SCENARIO)
+    path = os.environ.get("FAKE_KIRIMASIM")
+    if path:
+        data.update(json.loads(Path(path).read_text(encoding="utf-8")))
+    return data
+
+
+def parse(argv: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
+    options, sources, plusargs = {}, [], []
+    for arg in argv:
+        if arg.startswith("--"):
+            name, _, value = arg[2:].partition("=")
+            options[name] = value
+        elif arg.startswith("+"):
+            plusargs.append(arg)
+        else:
+            sources.append(arg)
+    return options, sources, plusargs
+
+
+def write_json(path: str, document: dict) -> None:
+    Path(path).write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
+
+
+def result_document(argv: list[str], options: dict, stage: str, exit_code: int, end_ns: int,
+                    reports: dict, diagnostics: dict, first_error: dict | None, files: dict) -> dict:
+    document = {
+        "schema": "kirimasim.result/1",
+        "tool": {"name": "kirimasim", "version": "0.6.1", "commit": COMMIT, "slang": "1340a98f"},
+        "args": argv,
+        "seed": int(options.get("seed", "0")),
+        "stage": stage,
+        "exit_code": exit_code,
+    }
+    if stage == "simulation":
+        document["end"] = {"reason": "finish",
+                           "time": {"steps": str(end_ns), "precision": "1ns", "text": f"{end_ns} ns"}}
+        document["reports"] = reports
+    document["diagnostics"] = diagnostics
+    if first_error:
+        document["first_error"] = first_error
+    document["files"] = files
+    document["timing"] = {"wall_s": 0, "cpu_s": 0}
+    return document
+
+
+def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[str], data: dict) -> int:
+    mode = "drive" if "+drive" in plusargs else "idle"
+    coverage = json.loads((L0 / f"{mode}.json").read_text(encoding="utf-8"))
+    example = REPO / "docs" / "example"
+    same = all(Path(s).read_bytes() == (example / Path(s).name).read_bytes() for s in sources)
+    if not same:
+        coverage["design"] = hashlib.sha256(b"".join(Path(s).read_bytes() for s in sources)).hexdigest()
+    coverage["directives"][0]["successes"] += data["baseline_successes_delta"]
+    write_json(options["coverage"], coverage)
+    reports = {"info": 0, "warning": 0, "error": 0, "fatal": 0, "assertion_failures": 0}
+    write_json(options["result"], result_document(
+        argv, options, "simulation", 0, 40, reports, {"errors": 0, "warnings": 0}, None,
+        {"coverage": [options["coverage"]]}))
+    return 0
+
+
+def replay(argv: list[str], options: dict, sources: list[str], data: dict) -> int:
+    tb_text = Path("tb.sv").read_text(encoding="utf-8")
+    dut_text = Path("dut.sv").read_text(encoding="utf-8")
+    top = options["top"]
+    instance = re.search(r"^\s*(\w+) dut\((.*)\);$", tb_text, re.M)
+    ports = re.findall(r"\.(\w+)\(", instance.group(2))
+    diagnostics = {"errors": 0, "warnings": 0}
+    reports = {"info": 0, "warning": 0, "error": 0, "fatal": 0, "assertion_failures": 0}
+    files = {"waveforms": [], "coverage": []}
+    unknown = [p for p in ports if p not in ("clk", "en")]
+    if unknown:
+        print(f"tb.sv:3:7: error: port '{unknown[0]}' does not exist in 'fsm'", file=sys.stderr)
+        diagnostics["errors"] = 1
+        error = {"kind": "error", "message": f"port '{unknown[0]}' does not exist in 'fsm'",
+                 "file": "tb.sv", "line": 3, "column": 7}
+        write_json(options["result"], result_document(argv, options, "elaboration", 2, 0, reports,
+                                                      diagnostics, error, files))
+        return 2
+    if "en" not in ports or data["warning"] == "unconnected":
+        print("tb.sv:3:7: warning: input port 'en' has no connection [-Wunconnected-input-port]",
+              file=sys.stderr)
+        diagnostics["warnings"] = 1
+    elif data["warning"] == "other":
+        print("dut.sv:1:1: warning: something else [-Wother]", file=sys.stderr)
+        diagnostics["warnings"] = 1
+
+    drives = [m.group(1) for m in re.finditer(r"^\s*en = 1'b([01]);$", tb_text, re.M)]
+    edges = tb_text.count("#5 clk = 1'b1;")
+    free = re.search(r"logic hi\s*;", dut_text) is not None
+    x_update = "hi <= 1'bx" in dut_text
+    hi, lo = ("x", "x") if free else ("0", "0")
+    samples = []
+    for k in range(edges):
+        en = drives[k] if k < len(drives) else "x"
+        samples.append({"en": en, "hi": hi, "lo": lo})
+        new_hi, new_lo = "x" if x_update else and_(not_(hi), lo), and_(not_(hi), not_(lo))
+        if en == "1":
+            hi, lo = new_hi, new_lo
+        elif en != "0":
+            hi, lo = (h if h == n else "x" for h, n in ((hi, new_hi), (lo, new_lo)))
+    after = {"hi": hi, "lo": lo}
+
+    covers = {
+        "cp_10": sum(1 for s in samples if s["hi"] == "1" and s["lo"] == "0"),
+        "cp_11": sum(1 for s in samples if s["hi"] == "1" and s["lo"] == "1"),
+    }
+    failures = []
+    if data["assert_fail_line"]:
+        failures = [k for k, s in enumerate(samples) if s["hi"] == "1" and s["lo"] == "0"]
+    for k in failures:
+        print(f"dut.sv:{data['assert_fail_line']}: error: Assertion failed [{top}.dut @ {10 * k + 5}ns]",
+              file=sys.stderr)
+    reports["error"] = reports["assertion_failures"] = len(failures)
+    exit_code = 1 if failures and "fail-on-error" in options else 0
+
+    for flip in data["flip"]:
+        if flip["sample"] < len(samples):
+            samples[flip["sample"]][flip["signal"]] = flip["value"]
+    if not data["no_wave"] and "wave" in options:
+        write_wave(options["wave"], top, samples, after, ports)
+        files["waveforms"].append(options["wave"])
+
+    directives = []
+    for number, label in ((12, "cp_10"), (13, "cp_11")):
+        successes = covers[label] + data["successes_delta"].get(label, 0)
+        successes = data["successes_by_edges"].get(str(edges), {}).get(label, successes)
+        directives.append({"kind": "cover-property", "name": f"{top}.dut.{label}", "source": [0, number, 3],
+                           "attempts": edges + data["attempts_delta"], "successes": successes, "vacuous": 0})
+    design = hashlib.sha256((dut_text + tb_text).encode()).hexdigest()
+    write_json(options["coverage"], {"schema": "kirimasim.coverage/1", "definitions": "functional-1",
+                                     "design": design, "instances": [], "points": [], "unmeasured": [],
+                                     "directives": directives})
+    files["coverage"].append(options["coverage"])
+    write_json(options["result"], result_document(argv, options, "simulation", exit_code, 10 * edges, reports,
+                                                  diagnostics, None, files))
+    return exit_code
+
+
+def write_wave(path: str, top: str, samples: list[dict], after: dict, ports: list[str]) -> None:
+    lines = ["$timescale", "\t1 ns", "$end", f"$scope module {top} $end",
+             "$var reg 1 ! clk $end", "$var reg 1 \" en $end", "$scope module dut $end",
+             "$var wire 1 # clk $end", "$var wire 1 $ en $end", "$var reg 1 % hi $end", "$var reg 1 & lo $end",
+             "$upscope $end", "$upscope $end", "$enddefinitions $end"]
+    connected = "en" in ports
+
+    def state(k: int) -> dict:
+        return samples[k] if k < len(samples) else dict(after, en=samples[-1]["en"] if samples else "x")
+
+    first = state(0)
+    en0 = first["en"] if connected else "z"
+    lines += ["#0", "$dumpvars", "0!", f"{first['en']}\"", "0#", f"{en0}$", f"{first['hi']}%",
+              f"{first['lo']}&", "$end"]
+    for k in range(len(samples)):
+        nxt = state(k + 1)
+        lines += [f"#{10 * k + 5}", "1!", "1#", f"{nxt['hi']}%", f"{nxt['lo']}&"]
+        lines += [f"#{10 * k + 10}", "0!", "0#"]
+        if k + 1 < len(samples):
+            lines += [f"{nxt['en']}\"", f"{nxt['en'] if connected else 'z'}$"]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    log = os.environ.get("FAKE_KIRIMASIM_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv) + "\n")
+    data = scenario()
+    if data["sleep"]:
+        time.sleep(data["sleep"])
+    options, sources, plusargs = parse(argv)
+    if options.get("top") in REPLAY_TOPS:
+        return replay(argv, options, sources, data)
+    return baseline(argv, options, sources, plusargs, data)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

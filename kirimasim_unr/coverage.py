@@ -98,6 +98,8 @@ class SimulationRun:
     end_reason: str
     diagnostics_warnings: int
     report_warnings: int
+    # Where the simulator ran, restored from --result; None when it was absolute.
+    directory: Path | None = None
 
 
 def check_result(plan: Plan, result: InputFile) -> SimulationRun:
@@ -181,6 +183,7 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
         end_reason=end["reason"],
         diagnostics_warnings=diagnostics_warnings,
         report_warnings=reports["warning"],
+        directory=cwd,
     )
 
 

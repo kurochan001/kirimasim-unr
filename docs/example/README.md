@@ -1,6 +1,6 @@
 # 最小例で未達と到達不能を区別する
 
-この例は既存の kirimasim と検証器を直接実行します。UNR 製品の動作試験は実装後に行います。[plan.json](plan.json) はそのための入力案です。
+この例は既存の kirimasim と検証器を直接実行します。手順4で、同じ出力を UNR の `scan` と `analyze` に渡します。[plan.json](plan.json) は両方式の計画で、U1b の比較試験に使います。U1a の `analyze` には、検証器をフォークだけにした [plan-informal.json](plan-informal.json) を使います。
 
 ## 回路と期待値
 
@@ -112,6 +112,17 @@ PY
 
 2026年12月13日に [仕様書の固定版](../spec.ja.md) で確認した結果です。上流の IC3 が `cp_11` に `unreachable` を返しました。これは独自の不変条件と整合します。上流の生 JSON を直接、除外許可として扱うことはできません。証明器の採用条件とレビューは仕様書を参照してください。
 
+### 4. UNR で解析する
+
+手順1の `runs/example` を使います。出力先は毎回新しい名前にします。
+
+```bash
+python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
+python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/analyze-01 --rerun-baseline
+```
+
+`scan` は2点とも `MISS`、終了値0です。`analyze` は `KIRIMASIM` と `FORK` を使い、深さ3で `state_10` がサンプル2で `REACHABLE`、`state_11` が `INCONCLUSIVE`、終了値4です。到達例の検査と再生の記録は `runs/analyze-01/evidence/` にあります。深さを2にすると2点とも `INCONCLUSIVE` です。
+
 ## 確認記録
 
 2026年12月13日の[計画レビュー](../notes/plan-review-2026-12-13.ja.md)で、手順1と、手順2の独自版の部分を別の環境で再現しました。フォークの追加 CLI と上流シェル（手順2のフォーク側と手順3）は再現していません。下の値は UNR の固定入力を作るときの照合に使えます。生の出力はコミットしていません。
@@ -144,3 +155,13 @@ PY
 | 2つの宣言初期値を外した DUT と元のテストベンチ | cover のファイル番号が1 | 同上 |
 | DUT に `assume property (@(posedge clk) !en)` を足し、`en=1` で立ち上がり3回 | `--fail-on-error` なしでは `exit_code=0`、`end.reason=finish` のまま `assertion_failures=3`。付けると終了値1 | IN-02 の `reports` の検査 |
 | 再生用のテストベンチで `en` を未接続にする | 警告 `-Wunconnected-input-port` が出て `diagnostics.warnings=1` | BMC-02 の入力の書き漏れの検出 |
+
+2026年12月14日に、U1a の `analyze` で手順2のフォーク側と同じ探索を、macOS（Apple Silicon）で実行しました。フォークは固定版 2e6dd928 を `cargo build --locked --release -p informal-cli` でビルドし（CaDiCaL c6073042）、再生には kirimasim 0.6.1 の 7576f3bf を使いました。
+
+| 確認したこと | 結果 |
+|---|---|
+| フォーク、深さ2 | 2点とも `INCONCLUSIVE`、全体 `INCONCLUSIVE`、終了値4。UNR は2点とも `INCONCLUSIVE`（`NO_WITNESS_WITHIN_BUDGET`）、終了値4 |
+| フォーク、深さ3・20 | `cp_10` はサンプル2で `COVERED`、到達例は `work/fsm.cp_10.vcd`（3サイクル、`en` は 1、1、1）。`cp_11` は `INCONCLUSIVE`、終了値4 |
+| UNR の再生 | 立ち上がり2回で `attempts=2`、`successes=0`。3回で `attempts=3`、`successes=1`。全サンプルで `en`・`hi`・`lo` が到達例と一致し、警告0。`state_10` は `REACHABLE` |
+| 到達例の VCD の形 | 先頭に `informal trace of fsm.cp_10: 3 cycles` の注記。トップのスコープに `clk` が wire と reg で2つあり、到達フラグはスコープ `informal` の `fsm.cp_10`。サンプル t は時刻 10t |
+| 基準再実行 | 手順1の `+idle` を同じ引数で再実行し、`design` とカバレッジが一致 |

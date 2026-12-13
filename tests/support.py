@@ -122,6 +122,7 @@ class ScanCase(unittest.TestCase):
             [str(REPO)] + ([environment["PYTHONPATH"]] if environment.get("PYTHONPATH") else []))
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["PYTHONIOENCODING"] = "utf-8"
+        environment.update(getattr(self, "extra_env", {}))
         process = subprocess.run(
             [sys.executable, *arguments],
             cwd=cwd or self.tree.root,
@@ -209,3 +210,87 @@ class ScanCase(unittest.TestCase):
         results = {r["id"]: r for r in docs["report"]["results"]}
         points = {p["id"]: p for p in docs["points"]["points"]}
         return results, points
+
+
+FAKES = REPO / "tests" / "fakes"
+U1_FIXTURES = REPO / "tests" / "fixtures" / "u1"
+
+
+class AnalyzeCase(ScanCase):
+    """A test of analyze with the fake fork and the fake kirimasim of tests/fakes.
+
+    The plan is changed to ``formal.backends = ["informal"]`` (U1a). The
+    fakes log every call, so a test can count the launches.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.base = Path(self._temporary.name)
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        for name, script in (("kirimasim-formal", "fake_fork.py"), ("kirimasim", "fake_kirimasim.py")):
+            path = self.bin / name
+            target = str(FAKES / script)
+            path.write_text(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[0] = {target!r}\n"
+                            f"runpy.run_path({target!r}, run_name='__main__')\n", encoding="utf-8")
+            path.chmod(0o755)
+        (self.bin / "informal").write_text("fake\n", encoding="utf-8")
+        self.fork_log = self.base / "fork.log"
+        self.sim_log = self.base / "kirimasim.log"
+        self.extra_env = {
+            "FORK": str(self.bin / "kirimasim-formal"),
+            "KIRIMASIM": str(self.bin / "kirimasim"),
+            "FAKE_FORK_LOG": str(self.fork_log),
+            "FAKE_KIRIMASIM_LOG": str(self.sim_log),
+        }
+        self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
+
+    def fork_scenario(self, **changes: Any) -> None:
+        path = self.base / "fork.json"
+        path.write_text(json.dumps(changes), encoding="utf-8")
+        self.extra_env["FAKE_FORK"] = str(path)
+
+    def sim_scenario(self, **changes: Any) -> None:
+        path = self.base / "kirimasim.json"
+        path.write_text(json.dumps(changes), encoding="utf-8")
+        self.extra_env["FAKE_KIRIMASIM"] = str(path)
+
+    def set_formal(self, **fields: Any) -> None:
+        self.tree.edit(PLAN, lambda doc: doc["formal"].update(fields))
+
+    def launches(self, log: Path) -> list[list[str]]:
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def out(self, name: str = "analyze") -> Path:
+        return super().out(name)
+
+    def analyze(self, *extra: str, out: str = "analyze", plan: str = PLAN) -> Run:
+        return self.run_unr("analyze", plan, "--out", f"out/{out}", *extra)
+
+    def assert_analyzed(self, run: Run, code: int, name: str = "analyze") -> dict[str, Any]:
+        """A finished analyze: exit code, manifest hashes of every file, no candidates."""
+        self.assertEqual(run.code, code, run.stdout + run.stderr)
+        out = self.out(name)
+        docs = self.documents(name)
+        manifest, report = docs["manifest"], docs["report"]
+        self.assertIs(manifest["complete"], True)
+        self.assertEqual(manifest["command"], "analyze")
+        self.assertEqual(manifest["exit_code"], code)
+        files = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+        self.assertEqual({o["path"] for o in manifest["outputs"]}, files - {"manifest.json"})
+        for output in manifest["outputs"]:
+            self.assertEqual(output["sha256"], sha256_file(out / output["path"]), output["path"])
+        self.assertEqual(report["mode"], "analyze")
+        self.assertEqual(report["exit_code"], code)
+        self.assertEqual(sum(report["verdict_counts"].values()), report["selected"])
+        for result in report["results"]:
+            for path in result["evidence"]:
+                self.assertTrue((out / path).is_dir(), path)
+        self.assertEqual(docs["review"], {"schema": "kirimasim-unr.review/1", "candidates": []})
+        self.assertNotIn("UNREACHABLE", {r["verdict"] for r in report["results"]})
+        return docs
+
+    def verdicts(self, docs: dict[str, Any]) -> dict[str, tuple[str, str]]:
+        return {r["id"]: (r["verdict"], r["reason"]) for r in docs["report"]["results"]}

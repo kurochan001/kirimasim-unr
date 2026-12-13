@@ -2,10 +2,11 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
+[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [Running U1a analyze](#running-u1a-analyze) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
 
 [![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
+[![U1a analyze: done](https://img.shields.io/badge/U1a%20analyze-done-40556B)](#running-u1a-analyze)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
@@ -17,12 +18,12 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 ## Development status
 
-The repository holds draft specification 0.2, a small example that runs with existing tools, and the U0 `scan` command. `scan` only reads simulation results and classifies the planned points: it starts no checker, and it always writes zero review candidates. `analyze` is accepted but not implemented, and never returns success. Nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
+The repository holds draft specification 0.2, a small example that runs with existing tools, the U0 `scan` command and the U1a `analyze` command. `scan` only reads simulation results and classifies the planned points; it starts no checker. `analyze` searches for witnesses of the missed points with the forked checker and replays them on the unchanged DUT in kirimasim. Neither reports `UNREACHABLE`, and both always write zero review candidates. Nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
 
 | Stage | Scope | Status |
 | --- | --- | --- |
 | U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
-| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | Next (U1a) |
+| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a done. Tested with fake tools and with real runs of the fork and kirimasim 0.6.1. U1b is next |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | Not started |
 | U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |
 
@@ -58,11 +59,39 @@ python3 -m venv .venv
 | --- | --- |
 | 0 | Every selected point is HIT or MISS |
 | 2 | Input, plan or mapping error, or the output directory already exists |
-| 3 | Internal failure, or `analyze` (not implemented) |
+| 3 | Internal failure |
 | 4 | A point had no attempts (NO_ATTEMPT) or is outside U0 (UNSUPPORTED) |
 | 130 | Interrupted |
 
 Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
+
+## Running U1a analyze
+
+`analyze` does the same matching as `scan`, then searches for a witness of each missed (`MISS`) point with a checker. It replays every witness on the unchanged DUT in kirimasim, and calls a point `REACHABLE` only when every sample matches and the cover first holds at the witness's sample. A point without a witness is `INCONCLUSIVE`. No checker starts for points that were already hit.
+
+In U1a the only checker is the added CLI of the [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) fork, so the plan sets `formal.backends` to `["informal"]`; for the example that is [plan-informal.json](docs/example/plan-informal.json). A plan that includes `native` stops with exit code 3 and writes nothing once a search is needed; the native checker arrives in U1b.
+
+It needs kirimasim 0.6.1 (for the replays and the baseline re-run) and the fork's `kirimasim-formal` and `informal`, both in the same directory. Locally, the pinned fork 2e6dd928 was built with `cargo build --locked --release -p informal-cli`, with `INFORMAL_CADICAL_DIR` pointing at a built CaDiCaL.
+
+```bash
+export KIRIMASIM=/path/to/kirimasim
+export FORK=/path/to/kirimasim-formal/target/release/kirimasim-formal
+python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/analyze-01
+```
+
+`--kirimasim` and `--informal` can replace the environment variables. With `--rerun-baseline`, the original simulation runs again with its recorded arguments and seed, and the analysis starts only if the design and the coverage match; otherwise the command exits with code 2 and writes nothing. For the example at depth 3, `state_10` is `REACHABLE` at sample 2 and `state_11` is `INCONCLUSIVE`, so the exit code is 4.
+
+Besides the four JSON files of `scan`, the output directory keeps the evidence under `evidence/`: one checker run in `evidence/<search_key>/` (everything the checker wrote, its standard output and error, and `invocation.json`), the checks of one point in `evidence/<run_key>/` (`check.json` and, for each replay, the DUT, testbench, result, coverage and waveform), and the baseline re-run in `evidence/baseline/`. `manifest.json` holds the hash of every file. The evidence includes waveforms and logs: do not commit it.
+
+| Exit code | Meaning for `analyze` |
+| --- | --- |
+| 0 | Every selected point is hit or `REACHABLE` |
+| 2 | Plan, input or mapping error (including an input missing from `formal.inputs`), contradicting assumptions (`INCONSISTENT`), a baseline mismatch, or the output directory already exists |
+| 3 | Checker failure or broken report, or a witness that fails the structural check, the replay or the reach-time check (`ERROR`); also a plan that includes `native` |
+| 4 | `INCONCLUSIVE`, `UNSUPPORTED`, no attempts or a timeout remains |
+| 130 | Interrupted |
+
+The verdicts and reasons, and the choices the implementation made within the specification, are in [HANDOFF.md (Japanese)](HANDOFF.md#u1a-の実装記録2026年12月14日). [tests/README.md (Japanese)](tests/README.md) describes the tests that run without a checker.
 
 ## What it decides
 
@@ -106,7 +135,7 @@ This repository is developed as part of the kirimasim series. The diagram is bas
 kirimasim-unr works after simulation and before coverage sign-off. kirimasim-regress runs a verification plan and reports how much coverage was hit; UNR takes the points that were still missed and finds out why. It does not simulate, it does not prove anything itself, and it never applies an exclusion.
 
 1. **Read (U0, available now).** UNR reads the result file and coverage file that kirimasim wrote, checks that the run is usable as evidence, and matches the points named in a plan. This is the arrow from kirimasim-unr to kirimasim in the diagram.
-2. **Search and replay (U1).** For each missed point, UNR asks the checkers kirimasim-formal and kirimasim-formal-native for an input sequence that reaches it, and replays that sequence on the original design in kirimasim's four-state simulation. A point that replays is a missing test. The checkers are not in the diagram because kirima-meta does not manage them.
+2. **Search and replay (U1; U1a with the fork is available now).** For each missed point, UNR asks the checkers kirimasim-formal and kirimasim-formal-native for an input sequence that reaches it, and replays that sequence on the original design in kirimasim's four-state simulation. A point that replays is a missing test. The checkers are not in the diagram because kirima-meta does not manage them.
 3. **Prove and review (U2).** A point is called unreachable only when a proof is checked independently of the checker that produced it. Such points become review candidates. A person decides whether to exclude each one and writes the exclusion into the kirimasim-regress plan; UNR does not edit the coverage or the plan.
 
 So UNR sits between the simulator and the checkers, and it hands its conclusions to people rather than to the coverage database.

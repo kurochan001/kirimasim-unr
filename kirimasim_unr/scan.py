@@ -1,23 +1,32 @@
-"""The scan command: read one simulation run and classify the planned points."""
+"""The scan command: read one simulation run and classify the planned points.
+
+``prepare`` is the input stage that analyze shares: it reads the plan, the
+result file, the coverage and the sources, checks them, and classifies the
+targets. It writes nothing.
+"""
 
 from __future__ import annotations
 
 import platform
 from dataclasses import dataclass
+from typing import Any
 
 from . import __version__
 from .coverage import (
     MAPPING_ERROR,
     NO_ATTEMPT,
     UNSUPPORTED,
+    Coverage,
+    InputFile,
     PointResult,
+    SimulationRun,
     check_coverage,
     check_result,
     classify,
     read_input,
 )
 from .keys import KEY_VERSION, model_key, point_key, run_key
-from .plan import load_plan
+from .plan import Plan, load_plan
 from .report import (
     MANIFEST_SCHEMA,
     OutputDirectory,
@@ -30,6 +39,28 @@ COMMAND = "scan"
 
 
 @dataclass(frozen=True)
+class Prepared:
+    plan_text: str
+    plan: Plan
+    result: InputFile
+    coverage_file: InputFile
+    sources: list[InputFile]
+    dut: InputFile
+    run: SimulationRun
+    coverage: Coverage
+    points: list[PointResult]
+    unselected: dict
+
+    @property
+    def inputs(self) -> list[InputFile]:
+        return [self.result, self.coverage_file, *self.sources, self.dut]
+
+    @property
+    def input_hashes(self) -> list[dict[str, str]]:
+        return [{"role": f.role, "sha256": f.sha256} for f in self.inputs]
+
+
+@dataclass(frozen=True)
 class ScanOutcome:
     exit_code: int
     out: str
@@ -37,33 +68,28 @@ class ScanOutcome:
     report: dict
 
 
-def run_scan(plan_text: str, out_text: str, argv: list[str]) -> ScanOutcome:
-    out = OutputDirectory(out_text)
-    out.check_absent()  # Stop before reading anything (CLI-01).
-
+def prepare(plan_text: str) -> Prepared:
     plan = load_plan(plan_text)
     result = read_input("result", "結果ファイル", plan.result)
     coverage_file = read_input("coverage", "カバレッジ", plan.coverage)
     sources = [read_input("simulation-source", "ソース", s) for s in plan.sources]
     dut = read_input("formal-source", "DUT ソース", plan.formal_source)
-
     run = check_result(plan, result)
     coverage = check_coverage(coverage_file)
     points, unselected = classify(plan, coverage)
-    exit_code = exit_code_of(points)
+    return Prepared(plan_text, plan, result, coverage_file, sources, dut, run, coverage, points, unselected)
 
-    inputs = [result, coverage_file, *sources, dut]
-    input_hashes = [{"role": f.role, "sha256": f.sha256} for f in inputs]
-    tools = {"kirimasim-unr": __version__, "simulator": run.tool}
-    point_rows = []
-    for point in points:
+
+def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = []
+    for point in prep.points:
         target = point.target
         row = point.directive
-        p_key = point_key(coverage.design, target.kind, target.name, row.source) if row else None
-        m_key = model_key(plan, target, [dut.sha256])
-        r_key = (run_key(p_key, m_key, COMMAND, input_hashes, plan.canonical_sha256, tools, plan)
-                 if p_key else None)
-        point_rows.append({
+        p_key = point_key(prep.coverage.design, target.kind, target.name, row.source) if row else None
+        m_key = model_key(prep.plan, target, [prep.dut.sha256])
+        r_key = (run_key(p_key, m_key, command, prep.input_hashes, prep.plan.canonical_sha256, tools,
+                         prep.plan) if p_key else None)
+        rows.append({
             "id": target.id,
             "kind": target.kind,
             "name": target.name,
@@ -78,37 +104,58 @@ def run_scan(plan_text: str, out_text: str, argv: list[str]) -> ScanOutcome:
             "model_key": m_key,
             "run_key": r_key,
         })
+    return rows
 
-    simulation = {
+
+def simulation_record(prep: Prepared) -> dict[str, Any]:
+    run = prep.run
+    return {
         "tool": run.tool,
         "seed": run.seed,
         "options": list(run.options),
         "plusargs": list(run.plusargs),
         "end_reason": run.end_reason,
-        "design": coverage.design,
+        "design": prep.coverage.design,
         "warnings": {"diagnostics": run.diagnostics_warnings, "reports": run.report_warnings},
     }
-    documents = build_documents(COMMAND, exit_code, point_rows, points, unselected, simulation)
-    manifest = {
+
+
+def manifest_base(command: str, argv: list[str], prep: Prepared, exit_code: int,
+                  conditions: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
         "schema": MANIFEST_SCHEMA,
         "complete": True,
-        "command": COMMAND,
+        "command": command,
         "argv": list(argv),
         "tool": {"name": "kirimasim-unr", "version": __version__},
         "key_version": KEY_VERSION,
         "conditions": {
             "python": platform.python_version(),
             "simulation_directory": "--result の引数と結果ファイルの場所から復元",
+            **(conditions or {}),
         },
-        "plan": {"path": plan_text, "sha256": plan.sha256},
+        "plan": {"path": prep.plan_text, "sha256": prep.plan.sha256},
         "input_path_base": "plan_directory",
-        "inputs": [{"role": f.role, "path": f.text, "sha256": f.sha256} for f in inputs],
+        "inputs": [{"role": f.role, "path": f.text, "sha256": f.sha256} for f in prep.inputs],
         "exit_code": exit_code,
     }
 
+
+def run_scan(plan_text: str, out_text: str, argv: list[str]) -> ScanOutcome:
+    out = OutputDirectory(out_text)
+    out.check_absent()  # Stop before reading anything (CLI-01).
+
+    prep = prepare(plan_text)
+    exit_code = exit_code_of(prep.points)
+    tools = {"kirimasim-unr": __version__, "simulator": prep.run.tool}
+    rows = point_rows(prep, COMMAND, tools)
+    documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,
+                                simulation_record(prep))
+    manifest = manifest_base(COMMAND, argv, prep, exit_code)
+
     out.create()
     publish(out, documents, manifest)
-    return ScanOutcome(exit_code, out_text, points, documents.report)
+    return ScanOutcome(exit_code, out_text, prep.points, documents.report)
 
 
 def problem_lines(points: list[PointResult]) -> list[str]:

@@ -1,0 +1,38 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example/idle-result.json",
+    "coverage": "../../runs/example/idle.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": ["fsm.sv", "tb.sv"]
+  },
+  "formal": {
+    "top": "fsm",
+    "source": "fsm.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [{"name": "en", "width": 1}],
+    "assumptions": [],
+    "depth": 3,
+    "backends": ["informal"],
+    "timeout_s": 45
+  },
+  "targets": [
+    {
+      "id": "state_10",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_10",
+      "source": [0, 12, 3],
+      "label": "cp_10"
+    },
+    {
+      "id": "state_11",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_11",
+      "source": [0, 13, 3],
+      "label": "cp_11"
+    }
+  ]
+}

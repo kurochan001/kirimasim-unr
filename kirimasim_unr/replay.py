@@ -1,0 +1,398 @@
+"""Checking a witness and replaying it on the original DUT (spec BMC-02).
+
+1. Structural check: the fork's VCD becomes a list of samples; every planned
+   input is there with its width, every value is 0 or 1, and the sample count
+   is ``sample + 1``.
+2. Replay: a generated testbench drives the inputs of each sample before the
+   rising edge, and kirimasim runs the unchanged DUT in four-state mode.
+3. State match: the replay's value of every witness signal just before each
+   rising edge equals the witness.
+4. Reach time: replays cut after ``sample`` and ``sample + 1`` rising edges
+   differ in the target's successes by exactly one.
+
+Each check that fails ends in a Finding with the verdict of the BMC-02 table.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import procs, screen, vcd
+from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
+from .jsonutil import JsonError, load_json_strict
+from .plan import FormalInput
+
+REPLAY_TIMEOUT_S = 120
+TB_NAMES = ("kirimasim_unr_replay", "kirimasim_unr_replay_tb")
+INSTANCE = "dut"
+TRACE_COMMENT = re.compile(r"informal trace of (?P<name>\S+): (?P<cycles>\d+) cycles")
+FAILED_LINE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+): error: Assertion failed \[(?P<scope>[^\]@]+?) @")
+UNCONNECTED = "[-Wunconnected-input-port]"
+MISSING_PORT = re.compile(r"port '([^']+)' does not exist")
+
+
+class Finding(Exception):
+    """A check that decides the point: verdict, reason and exit code (spec BMC-02)."""
+
+    def __init__(self, verdict: str, reason: str, exit_code: int, message: str):
+        super().__init__(message)
+        self.verdict, self.reason, self.exit_code, self.message = verdict, reason, exit_code, message
+
+
+def _error(reason: str, message: str) -> Finding:
+    return Finding("ERROR", reason, EXIT_FAILURE, message)
+
+
+def _plan_mismatch(message: str) -> Finding:
+    return Finding("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH", EXIT_INPUT, message)
+
+
+# ------------------------------------------------------------- structural check
+
+
+@dataclass
+class Witness:
+    sample: int
+    signals: list[tuple[str, int]]  # Every top-level signal but the clock, in VCD order.
+    rows: list[dict[str, str]]  # Sample t: signal name -> bits.
+    inputs: list[FormalInput]
+
+
+def read_witness(run_dir: Path, vcd_text: str, top: str, label: str, sample: int,
+                 clock: str, inputs: tuple[FormalInput, ...]) -> Witness:
+    """Check the fork's witness VCD for ``label`` and turn it into samples."""
+    root = run_dir.resolve()
+    path = (run_dir / vcd_text)
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise _error("WITNESS_MISSING", f"到達例 {vcd_text} がありません") from None
+    if not resolved.is_relative_to(root):
+        raise _error("WITNESS_OUTSIDE", f"到達例 {vcd_text} が検証器の出力先の外を指しています")
+    try:
+        dump = vcd.parse(resolved.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, vcd.VcdError) as error:
+        raise _error("WITNESS_INVALID", f"到達例 {vcd_text} を読めません（{error}）") from None
+
+    cycles = [m for m in (TRACE_COMMENT.search(c) for c in dump.comments) if m]
+    if len(cycles) != 1 or cycles[0]["name"] != f"{top}.{label}":
+        raise _error("WITNESS_INVALID", f"到達例 {vcd_text} に {top}.{label} の周期数の注記がありません")
+    if int(cycles[0]["cycles"]) != sample + 1:
+        raise _error("WITNESS_INVALID",
+                     f"到達例の周期数 {cycles[0]['cycles']} が sample+1（{sample + 1}）と違います")
+
+    by_name: dict[str, list[vcd.Var]] = {}
+    for var in dump.scope_vars((top,)):
+        by_name.setdefault(var.name, []).append(var)
+    signals: list[tuple[str, int]] = []
+    codes: dict[str, str] = {}
+    for name, found in by_name.items():
+        if name == clock:
+            continue
+        if len(found) != 1:
+            raise _error("WITNESS_INVALID", f"到達例に信号 {name} が {len(found)} 個あります")
+        signals.append((name, found[0].width))
+        codes[name] = found[0].code
+    widths = dict(signals)
+    for item in inputs:
+        if item.name not in widths:
+            raise _plan_mismatch(f"計画の入力 {item.name} が検証器の到達例にありません。"
+                                 "formal.inputs が DUT の入力ポートと合っているか確かめてください")
+        if widths[item.name] != item.width:
+            raise _plan_mismatch(f"計画の入力 {item.name} の幅 {item.width} が、到達例の幅 "
+                                 f"{widths[item.name]} と違います")
+
+    flags = [v for v in dump.scope_vars(("informal",)) if v.name == f"{top}.{label}"]
+    if len(flags) != 1 or flags[0].width != 1:
+        raise _error("WITNESS_INVALID", f"到達例に {top}.{label} の到達フラグがありません")
+    if dump.end_time < 10 * sample:
+        raise _error("WITNESS_INVALID", f"到達例がサンプル {sample} の時刻 {10 * sample} まで続いていません")
+    rows = []
+    for t in range(sample + 1):
+        row = {}
+        for name, _ in signals:
+            value = dump.value_at(codes[name], 10 * t)
+            if value is None or set(value) - {"0", "1"}:
+                raise _error("WITNESS_INVALID", f"到達例のサンプル {t} の {name} が0か1ではありません（{value}）")
+            row[name] = value
+        rows.append(row)
+        flag = dump.value_at(flags[0].code, 10 * t)
+        if flag != ("1" if t == sample else "0"):
+            raise _error("WITNESS_INVALID",
+                         f"到達例の到達フラグがサンプル {t} で {flag} です（サンプル {sample} で初めて1のはず）")
+    return Witness(sample, signals, rows, list(inputs))
+
+
+# ---------------------------------------------------------------------- replay
+
+
+def testbench_name(formal_top: str) -> str:
+    return next(name for name in TB_NAMES if name != formal_top)
+
+
+def testbench(tb: str, top: str, clock: str, witness: Witness, edges: int, version: str) -> str:
+    """A testbench that drives the witness inputs of samples 0..edges-1."""
+    lines = [
+        f"// Generated by kirimasim-unr {version} to replay a witness on the unchanged DUT.",
+        f"module {tb};",
+        f"  logic {clock};",
+    ]
+    for item in witness.inputs:
+        width = f"[{item.width - 1}:0] " if item.width > 1 else ""
+        lines.append(f"  logic {width}{item.name};")
+    ports = ", ".join(f".{name}({name})" for name in [clock, *(i.name for i in witness.inputs)])
+    lines += [f"  {top} {INSTANCE}({ports});", "  initial begin", f"    {clock} = 1'b0;"]
+    for t in range(edges):
+        for item in witness.inputs:
+            lines.append(f"    {item.name} = {item.width}'b{witness.rows[t][item.name]};")
+        lines += [f"    #5 {clock} = 1'b1;", f"    #5 {clock} = 1'b0;"]
+    lines += ["    $finish;", "  end", "endmodule", ""]
+    return "\n".join(lines)
+
+
+@dataclass
+class ReplayRun:
+    edges: int
+    directory: Path
+    execution: procs.Execution | None = None
+    result: dict[str, Any] | None = None
+    coverage: dict[str, Any] | None = None
+    wave: vcd.Vcd | None = None
+    assert_failures: list[dict[str, Any]] = field(default_factory=list)
+
+    def summary(self, root: Path) -> dict[str, Any]:
+        return {
+            "edges": self.edges,
+            "directory": self.directory.relative_to(root).as_posix(),
+            "execution": self.execution.record() if self.execution else None,
+            "assert_failures": self.assert_failures,
+        }
+
+
+@dataclass(frozen=True)
+class ReplayContext:
+    simulator: Path
+    dut_bytes: bytes
+    dut_text: str
+    formal_top: str
+    clock: str
+    asserts: frozenset[str]
+    assumptions: frozenset[str]
+    version: str
+
+
+def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path) -> ReplayRun:
+    tb = testbench_name(ctx.formal_top)
+    directory.mkdir()
+    (directory / "dut.sv").write_bytes(ctx.dut_bytes)
+    (directory / "tb.sv").write_text(
+        testbench(tb, ctx.formal_top, ctx.clock, witness, edges, ctx.version), encoding="utf-8")
+    argv = [f"--top={tb}", "--state=4", "--fail-on-error", "--wave=wave.vcd",
+            "--coverage=coverage.json", "--result=result.json", "dut.sv", "tb.sv"]
+    run = ReplayRun(edges, directory)
+    run.execution = procs.run([str(ctx.simulator), *argv], directory, REPLAY_TIMEOUT_S,
+                              directory / "stdout.txt", directory / "stderr.txt", ["kirimasim", *argv])
+    _check_replay(ctx, run, tb)
+    return run
+
+
+def _load(path: Path, what: str) -> Any:
+    try:
+        return load_json_strict(path.read_bytes())
+    except FileNotFoundError:
+        raise _error("REPLAY_FAILED", f"再生の{what}がありません（{path.name}）") from None
+    except (OSError, JsonError) as error:
+        raise _error("REPLAY_FAILED", f"再生の{what}を読めません（{error}）") from None
+
+
+def _count(doc: dict, *keys: str) -> int:
+    value: Any = doc
+    for key in keys:
+        if not isinstance(value, dict) or key not in value:
+            raise _error("REPLAY_FAILED", f"再生の結果ファイルに {'.'.join(keys)} がありません")
+        value = value[key]
+    if type(value) is not int or value < 0:
+        raise _error("REPLAY_FAILED", f"再生の結果ファイルの {'.'.join(keys)} が整数ではありません")
+    return value
+
+
+def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str) -> None:
+    execution = run.execution
+    assert execution is not None
+    if execution.timed_out:
+        raise _error("REPLAY_FAILED", f"再生が {REPLAY_TIMEOUT_S} 秒で終わりませんでした")
+    stderr = (run.directory / "stderr.txt").read_text(encoding="utf-8", errors="replace")
+    result = _load(run.directory / "result.json", "結果ファイル")
+    run.result = result
+    if not isinstance(result, dict) or result.get("schema") != "kirimasim.result/1":
+        raise _error("REPLAY_FAILED", "再生の結果ファイルが kirimasim.result/1 ではありません")
+    if result.get("stage") != "simulation":
+        first = result.get("first_error") or {}
+        missing = MISSING_PORT.search(str(first.get("message", "")))
+        if missing:
+            raise _plan_mismatch(f"計画の入力 {missing.group(1)} が DUT のポートにありません")
+        raise _error("REPLAY_FAILED", f"再生がシミュレーションまで進みませんでした（{result.get('stage')!r}: "
+                                      f"{first.get('message', '')}）")
+    if _count(result, "diagnostics", "errors"):
+        raise _error("REPLAY_FAILED", "再生でエラボレーションのエラーがありました")
+    if _count(result, "diagnostics", "warnings"):
+        if UNCONNECTED in stderr:
+            raise _plan_mismatch("再生で未接続の入力ポートの警告が出ました。formal.inputs に書き漏らした"
+                                 "入力があります（stderr.txt）")
+        raise _error("REPLAY_WARNINGS", "再生で警告が出ました（stderr.txt）。警告0の再生だけを根拠にします")
+    end = result.get("end")
+    if not isinstance(end, dict) or end.get("reason") != "finish":
+        raise _error("REPLAY_FAILED", "再生が $finish で終わっていません")
+    if _count(result, "reports", "fatal"):
+        raise _error("REPLAY_FAILED", "再生で致命的なエラーがありました")
+    failures = _count(result, "reports", "assertion_failures")
+    if _count(result, "reports", "error") != failures:
+        raise _error("REPLAY_FAILED", "再生でアサーション以外のエラーがありました（stderr.txt）")
+    _classify_failures(ctx, run, stderr, failures, tb)
+    expected = 1 if failures else 0
+    if execution.returncode != expected or result.get("exit_code") != expected:
+        raise _error("REPLAY_FAILED", f"再生の終了値 {execution.returncode} が想定（{expected}）と違います")
+    run.coverage = _load(run.directory / "coverage.json", "カバレッジ")
+    try:
+        run.wave = vcd.parse((run.directory / "wave.vcd").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise _error("REPLAY_FAILED", "再生の波形 wave.vcd がありません") from None
+    except (OSError, UnicodeDecodeError, vcd.VcdError) as error:
+        raise _error("REPLAY_FAILED", f"再生の波形を読めません（{error}）") from None
+
+
+def _classify_failures(ctx: ReplayContext, run: ReplayRun, stderr: str, failures: int, tb: str) -> None:
+    """Allow failures of the DUT's asserts (spec B10); refuse failed assumptions."""
+    lines = [m for m in (FAILED_LINE.match(line) for line in stderr.splitlines()) if m]
+    if len(lines) != failures:
+        raise _error("REPLAY_FAILED", f"再生のアサーション失敗 {failures} 件のうち、"
+                                      f"場所を読めたのは {len(lines)} 件です")
+    for match in lines:
+        where = f"{match['file']}:{match['line']}"
+        if match["file"] != "dut.sv" or match["scope"].strip() != f"{tb}.{INSTANCE}":
+            raise _error("REPLAY_FAILED", f"再生で DUT 以外のアサーションが失敗しました（{where}）")
+        found = screen.assertion_label(ctx.dut_text, int(match["line"]))
+        if found is None:
+            raise _error("REPLAY_FAILED", f"再生で失敗したアサーション（{where}）のラベルを特定できません")
+        label, kind = found
+        if kind == "assume" or label in ctx.assumptions:
+            raise _error("WITNESS_VIOLATES_ASSUMPTION",
+                         f"到達例を再生すると仮定 {label} が成り立ちません（{where}）。到達例は合法な経路ではありません")
+        if label not in ctx.asserts:
+            raise _error("REPLAY_FAILED", f"再生で失敗した {label}（{where}）が検証器の assert の一覧にありません")
+        run.assert_failures.append({"label": label, "line": int(match["line"])})
+
+
+# ---------------------------------------------------------- matching and time
+
+
+def _rising_edges(wave: vcd.Vcd, tb: str, clock: str) -> list[int]:
+    clocks = [v for v in wave.scope_vars((tb,)) if v.name == clock]
+    if len(clocks) != 1:
+        raise _error("REPLAY_FAILED", f"再生の波形にクロック {tb}.{clock} がありません")
+    code = clocks[0].code
+    edges, previous = [], None
+    for time in wave.change_times(code):
+        value = wave.value_at(code, time)
+        if previous == "0" and value == "1":
+            edges.append(time)
+        previous = value
+    return edges
+
+
+def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> list[dict[str, Any]]:
+    """Compare every witness signal at every sample with the replay (spec BMC-02.3)."""
+    edges = _rising_edges(wave, tb, clock)
+    if len(edges) != witness.sample + 1:
+        raise _error("REPLAY_FAILED", f"再生の立ち上がりが {len(edges)} 回で、{witness.sample + 1} 回ではありません")
+    signals = {v.name: v for v in wave.scope_vars((tb, INSTANCE))}
+    rows = []
+    for t, edge in enumerate(edges):
+        row: dict[str, Any] = {"sample": t, "time": edge, "values": {}}
+        for name, width in witness.signals:
+            var = signals.get(name)
+            if var is None:
+                raise _error("REPLAY_SIGNAL_MISSING", f"再生の波形に {tb}.{INSTANCE}.{name} がありません")
+            if var.width != width:
+                raise _error("REPLAY_MISMATCH", f"{name} の幅が到達例 {width}、再生 {var.width} で違います")
+            got = wave.value_before(var.code, edge)
+            want = witness.rows[t][name]
+            row["values"][name] = got
+            if got == want:
+                continue
+            if got is None or set(got) & {"x", "z"}:
+                if t == 0:
+                    raise Finding("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE", EXIT_UNDECIDED,
+                                  f"再生の時点0で {name} が {got} で、到達例は {want} と置いています。"
+                                  "初期値のない状態です。リセットや初期値をモデルの仮定に加えて再実行してください")
+                raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
+                              f"再生のサンプル {t} で {name} が {got} で、到達例は {want} です。"
+                              "2値のモデルが4値の動作を表せていません")
+            raise _error("REPLAY_MISMATCH", f"再生のサンプル {t} で {name} が {got} で、到達例の {want} と違います")
+        rows.append(row)
+    return rows
+
+
+def _target_counts(coverage: Any, tb: str, label: str, line: int, column: int) -> tuple[int, int]:
+    name = f"{tb}.{INSTANCE}.{label}"
+    rows = coverage.get("directives") if isinstance(coverage, dict) else None
+    if not isinstance(rows, list):
+        raise _error("REPLAY_FAILED", "再生のカバレッジに directives がありません")
+    found = [r for r in rows if isinstance(r, dict) and r.get("kind") == "cover-property"
+             and r.get("name") == name and isinstance(r.get("source"), list)
+             and r["source"][1:] == [line, column]]
+    if len(found) != 1:
+        raise _error("REPLAY_FAILED", f"再生のカバレッジで {name}（{line} 行 {column} 列）を1つに特定できません")
+    attempts, successes = found[0].get("attempts"), found[0].get("successes")
+    if type(attempts) is not int or type(successes) is not int:
+        raise _error("REPLAY_FAILED", f"再生のカバレッジの {name} の件数が整数ではありません")
+    return attempts, successes
+
+
+def check_reach_time(runs: list[ReplayRun], tb: str, label: str, line: int, column: int,
+                     sample: int) -> dict[str, Any]:
+    """The target first succeeds at ``sample`` (spec BMC-02.4)."""
+    counts = []
+    for run in runs:
+        attempts, successes = _target_counts(run.coverage, tb, label, line, column)
+        if attempts != run.edges:
+            raise _error("REACH_TIME_MISMATCH", f"立ち上がり {run.edges} 回の再生で attempts が {attempts} です")
+        counts.append({"edges": run.edges, "attempts": attempts, "successes": successes})
+    if sample == 0:
+        ok = counts[0]["successes"] == 1
+    else:
+        ok = counts[1]["successes"] - counts[0]["successes"] == 1
+    if not ok:
+        raise _error("REACH_TIME_MISMATCH",
+                     "到達時点を確かめられません。立ち上がりの回数を1回増やしたときの successes の差が1ではありません"
+                     f"（{counts}）")
+    return {"counts": counts}
+
+
+def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, column: int,
+                   directory: Path) -> dict[str, Any]:
+    """Run the replays for one witness and return the record of every check.
+
+    Raises Finding when a check decides the point. ``directory`` must not exist.
+    """
+    directory.mkdir()
+    tb = testbench_name(ctx.formal_top)
+    record: dict[str, Any] = {"testbench_top": tb, "instance": f"{tb}.{INSTANCE}", "replays": []}
+    full = _replay(ctx, witness, witness.sample + 1, directory / f"replay-{witness.sample + 1}")
+    record["replays"].append(full.summary(directory))
+    assert full.wave is not None
+    record["states"] = match_states(full.wave, tb, ctx.clock, witness)
+    runs = [full]
+    if witness.sample > 0:
+        cut = _replay(ctx, witness, witness.sample, directory / f"replay-{witness.sample}")
+        record["replays"].insert(0, cut.summary(directory))
+        runs = [cut, full]
+    record["reach_time"] = check_reach_time(runs, tb, label, line, column, witness.sample)
+    record["assert_failures"] = full.assert_failures
+    return record
+
+
+__all__ = ["EXIT_OK", "Finding", "ReplayContext", "Witness", "read_witness", "replay_witness"]

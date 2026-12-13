@@ -61,8 +61,8 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 | --- | --- |
 | [kirimasim](https://github.com/kurochan001/kirimasim) | SystemVerilog シミュレータ本体です。UNR は結果ファイル（`--result`）とカバレッジファイル（`--coverage`）を読み、到達例を 4 値のシミュレーションで再生します |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | InFormal のフォークです。追加の CLI が有界モデル検査を実行し、到達例を VCD で出力します。U1a から使います |
-| kirimasim-formal-native（現在は非公開） | slang と Z3 による独自の検証器です。U1b で kirimasim-formal と比較します |
-| kirimasim-formal-tests（現在は非公開） | 2つの検証器に共通の仕様と試験です |
+| [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) | slang と Z3 による独自の検証器です。U1b で kirimasim-formal と比較します |
+| [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | 2つの検証器に共通の仕様と試験です。UNR は検算・再生の手順と結果の契約をここに合わせます |
 | [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) | 回帰テストのツールです。承認済みの除外はこちらで適用し、UNR は元のカバレッジを書き換えません |
 | [lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook) | LSI 検証の手引きです。例 `local-coverage-unreachable` の分類の語彙に合わせ、その回路を2つ目の例題に使います |
 

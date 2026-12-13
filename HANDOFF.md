@@ -1,6 +1,6 @@
 # kirimasim-unr 開発引き継ぎ
 
-2026年12月13日 · Claude Code 向け · 非公開リポジトリ
+2026年12月13日 · Claude Code 向け
 
 **最初の作業は U0 の `scan` です。** [仕様書](docs/spec.ja.md) の第3・4節、[受け入れ試験](docs/acceptance.ja.md) の S01〜S15、[FSM の再現手順](docs/example/README.md) を読み、手元の既存ファイルから未達点を正しく取り出せる状態にしてください。初回は検証器やシミュレータ本体に手を入れず、このリポジトリ内で完結できます。
 

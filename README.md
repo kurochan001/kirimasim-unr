@@ -61,8 +61,8 @@ This repository is developed as part of the kirimasim series. How the repositori
 | --- | --- |
 | [kirimasim](https://github.com/kurochan001/kirimasim) | The SystemVerilog simulator. UNR reads its result file (`--result`) and coverage file (`--coverage`), and replays witnesses in four-state simulation |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | A fork of InFormal. Its added CLI runs bounded model checking and writes witnesses as VCD. Used from U1a |
-| kirimasim-formal-native (currently private) | A separate checker built on slang and Z3. Compared with kirimasim-formal in U1b |
-| kirimasim-formal-tests (currently private) | The shared specification and tests for the two checkers |
+| [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) | A separate checker built on slang and Z3. Compared with kirimasim-formal in U1b |
+| [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | The shared specification and tests for the two checkers. UNR follows its result contract and its checking and replay steps |
 | [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) | The regression tool. It applies approved exclusions; UNR never rewrites the original coverage |
 | [lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook) | A guide to LSI verification. UNR follows the vocabulary of its `local-coverage-unreachable` example and uses that circuit as its second example |
 

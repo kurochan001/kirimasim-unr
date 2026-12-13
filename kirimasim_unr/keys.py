@@ -1,0 +1,79 @@
+"""The point, model and run keys of spec IN-04.
+
+Each key is the SHA-256 of a canonical JSON structure that names its own
+layout version. Change ``KEY_VERSION`` whenever a key's parts change, so that
+verdicts under old keys are never reused.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .jsonutil import digest
+from .plan import Plan, Target
+
+KEY_VERSION = "kirimasim-unr.keys/1"
+
+
+def point_key(design: str, kind: str, name: str, source: tuple[int, int, int]) -> str:
+    """The simulation design, kind, full hierarchy and source of a point."""
+    return digest({
+        "key": "point",
+        "version": KEY_VERSION,
+        "design": design,
+        "kind": kind,
+        "name": name,
+        "source": list(source),
+    })
+
+
+def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
+    """The DUT sources and the formal model conditions, without search limits.
+
+    U0 does no semantic analysis, so the model is the DUT source contents in
+    order, the formal top, clock, edge, initial values, inputs and
+    assumptions, and the target's kind and label. depth, timeout_s and
+    backends belong to the run key only.
+    """
+    return digest({
+        "key": "model",
+        "version": KEY_VERSION,
+        "dut_sources": dut_sha256,
+        "top": plan.formal_top,
+        "clock": plan.clock,
+        "edge": plan.edge,
+        "initial": plan.initial,
+        "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
+        "assumptions": list(plan.assumptions),
+        "target": {"kind": target.kind, "label": target.label},
+    })
+
+
+def run_key(
+    point: str,
+    model: str,
+    command: str,
+    inputs: list[dict[str, str]],
+    plan_sha256: str,
+    tools: dict[str, Any],
+    plan: Plan,
+) -> str:
+    """The point and model keys, input hashes, plan, tools and search limits.
+
+    Dates and output paths are not part of it.
+    """
+    return digest({
+        "key": "run",
+        "version": KEY_VERSION,
+        "point_key": point,
+        "model_key": model,
+        "command": command,
+        "inputs": inputs,
+        "plan": plan_sha256,
+        "tools": tools,
+        "search": {
+            "depth": plan.depth,
+            "timeout_s": plan.timeout_s,
+            "backends": list(plan.backends),
+        },
+    })

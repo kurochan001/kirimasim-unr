@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kirimasim-unr"
+version = "0.1.0.dev0"
+description = "Classify coverage points that a simulation did not hit (kirimasim series)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+kirimasim-unr = "kirimasim_unr.cli:main"
+
+[tool.setuptools]
+packages = ["kirimasim_unr"]

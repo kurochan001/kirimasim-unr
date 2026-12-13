@@ -1,0 +1,456 @@
+"""Checking a simulation run and classifying the selected points.
+
+Spec IN-02 (the run is valid), IN-03 (classification) and IN-04 (mapping).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path, PurePath
+from typing import Any
+
+from .errors import InputError
+from .jsonutil import (
+    U32,
+    U64,
+    join,
+    load_json,
+    require_list,
+    require_object,
+    require_text,
+    require_uint,
+    sha256_hex,
+)
+from .plan import DIRECTIVE_KINDS, SUPPORTED_KIND, Plan, PlanFile, Target
+
+RESULT_SCHEMA = "kirimasim.result/1"
+COVERAGE_SCHEMA = "kirimasim.coverage/1"
+COVERAGE_DEFINITIONS = "functional-1"
+
+# The simulator options that U0 accepts: the base form of spec IN-02.2.
+ACCEPTED_OPTIONS = ("state", "top", "coverage", "result")
+REQUIRED_OPTIONS = ("top", "coverage", "result")
+
+# Classification (spec IN-03).
+HIT = "HIT"
+MISS = "MISS"
+NO_ATTEMPT = "NO_ATTEMPT"
+UNSUPPORTED = "UNSUPPORTED"
+MAPPING_ERROR = "MAPPING_ERROR"
+SCAN_CLASSES = (HIT, MISS, NO_ATTEMPT, UNSUPPORTED, MAPPING_ERROR)
+
+# Reasons and warnings recorded for a point.
+NOT_FOUND = "NOT_FOUND"
+KIND_MISMATCH = "KIND_MISMATCH"
+DUPLICATE_NAME = "DUPLICATE_NAME"
+SOURCE_MISMATCH = "SOURCE_MISMATCH"
+UNSUPPORTED_KIND = "UNSUPPORTED_KIND"
+SOURCE_FILE_NUMBER_CHANGED = "SOURCE_FILE_NUMBER_CHANGED"
+VACUOUS_SUCCESSES_ONLY = "VACUOUS_SUCCESSES_ONLY"
+
+COUNTER_NAMES = {
+    "cover-property": ("attempts", "successes", "vacuous"),
+    "cover-sequence": ("attempts", "matches"),
+}
+POINT_KINDS = ("coverpoint-bin", "cross-bin", "coverpoint-default-bin")
+UNMEASURED_KINDS = ("coverpoint-bin", "cross-bin")
+ITEM_OPTIONS = ("goal", "comment", "cross_num_print_missing")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class InputFile:
+    role: str
+    text: str
+    path: Path
+    sha256: str
+    data: bytes
+
+
+def read_input(role: str, label: str, item: PlanFile) -> InputFile:
+    display = f"{label} {item.text}"
+    try:
+        data = item.path.read_bytes()
+    except OSError as error:
+        raise InputError(display, None, f"読めません（{error.strerror}）") from None
+    return InputFile(role, item.text, item.path, sha256_hex(data), data)
+
+
+# ---------------------------------------------------------------- result file
+
+
+@dataclass(frozen=True)
+class SimulationRun:
+    tool: dict[str, Any]
+    seed: int
+    args: tuple[str, ...]
+    plusargs: tuple[str, ...]
+    end_reason: str
+    diagnostics_warnings: int
+    report_warnings: int
+
+
+def check_result(plan: Plan, result: InputFile) -> SimulationRun:
+    """Check that the run completed normally and matches the plan (IN-02)."""
+    src = f"結果ファイル {result.text}"
+    doc = load_json(result.data, src)
+    require_object(doc, src, None, ("schema", "tool", "args", "seed", "stage", "exit_code", "files"),
+                   allow_unknown=True)
+    if doc["schema"] != RESULT_SCHEMA:
+        raise InputError(src, "schema", f"未知の版 {doc['schema']!r} です（{RESULT_SCHEMA} だけを受理します）")
+    tool = require_object(doc["tool"], src, "tool", ("name", "version", "commit"), allow_unknown=True)
+    for key in ("name", "version", "commit"):
+        require_text(tool[key], src, join("tool", key))
+    seed = require_uint(doc["seed"], src, "seed")
+    if doc["stage"] != "simulation":
+        raise InputError(src, "stage", f"シミュレーションまで進んでいません（{doc['stage']!r}）")
+    exit_code = doc["exit_code"]
+    if type(exit_code) is not int or exit_code != 0:
+        raise InputError(src, "exit_code", f"シミュレーションが正常に終わっていません（{exit_code!r}）")
+    require_object(doc, src, None, ("end", "reports"), allow_unknown=True)
+    end = require_object(doc["end"], src, "end", ("reason",), allow_unknown=True)
+    if end["reason"] != "finish":
+        raise InputError(src, "end.reason", f"U0 は finish で完走した実行だけを受理します（{end['reason']!r}）")
+    reports = require_object(
+        doc["reports"], src, "reports", ("info", "warning", "error", "fatal", "assertion_failures"),
+        allow_unknown=True,
+    )
+    for key in ("info", "warning", "error", "fatal"):
+        require_uint(reports[key], src, join("reports", key))
+    if reports["assertion_failures"] is None:
+        raise InputError(src, "reports.assertion_failures",
+                         "null です。アサーション失敗の有無を確かめられない実行は受理しません")
+    require_uint(reports["assertion_failures"], src, "reports.assertion_failures")
+    # Without --fail-on-error a failed assertion still ends with exit code 0
+    # (plan review R6), so these counts are checked apart from the exit code.
+    for key in ("error", "fatal", "assertion_failures"):
+        if reports[key] != 0:
+            raise InputError(src, join("reports", key),
+                             f"{reports[key]} 件あります。エラーやアサーション失敗のある実行は根拠にしません")
+    diagnostics_warnings = 0
+    if "diagnostics" in doc:
+        diagnostics = require_object(doc["diagnostics"], src, "diagnostics", ("errors", "warnings"),
+                                     allow_unknown=True)
+        if require_uint(diagnostics["errors"], src, "diagnostics.errors") != 0:
+            raise InputError(src, "diagnostics.errors", "エラボレーションのエラーがあります")
+        diagnostics_warnings = require_uint(diagnostics["warnings"], src, "diagnostics.warnings")
+    if "first_error" in doc:
+        raise InputError(src, "first_error", "エラーが記録されています")
+
+    args = require_list(doc["args"], src, "args")
+    for i, arg in enumerate(args):
+        if type(arg) is not str:
+            raise InputError(src, f"args[{i}]", "文字列ではありません")
+    options, sources, plusargs = _parse_args(args, src)
+    if options["top"] != plan.top:
+        raise InputError(src, "args", f"--top={options['top']} が計画のトップ {plan.top!r} と違います")
+
+    files = require_object(doc["files"], src, "files", ("coverage",), allow_unknown=True)
+    coverage_files = require_list(files["coverage"], src, "files.coverage")
+    if coverage_files != [options["coverage"]]:
+        raise InputError(src, "files.coverage",
+                         f"--coverage={options['coverage']} の1件だけではありません（{coverage_files!r}）")
+
+    cwd = _simulation_directory(result.path, options["result"], src)
+    _same_file(src, "--coverage", options["coverage"], cwd, plan.coverage.path, "simulation.coverage")
+    if len(sources) != len(plan.sources):
+        raise InputError(src, "args", f"ソースが {len(sources)} 個で、計画の {len(plan.sources)} 個と違います")
+    for i, (arg, planned) in enumerate(zip(sources, plan.sources)):
+        _same_file(src, "ソース", arg, cwd, planned.path, f"simulation.sources[{i}]")
+
+    return SimulationRun(
+        tool=dict(tool),
+        seed=seed,
+        args=tuple(args),
+        plusargs=tuple(plusargs),
+        end_reason=end["reason"],
+        diagnostics_warnings=diagnostics_warnings,
+        report_warnings=reports["warning"],
+    )
+
+
+def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], list[str]]:
+    """Split the recorded command line into options, sources and plusargs."""
+    options: dict[str, str] = {}
+    sources: list[str] = []
+    plusargs: list[str] = []
+    for arg in args:
+        if arg.startswith("+"):
+            plusargs.append(arg)  # Stimulus of this run: recorded only (IN-02.2).
+            continue
+        if not arg.startswith("-"):
+            sources.append(arg)
+            continue
+        name, equals, value = arg[2:].partition("=") if arg.startswith("--") else ("", "", "")
+        if name not in ACCEPTED_OPTIONS or not equals:
+            raise InputError(src, "args", f"U0 が扱う基準形にないオプションです: {arg}")
+        if name in options:
+            raise InputError(src, "args", f"--{name} が2回あります")
+        if not value:
+            raise InputError(src, "args", f"--{name} の値が空です")
+        options[name] = value
+    if options.get("state", "4") != "4":
+        raise InputError(src, "args", f"--state={options['state']} の実行は U0 の対象外です（4値だけ）")
+    for name in REQUIRED_OPTIONS:
+        if name not in options:
+            raise InputError(src, "args", f"--{name} がありません")
+    if not sources:
+        raise InputError(src, "args", "ソースの指定がありません")
+    return options, sources, plusargs
+
+
+def _simulation_directory(result_path: Path, result_arg: str, src: str) -> Path | None:
+    """The directory the simulator ran in, from the --result argument.
+
+    The result file records paths as given, without the working directory,
+    so it is restored from where the plan found the file. Returns None when
+    --result was absolute: then only absolute paths can be resolved.
+    """
+    if os.path.isabs(result_arg):
+        return None
+    parts = [part for part in PurePath(result_arg).parts if part != "."]
+    if not parts or ".." in parts:
+        raise InputError(src, "args",
+                         f"--result={result_arg} から実行場所を一意に復元できません（.. を含むパス）")
+    actual = result_path.parts
+    if len(actual) <= len(parts) or list(actual[-len(parts):]) != parts:
+        raise InputError(
+            src, "args",
+            f"--result={result_arg} が結果ファイルの場所と対応しません。"
+            "ファイル名だけが同じ別のディレクトリの結果は受理しません",
+        )
+    return Path(*actual[: -len(parts)])
+
+
+def _same_file(src: str, what: str, arg: str, cwd: Path | None, expected: Path, field_name: str) -> None:
+    if os.path.isabs(arg):
+        path = Path(arg)
+    elif cwd is None:
+        raise InputError(src, "args",
+                         f"--result が絶対パスなので、相対パスの {what} {arg} の実行場所が一意に分かりません")
+    else:
+        path = Path(os.path.normpath(cwd / arg))
+    if not path.is_file() or not os.path.samefile(path, expected):
+        raise InputError(src, "args", f"{what} {arg} が計画の {field_name} と同じファイルではありません")
+
+
+# -------------------------------------------------------------- coverage file
+
+
+@dataclass(frozen=True)
+class Directive:
+    index: int
+    kind: str
+    name: str
+    source: tuple[int, int, int]
+    counts: dict[str, int]
+
+
+@dataclass(frozen=True)
+class Coverage:
+    design: str
+    directives: tuple[Directive, ...]
+    point_kinds: Counter
+    unmeasured_kinds: Counter
+
+
+def check_coverage(coverage: InputFile) -> Coverage:
+    """Check the coverage document and its counters (IN-02.3, IN-03)."""
+    src = f"カバレッジ {coverage.text}"
+    doc = load_json(coverage.data, src)
+    require_object(doc, src, None,
+                   ("schema", "definitions", "design", "instances", "points", "unmeasured", "directives"))
+    if doc["schema"] != COVERAGE_SCHEMA:
+        raise InputError(src, "schema", f"未知の版 {doc['schema']!r} です（{COVERAGE_SCHEMA} だけを受理します）")
+    if doc["definitions"] != COVERAGE_DEFINITIONS:
+        raise InputError(src, "definitions",
+                         f"未知の定義 {doc['definitions']!r} です（{COVERAGE_DEFINITIONS} だけを受理します）")
+    design = doc["design"]
+    if type(design) is not str or not HEX64.fullmatch(design):
+        raise InputError(src, "design", "小文字16進64桁の設計識別値ではありません")
+
+    instances: set[tuple[int, ...]] = set()
+    for i, row in enumerate(require_list(doc["instances"], src, "instances")):
+        field_name = f"instances[{i}]"
+        require_object(row, src, field_name, ("id", "type", "items", "percentage"),
+                       ("weight", "name", "goal", "comment"))
+        key = _instance_id(row["id"], src, join(field_name, "id"))
+        if key in instances:
+            raise InputError(src, join(field_name, "id"), "インスタンス ID が重複しています")
+        instances.add(key)
+        require_text(row["type"], src, join(field_name, "type"))
+        require_uint(row["items"], src, join(field_name, "items"), limit=U32)
+        percentage = row["percentage"]
+        if type(percentage) not in (int, float) or not 0 <= percentage <= 100:
+            raise InputError(src, join(field_name, "percentage"), "0〜100 の数ではありません")
+
+    point_kinds: Counter = Counter()
+    for i, row in enumerate(require_list(doc["points"], src, "points")):
+        field_name = f"points[{i}]"
+        require_object(row, src, field_name,
+                       ("instance", "point", "bin", "kind", "label", "source", "bins", "at_least", "weight",
+                        "hits"), ITEM_OPTIONS)
+        kind = _bin_row(row, src, field_name, instances, POINT_KINDS)
+        require_uint(row["bin"], src, join(field_name, "bin"), limit=U32)
+        require_uint(row["hits"], src, join(field_name, "hits"))
+        point_kinds[kind] += 1
+
+    unmeasured_kinds: Counter = Counter()
+    for i, row in enumerate(require_list(doc["unmeasured"], src, "unmeasured")):
+        field_name = f"unmeasured[{i}]"
+        require_object(row, src, field_name,
+                       ("instance", "point", "kind", "label", "source", "bins", "at_least", "weight",
+                        "reason"), ITEM_OPTIONS)
+        kind = _bin_row(row, src, field_name, instances, UNMEASURED_KINDS)
+        require_text(row["reason"], src, join(field_name, "reason"))
+        unmeasured_kinds[kind] += 1
+
+    directives: list[Directive] = []
+    seen: set[tuple[str, str, tuple[int, ...]]] = set()
+    for i, row in enumerate(require_list(doc["directives"], src, "directives")):
+        field_name = f"directives[{i}]"
+        if type(row) is not dict:
+            raise InputError(src, field_name, "JSON のオブジェクトではありません")
+        kind = row.get("kind")
+        if kind not in COUNTER_NAMES:
+            raise InputError(src, join(field_name, "kind"), f"未知の種類 {kind!r} です")
+        names = COUNTER_NAMES[kind]
+        require_object(row, src, field_name, ("kind", "name", "source") + names)
+        name = require_text(row["name"], src, join(field_name, "name"))
+        source = _source(row["source"], src, join(field_name, "source"))
+        counts = {key: require_uint(row[key], src, join(field_name, key)) for key in names}
+        _check_counters(kind, counts, src, field_name)
+        key = (kind, name, source)
+        if key in seen:
+            raise InputError(src, field_name, f"同じ種類・名前・位置の行が重複しています（{name}）")
+        seen.add(key)
+        directives.append(Directive(i, kind, name, source, counts))
+
+    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds)
+
+
+def _instance_id(value: Any, src: str, field_name: str) -> tuple[int, ...]:
+    items = require_list(value, src, field_name)
+    if len(items) != 5:
+        raise InputError(src, field_name, "5要素のインスタンス ID ではありません")
+    limits = (U32, U32, U32, U32, U64)
+    return tuple(require_uint(n, src, f"{field_name}[{k}]", limit=limits[k]) for k, n in enumerate(items))
+
+
+def _bin_row(row: dict[str, Any], src: str, field_name: str, instances: set, kinds: tuple[str, ...]) -> str:
+    if _instance_id(row["instance"], src, join(field_name, "instance")) not in instances:
+        raise InputError(src, join(field_name, "instance"), "instances にないインスタンスです")
+    kind = row["kind"]
+    if kind not in kinds:
+        raise InputError(src, join(field_name, "kind"), f"未知の種類 {kind!r} です")
+    require_uint(row["point"], src, join(field_name, "point"), limit=U32)
+    if type(row["label"]) is not str:
+        raise InputError(src, join(field_name, "label"), "文字列ではありません")
+    _source(row["source"], src, join(field_name, "source"))
+    for key in ("bins", "at_least", "weight"):
+        require_uint(row[key], src, join(field_name, key), limit=U32)
+    return kind
+
+
+def _source(value: Any, src: str, field_name: str) -> tuple[int, int, int]:
+    items = require_list(value, src, field_name)
+    if len(items) != 3:
+        raise InputError(src, field_name, "ファイル番号・行・列の3整数ではありません")
+    return tuple(require_uint(n, src, f"{field_name}[{k}]", limit=U32) for k, n in enumerate(items))  # type: ignore[return-value]
+
+
+def _check_counters(kind: str, counts: dict[str, int], src: str, field_name: str) -> None:
+    """Reject contradictory counters before classifying (IN-03, plan review R16)."""
+    attempts = counts["attempts"]
+    if kind == "cover-property":
+        successes, vacuous = counts["successes"], counts["vacuous"]
+        if attempts == 0 and (successes or vacuous):
+            raise InputError(src, field_name,
+                             f"カウンターが矛盾しています（attempts=0 なのに successes={successes}、vacuous={vacuous}）")
+        # successes and vacuous are separate counters: never subtract one from the other.
+        if successes + vacuous > attempts:
+            raise InputError(src, field_name,
+                             f"カウンターが矛盾しています（successes {successes} と vacuous {vacuous} の和が"
+                             f" attempts {attempts} を超えます）")
+    elif attempts == 0 and counts["matches"]:
+        raise InputError(src, field_name,
+                         f"カウンターが矛盾しています（attempts=0 なのに matches={counts['matches']}）")
+
+
+# ------------------------------------------------------------- classification
+
+
+@dataclass
+class PointResult:
+    target: Target
+    scan: str
+    reason: str | None = None
+    directive: Directive | None = None
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+    detail: str | None = None
+
+
+def classify(plan: Plan, coverage: Coverage) -> tuple[list[PointResult], dict[str, Counter]]:
+    """Classify each planned target and count the measurement items outside the plan."""
+    results: list[PointResult] = []
+    matched: set[int] = set()
+    for target in plan.targets:
+        result = _classify_target(target, coverage)
+        if result.directive is not None:
+            matched.add(result.directive.index)
+        results.append(result)
+    unselected = {
+        "directives": Counter(d.kind for d in coverage.directives if d.index not in matched),
+        "points": Counter(coverage.point_kinds),
+        "unmeasured": Counter(coverage.unmeasured_kinds),
+    }
+    return results, unselected
+
+
+def _classify_target(target: Target, coverage: Coverage) -> PointResult:
+    if target.kind not in DIRECTIVE_KINDS:
+        # Bins have no hierarchical name to map in U0: not analysed.
+        return PointResult(target, UNSUPPORTED, UNSUPPORTED_KIND,
+                           detail=f"{target.kind} は U0 の解析対象外です")
+    same_name = [d for d in coverage.directives if d.name == target.name]
+    if not same_name:
+        return PointResult(target, MAPPING_ERROR, NOT_FOUND,
+                           detail=f"カバレッジに {target.name} の行がありません")
+    same_kind = [d for d in same_name if d.kind == target.kind]
+    if not same_kind:
+        kinds = ", ".join(sorted({d.kind for d in same_name}))
+        return PointResult(target, MAPPING_ERROR, KIND_MISMATCH,
+                           detail=f"{target.name} の種類が {kinds} で、計画の {target.kind} と違います")
+    if len(same_kind) > 1:
+        return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME,
+                           detail=f"{target.kind} {target.name} の行が {len(same_kind)} 個あります")
+    row = same_kind[0]
+    if row.source[1:] != target.source[1:]:
+        return PointResult(
+            target, MAPPING_ERROR, SOURCE_MISMATCH,
+            detail=(f"{target.name} の位置が行 {row.source[1]} 列 {row.source[2]} で、"
+                    f"計画の行 {target.source[1]} 列 {target.source[2]} と違います"),
+        )
+    result = PointResult(target, "", directive=row)
+    if row.source[0] != target.source[0]:
+        # The file number is opaque: it follows the whole design (plan review R1).
+        result.warnings.append({"code": SOURCE_FILE_NUMBER_CHANGED,
+                                "plan": target.source[0], "coverage": row.source[0]})
+    if target.kind != SUPPORTED_KIND:
+        result.scan, result.reason = UNSUPPORTED, UNSUPPORTED_KIND
+        result.detail = f"{target.kind} は U0 の解析対象外です"
+        return result
+    counts = row.counts
+    if counts["successes"] > 0:
+        result.scan = HIT
+    elif counts["attempts"] > 0:
+        result.scan = MISS
+        if counts["vacuous"] > 0:
+            result.warnings.append({"code": VACUOUS_SUCCESSES_ONLY, "vacuous": counts["vacuous"]})
+    else:
+        result.scan, result.reason = NO_ATTEMPT, NO_ATTEMPT
+        result.detail = "試行が0回です。クロック、無効化、実行時間、計測設定を調べてください（除外できません）"
+    return result

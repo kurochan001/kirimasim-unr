@@ -1,6 +1,7 @@
 /out/
 /runs/
 /build/
+*.egg-info/
 /.venv/
 __pycache__/
 *.pyc

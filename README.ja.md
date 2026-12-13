@@ -5,7 +5,7 @@
 [開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
-[![U0 の scan は実装済み](https://img.shields.io/badge/U0%20scan-implemented-40556B)](#u0-の-scan-を動かす)
+[![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
 [![Python 3.12 以降](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
@@ -19,7 +19,7 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
-| U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 実装済み。確認記録から作った固定入力で試験済み。kirimasim 0.6.1 の実出力では未確認 |
+| U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
 | U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | 次に着手（U1a） |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | 未着手 |
 | U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | 未着手 |

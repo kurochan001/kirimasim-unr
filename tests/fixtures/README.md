@@ -12,7 +12,8 @@
 - 次の値は[再現例の確認記録](../../docs/example/README.md#確認記録)のとおりです。`design`、2つの cover の `source`（`[0,12,3]` と `[0,13,3]`）、`attempts=4`、`vacuous=0`、成功数（`idle` は0と0、`drive` は1と0）、`exit_code=0`、`end.reason=finish`、終了時刻 40 ns。
 - `args` と `files.coverage` は、再現手順1のコマンドをリポジトリのルートで実行したときの値です（与えたとおりの相対パス）。
 - 項目の名前と並び順は、kirimasim `2772e55f` の `docs/spec/CLI.ja.md` 2.8 節、`src/driver/result.cpp`、`src/driver/coverage_file.cpp` に合わせました。
-- 実出力と同じとは限らない値があります。`timing` は0（実行時間を含めないため）、`end.time` の `steps` と `precision`、`tool.slang`（`KIRIMASIM_SLANG_PIN` の先頭8桁）、`diagnostics` は再構成した値です。UNR は `timing` と `end.time` を読みません。
+- `timing` は実行時間を含めないため0にしています。
+- 2026年12月13日に kirimasim 0.6.1 の 1210d784 と 7576f3bf の実出力と比べ、キーの集合と並び、値が `tool.commit` と `timing` 以外すべて同じことを確かめました。`tool.commit` は確認記録の固定版 `2772e55f5980` のままにしています。
 
 ## 使い方
 

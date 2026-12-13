@@ -5,7 +5,7 @@
 [Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md)
 
 [![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
-[![U0 scan: implemented](https://img.shields.io/badge/U0%20scan-implemented-40556B)](#running-u0-scan)
+[![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
@@ -19,7 +19,7 @@ The repository holds draft specification 0.2, a small example that runs with exi
 
 | Stage | Scope | Status |
 | --- | --- | --- |
-| U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Implemented. Tested with fixed inputs built from the run record; not yet run on real kirimasim 0.6.1 output |
+| U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
 | U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | Next (U1a) |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | Not started |
 | U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |

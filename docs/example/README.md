@@ -130,6 +130,8 @@ PY
 | 手順2 独自版、深さ2 | 2点とも `NOT_REACHED`、全体 `INCONCLUSIVE`、終了値4 |
 | 手順2 独自版、深さ3・20 | `cp_10` は `COVERED`、`sample=2`。`trace` は `en`・`hi`・`lo` の3信号で、入力と状態の区別はない。`cp_11` は `NOT_REACHED`、終了値4 |
 
+2026年12月13日には、UNR の試験 `tests/test_example_kirimasim.py` で手順1を別の環境（macOS、Apple Silicon、AppleClang 21）で再実行しました。kirimasim 0.6.1 の 1210d784（2772e55f の49コミット前）と 7576f3bf（16コミット後）のどちらでも、上の手順1の値と `design` が一致し、実出力で S01・S02 に合格しました。2つの版とも、結果ファイルとカバレッジは UNR の固定入力と `tool.commit`・`timing` 以外が同じでした。7576f3bf 以降は、`--code-coverage` を指定したときだけカバレッジに `code` の欄が加わります。U0 はこのオプションを含む結果を受理しません。
+
 仕様 0.2 の根拠にした追加の実測です。UNR の実装ではなく、確認用の手作業のスクリプトで行いました。
 
 | 操作 | 結果 | 仕様での扱い |

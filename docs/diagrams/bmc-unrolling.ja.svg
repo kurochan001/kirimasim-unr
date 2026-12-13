@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 684" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">BMC でサンプルごとに Z3 に尋ねる</title>
+  <desc id="description">例題の FSM で cp_10 を探す BMC です。サンプル0でとりうる状態は 00 だけ、サンプル1では 00 と 01、サンプル2では 00、01、10 です。en=0 なら同じ状態にとどまり、en=1 なら次の状態に進みます。cp_10 の問いへの Z3 の答えは、サンプル0と1で unsat、サンプル2で sat です。到達例は en=1、1 で 00、01、10 と進む経路です。深さ2（サンプル0と1）までなら見つからず NOT_REACHED、深さ3ならサンプル2で COVERED です。状態 11 はどのサンプルにも現れませんが、それでも深さ21以降で届かないことはこの探索からは分かりません。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="682" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">BMC：サンプルごとに Z3 に尋ねる（<tspan class="code">cp_10</tspan> の場合）</text>
+  <text x="36" y="76" class="note">各サンプルで「初期値と遷移を守ったまま、ここで状態が 10 になれるか」を尋ねます。</text>
+  <text x="300" y="134" class="label" text-anchor="middle">サンプル 0</text>
+  <text x="560" y="134" class="label" text-anchor="middle">サンプル 1</text>
+  <text x="820" y="134" class="label" text-anchor="middle">サンプル 2</text>
+  <text x="40" y="276" class="q">とりうる状態</text>
+  <path d="M 342 190 L 517 190" class="link"/>
+  <path d="M 342 202 L 517 258" class="link hot"/>
+  <path d="M 602 190 L 777 190" class="link"/>
+  <path d="M 602 202 L 777 258" class="link"/>
+  <path d="M 602 270 L 777 270" class="link"/>
+  <path d="M 602 282 L 777 338" class="link hot"/>
+  <text x="470" y="181" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <text x="382" y="236" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <text x="730" y="181" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <text x="642" y="236" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <text x="730" y="292" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <text x="642" y="316" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <rect x="258" y="168" width="84" height="44" rx="10" class="st-hot"/>
+  <text x="300" y="197" class="state" text-anchor="middle"><tspan class="code">00</tspan></text>
+  <rect x="518" y="168" width="84" height="44" rx="10" class="st"/>
+  <text x="560" y="197" class="state" text-anchor="middle"><tspan class="code">00</tspan></text>
+  <rect x="518" y="248" width="84" height="44" rx="10" class="st-hot"/>
+  <text x="560" y="277" class="state" text-anchor="middle"><tspan class="code">01</tspan></text>
+  <rect x="778" y="168" width="84" height="44" rx="10" class="st"/>
+  <text x="820" y="197" class="state" text-anchor="middle"><tspan class="code">00</tspan></text>
+  <rect x="778" y="248" width="84" height="44" rx="10" class="st"/>
+  <text x="820" y="277" class="state" text-anchor="middle"><tspan class="code">01</tspan></text>
+  <rect x="778" y="328" width="84" height="44" rx="10" class="st-hot"/>
+  <text x="820" y="357" class="state" text-anchor="middle"><tspan class="code">10</tspan></text>
+  <text x="40" y="426" class="q">Z3 の答え</text>
+  <rect x="252" y="402" width="96" height="36" rx="18" class="badge-unsat"/>
+  <text x="300" y="426" class="badge" text-anchor="middle"><tspan class="code">unsat</tspan></text>
+  <text x="300" y="466" class="detail" text-anchor="middle">初期状態は 00</text>
+  <rect x="512" y="402" width="96" height="36" rx="18" class="badge-unsat"/>
+  <text x="560" y="426" class="badge" text-anchor="middle"><tspan class="code">unsat</tspan></text>
+  <text x="560" y="466" class="detail" text-anchor="middle">00 か 01 にしかならない</text>
+  <rect x="772" y="402" width="96" height="36" rx="18" class="badge-sat"/>
+  <text x="820" y="426" class="badge on-dark" text-anchor="middle"><tspan class="code">sat</tspan></text>
+  <text x="820" y="466" class="detail" text-anchor="middle">en=1、1 で 10 に届く</text>
+  <path d="M 258 492 V 502 H 602 V 492" class="bracket"/>
+  <text x="430" y="526" class="detail" text-anchor="middle">深さ2：見つからない（<tspan class="code">NOT_REACHED</tspan>）</text>
+  <path d="M 258 548 V 558 H 862 V 548" class="bracket"/>
+  <text x="560" y="582" class="detail" text-anchor="middle">深さ3：サンプル2で見つかる（<tspan class="code">COVERED</tspan>）。太い矢印が到達例</text>
+  <text x="36" y="630" class="detail">状態 11 はどのサンプルにも現れないので、<tspan class="code">cp_11</tspan> の問いは深さ20まで毎回 <tspan class="code">unsat</tspan> です。</text>
+  <text x="36" y="656" class="detail">それでも、深さ21以降で届かないことは、この探索からは分かりません。</text>
+</svg>

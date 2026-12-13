@@ -79,6 +79,8 @@ U2 で2つの確認をします。1つは、仮定を外したモデルでの結
 
 そのうえで点を `HIT`、`MISS`、`NO_ATTEMPT`、`UNSUPPORTED`、`MAPPING_ERROR` に分け、出力先に `points.json`、`report.json`、`review-candidates.json`、`manifest.json` を書きます。
 
+![scan が調べる順序。まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめ、どれかに不備があれば終了値2で出力先を作りません。次に計画の点を1つずつ上から順に調べます。bin や cross の点は UNSUPPORTED。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。](diagrams/scan-order.ja.svg)
+
 ### 終了値が4になりました。失敗ですか？
 
 失敗ではありません。試行0回の点（`NO_ATTEMPT`）か、U0 の対象外の点（`UNSUPPORTED`）が残っているという知らせです。どの点かは `points.json` の `scan` 欄で分かります。

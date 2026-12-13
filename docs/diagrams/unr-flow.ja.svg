@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 816" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">UNR の全体の流れ</title>
+  <desc id="description">kirimasim のシミュレーションが結果ファイルとカバレッジを書き、UNR の scan（U0、実装済み）が計画の点を照合して既達と未達などに分けます。既達の点は探索しません。未達の点は、検証器で決めた深さまで到達例を探します（U1）。見つかった到達例は kirimasim で元の設計のまま再生して確かめ、REACHABLE としてテストを足す材料にします。見つからない点は、証明を独立に検査し（U2）、検査を通れば UNREACHABLE としてレビュー候補に、通らなければ INCONCLUSIVE として未決着のまま残します。レビュー候補は人がレビューし、除外するなら kirimasim-regress の計画に書きます。U1 以降はこれから作る段階です。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="814" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">UNR の全体の流れ</text>
+  <text x="36" y="76" class="note">実線の枠は今あるもの、破線の枠はこれから作る段階（U1 以降）です。</text>
+  <rect x="330" y="100" width="320" height="66" rx="12" class="sim"/>
+  <text x="490" y="128.45" class="label" text-anchor="middle">kirimasim でシミュレーション</text>
+  <text x="490" y="149.9" class="detail" text-anchor="middle">テストベンチを動かし、カバレッジを数える</text>
+  <path d="M 490 166 V 212" class="link"/>
+  <text x="504" y="194" class="small">結果ファイルとカバレッジ</text>
+  <rect x="330" y="214" width="320" height="72" rx="12" class="unr"/>
+  <text x="490" y="245.45" class="label" text-anchor="middle"><tspan class="code">scan</tspan>（U0、実装済み）</text>
+  <text x="490" y="266.9" class="detail" text-anchor="middle">計画の点を照合し、既達・未達などに分ける</text>
+  <path d="M 650 250 H 698" class="link"/>
+  <rect x="700" y="222" width="244" height="56" rx="12" class="ok"/>
+  <text x="822" y="245.1" class="q" text-anchor="middle">既達（<tspan class="code">HIT</tspan>）の点</text>
+  <text x="822" y="266.4" class="detail" text-anchor="middle">ここで終わり。探索しない</text>
+  <path d="M 490 286 V 334" class="link"/>
+  <text x="504" y="316" class="small">未達（<tspan class="code">MISS</tspan>）の点</text>
+  <rect x="330" y="336" width="320" height="72" rx="12" class="box planned"/>
+  <text x="490" y="367.45" class="label" text-anchor="middle">到達例を探す（U1）</text>
+  <text x="490" y="388.9" class="detail" text-anchor="middle">2つの検証器で、決めた深さまで探す</text>
+  <path d="M 490 408 V 440 H 250 V 470" class="link"/>
+  <path d="M 490 408 V 440 H 730 V 470" class="link"/>
+  <text x="370" y="432" class="small" text-anchor="middle">見つかった</text>
+  <text x="610" y="432" class="small" text-anchor="middle">見つからない</text>
+  <rect x="100" y="472" width="300" height="72" rx="12" class="box planned"/>
+  <text x="250" y="503.45" class="label" text-anchor="middle">kirimasim で再生する（U1）</text>
+  <text x="250" y="524.9" class="detail" text-anchor="middle">元の設計のまま動かして確かめる</text>
+  <rect x="580" y="472" width="300" height="72" rx="12" class="box planned"/>
+  <text x="730" y="503.45" class="label" text-anchor="middle">証明を独立に検査する（U2）</text>
+  <text x="730" y="524.9" class="detail" text-anchor="middle">証明を出した検証器とは別の方法で</text>
+  <path d="M 250 544 V 604" class="link"/>
+  <rect x="100" y="606" width="300" height="72" rx="12" class="ok planned"/>
+  <text x="250" y="637.45" class="label" text-anchor="middle"><tspan class="code">REACHABLE</tspan></text>
+  <text x="250" y="658.9" class="detail" text-anchor="middle">到達例をテストを足す材料にする</text>
+  <path d="M 730 544 V 572 H 620 V 604" class="link"/>
+  <path d="M 730 544 V 572 H 840 V 604" class="link"/>
+  <text x="612" y="594" class="small" text-anchor="end">通った</text>
+  <text x="848" y="594" class="small">通らない</text>
+  <rect x="520" y="606" width="200" height="72" rx="12" class="review planned"/>
+  <text x="620" y="637.45" class="label" text-anchor="middle"><tspan class="code">UNREACHABLE</tspan></text>
+  <text x="620" y="658.9" class="detail" text-anchor="middle">レビュー候補として渡す</text>
+  <rect x="740" y="606" width="200" height="72" rx="12" class="undecided planned"/>
+  <text x="840" y="637.45" class="label" text-anchor="middle"><tspan class="code">INCONCLUSIVE</tspan></text>
+  <text x="840" y="658.9" class="detail" text-anchor="middle">未決着のまま残す</text>
+  <path d="M 620 678 V 718" class="link"/>
+  <rect x="430" y="720" width="380" height="72" rx="12" class="plain planned"/>
+  <text x="620" y="751.45" class="label" text-anchor="middle">人がレビューする</text>
+  <text x="620" y="772.9" class="detail" text-anchor="middle">除外するなら kirimasim-regress の計画に書く</text>
+</svg>

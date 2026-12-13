@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 726" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">帰納法で cp_11 の到達不能を示す</title>
+  <desc id="description">候補の不変条件 P = !(hi &amp;&amp; lo) が成り立つ状態は 00、01、10 で、目標 G = hi &amp;&amp; lo の状態は 11 です。P の中の状態から出る矢印は、en=0 でも en=1 でもすべて P の中に戻り、11 へ向かう矢印はありません。Z3 に尋ねる3つの問いは、初期状態で P が破れるか、1回の遷移で P の外に出るか、P の中で G が成り立つかで、どれも unsat です。そのため P はどの時点でも成り立ち、cp_11 は到達不能です。2つ目の問いは、到達できるかどうかに関係なく P を満たすすべての状態について尋ねます。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="724" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">帰納法で <tspan class="code">cp_11</tspan> の到達不能を示す</text>
+  <text x="36" y="76" class="note">候補の不変条件 <tspan class="code">P = !(hi &amp;&amp; lo)</tspan>、目標 <tspan class="code">G = hi &amp;&amp; lo</tspan> として、3つの問いを Z3 に尋ねます。</text>
+  <rect x="40" y="100" width="580" height="344" rx="18" class="scope"/>
+  <text x="60" y="428" class="region"><tspan class="code">P</tspan> が成り立つ状態</text>
+  <path d="M 165.3 225.5 C 117.2 272.9, 117.2 147.1, 165.3 194.5" class="link"/>
+  <text x="93.192" y="215" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 494.7 194.5 C 542.8 147.1, 542.8 272.9, 494.7 225.5" class="link"/>
+  <text x="566.808" y="215" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 345.5 354.7 C 386.8 394.9, 273.2 394.9, 314.5 354.7" class="link"/>
+  <text x="330" y="405.834" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 238 210 H 421" class="link"/>
+  <text x="330" y="200" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <path d="M 433.1 236.9 L 356.9 293.1" class="link"/>
+  <text x="416" y="278" class="small"><tspan class="code">en=1</tspan></text>
+  <path d="M 303.1 293.1 L 226.9 236.9" class="link"/>
+  <text x="244" y="278" class="small" text-anchor="end"><tspan class="code">en=1</tspan></text>
+  <path d="M 200 124 V 171" class="link"/>
+  <text x="190" y="140" class="small" text-anchor="end">初期状態</text>
+  <circle cx="200" cy="210" r="38" class="st"/>
+  <text x="200" y="218" class="state" text-anchor="middle"><tspan class="code">00</tspan></text>
+  <circle cx="460" cy="210" r="38" class="st"/>
+  <text x="460" y="218" class="state" text-anchor="middle"><tspan class="code">01</tspan></text>
+  <circle cx="330" cy="320" r="38" class="st"/>
+  <text x="330" y="328" class="state" text-anchor="middle"><tspan class="code">10</tspan></text>
+  <rect x="724" y="130" width="216" height="270" rx="18" class="review"/>
+  <text x="832" y="164" class="region purple" text-anchor="middle"><tspan class="code">G</tspan> の状態</text>
+  <circle cx="832" cy="262" r="40" class="st-unreach-solid"/>
+  <text x="832" y="270" class="state" text-anchor="middle"><tspan class="code">11</tspan></text>
+  <text x="832" y="336" class="detail" text-anchor="middle"><tspan class="code">cp_11</tspan> の目標</text>
+  <text x="832" y="360" class="detail" text-anchor="middle"><tspan class="code">hi &amp;&amp; lo</tspan></text>
+  <path d="M 630 262 H 714" class="link faint"/>
+  <text x="672" y="270" class="state red" text-anchor="middle">✕</text>
+  <text x="672" y="236" class="small" text-anchor="middle">入る矢印なし</text>
+  <rect x="40" y="468" width="292" height="136" rx="14" class="plain"/>
+  <circle cx="66" cy="498" r="15" class="num"/>
+  <text x="66" y="504" class="badge on-dark" text-anchor="middle">1</text>
+  <text x="90" y="504" class="q">初期状態で <tspan class="code">P</tspan> が破れるか</text>
+  <text x="60" y="536" class="detail">初期状態は 00 で、<tspan class="code">P</tspan> の中</text>
+  <rect x="236" y="554" width="80" height="34" rx="17" class="badge-unsat"/>
+  <text x="276" y="577" class="badge" text-anchor="middle"><tspan class="code">unsat</tspan></text>
+  <rect x="348" y="468" width="292" height="136" rx="14" class="plain"/>
+  <circle cx="374" cy="498" r="15" class="num"/>
+  <text x="374" y="504" class="badge on-dark" text-anchor="middle">2</text>
+  <text x="398" y="504" class="q">1回の遷移で <tspan class="code">P</tspan> の外に出るか</text>
+  <text x="368" y="536" class="detail"><tspan class="code">P</tspan> の中から出る矢印は、</text>
+  <text x="368" y="558" class="detail">すべて <tspan class="code">P</tspan> の中に戻る</text>
+  <rect x="544" y="554" width="80" height="34" rx="17" class="badge-unsat"/>
+  <text x="584" y="577" class="badge" text-anchor="middle"><tspan class="code">unsat</tspan></text>
+  <rect x="656" y="468" width="292" height="136" rx="14" class="plain"/>
+  <circle cx="682" cy="498" r="15" class="num"/>
+  <text x="682" y="504" class="badge on-dark" text-anchor="middle">3</text>
+  <text x="706" y="504" class="q"><tspan class="code">P</tspan> の中で <tspan class="code">G</tspan> が成り立つか</text>
+  <text x="676" y="536" class="detail"><tspan class="code">P</tspan> と <tspan class="code">G</tspan> は互いに否定</text>
+  <rect x="852" y="554" width="80" height="34" rx="17" class="badge-unsat"/>
+  <text x="892" y="577" class="badge" text-anchor="middle"><tspan class="code">unsat</tspan></text>
+  <rect x="40" y="624" width="900" height="50" rx="14" class="review"/>
+  <text x="490" y="655" class="q" text-anchor="middle">3つとも <tspan class="code">unsat</tspan> なので、<tspan class="code">P</tspan> はどの時点でも成り立ち、<tspan class="code">cp_11</tspan> は到達不能</text>
+  <text x="40" y="706" class="detail">2つ目の問いは、到達できるかどうかに関係なく、<tspan class="code">P</tspan> を満たすすべての状態について尋ねます。</text>
+</svg>

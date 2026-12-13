@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 900" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">scan が調べる順序</title>
+  <desc id="description">scan は、まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめます。どれかに不備があれば終了値2で、出力先を作りません。次に計画の点を1つずつ、上から順に調べます。bin や cross の点は UNSUPPORTED です。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR です（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED です。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）です。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）です。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="898" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading"><tspan class="code">scan</tspan> が調べる順序</text>
+  <text x="36" y="76" class="note">入力全体を確かめてから、計画の点を1つずつ、上から順に調べて5つに分けます。</text>
+  <rect x="36" y="100" width="640" height="100" rx="14" class="group"/>
+  <text x="54" y="126" class="q">入力全体の確認</text>
+  <rect x="54" y="140" width="180" height="44" rx="12" class="box"/>
+  <text x="144" y="166.9" class="detail" text-anchor="middle">計画の形</text>
+  <rect x="258" y="140" width="190" height="44" rx="12" class="box"/>
+  <text x="353" y="166.9" class="detail" text-anchor="middle">シミュレーションの成立</text>
+  <rect x="472" y="140" width="186" height="44" rx="12" class="box"/>
+  <text x="565" y="166.9" class="detail" text-anchor="middle">カバレッジの形と件数</text>
+  <path d="M 234 162 H 256" class="link"/>
+  <path d="M 448 162 H 470" class="link"/>
+  <path d="M 676 150 H 714" class="link bad"/>
+  <rect x="716" y="118" width="228" height="64" rx="12" class="error"/>
+  <text x="830" y="145.1" class="q" text-anchor="middle">不備があれば終了値2</text>
+  <text x="830" y="166.4" class="detail" text-anchor="middle">出力先を作らない</text>
+  <path d="M 290 200 V 242" class="link"/>
+  <text x="304" y="226" class="small">計画の点を1つずつ</text>
+  <rect x="60" y="244" width="460" height="58" rx="12" class="plain"/>
+  <text x="290" y="278.6" class="q" text-anchor="middle">bin や cross の点か</text>
+  <path d="M 520 273.0 H 598" class="link"/>
+  <text x="560" y="265" class="small" text-anchor="middle">はい</text>
+  <rect x="600" y="244" width="344" height="58" rx="12" class="undecided"/>
+  <text x="772" y="268.45" class="label" text-anchor="middle"><tspan class="code">UNSUPPORTED</tspan></text>
+  <text x="772" y="289.9" class="detail" text-anchor="middle">U0 の対象外 → 判定 <tspan class="code">UNSUPPORTED</tspan></text>
+  <path d="M 290 302 V 334" class="link"/>
+  <text x="304" y="323" class="small">いいえ</text>
+  <rect x="60" y="336" width="460" height="58" rx="12" class="plain"/>
+  <text x="290" y="360.6" class="q" text-anchor="middle">同じ名前・種類の行がちょうど1つで、行・列も同じか</text>
+  <text x="290" y="381.05" class="small" text-anchor="middle">ファイル番号だけの違いは警告にして先へ進む</text>
+  <path d="M 520 365.0 H 598" class="link"/>
+  <text x="560" y="357" class="small" text-anchor="middle">いいえ</text>
+  <rect x="600" y="336" width="344" height="58" rx="12" class="error"/>
+  <text x="772" y="360.45" class="label" text-anchor="middle"><tspan class="code">MAPPING_ERROR</tspan></text>
+  <text x="772" y="381.9" class="detail" text-anchor="middle">解析を止める → 判定 <tspan class="code">MAPPING_ERROR</tspan></text>
+  <path d="M 290 394 V 426" class="link"/>
+  <text x="304" y="415" class="small">はい</text>
+  <rect x="60" y="428" width="460" height="58" rx="12" class="plain"/>
+  <text x="290" y="462.6" class="q" text-anchor="middle"><tspan class="code">cover sequence</tspan> か</text>
+  <path d="M 520 457.0 H 598" class="link"/>
+  <text x="560" y="449" class="small" text-anchor="middle">はい</text>
+  <rect x="600" y="428" width="344" height="58" rx="12" class="undecided"/>
+  <text x="772" y="452.45" class="label" text-anchor="middle"><tspan class="code">UNSUPPORTED</tspan></text>
+  <text x="772" y="473.9" class="detail" text-anchor="middle">U0 の対象外 → 判定 <tspan class="code">UNSUPPORTED</tspan></text>
+  <path d="M 290 486 V 518" class="link"/>
+  <text x="304" y="507" class="small">いいえ（<tspan class="code">cover property</tspan>）</text>
+  <rect x="60" y="520" width="460" height="58" rx="12" class="plain"/>
+  <text x="290" y="554.6" class="q" text-anchor="middle"><tspan class="code">successes</tspan> が1以上か</text>
+  <path d="M 520 549.0 H 598" class="link"/>
+  <text x="560" y="541" class="small" text-anchor="middle">はい</text>
+  <rect x="600" y="520" width="344" height="58" rx="12" class="ok"/>
+  <text x="772" y="544.45" class="label" text-anchor="middle"><tspan class="code">HIT</tspan></text>
+  <text x="772" y="565.9" class="detail" text-anchor="middle">既達 → 判定 <tspan class="code">NOT_RUN</tspan>（<tspan class="code">SCAN_ONLY</tspan>）</text>
+  <path d="M 290 578 V 610" class="link"/>
+  <text x="304" y="599" class="small">いいえ</text>
+  <rect x="60" y="612" width="460" height="58" rx="12" class="plain"/>
+  <text x="290" y="646.6" class="q" text-anchor="middle"><tspan class="code">attempts</tspan> が1以上か</text>
+  <path d="M 520 641.0 H 598" class="link"/>
+  <text x="560" y="633" class="small" text-anchor="middle">はい</text>
+  <rect x="600" y="612" width="344" height="58" rx="12" class="miss"/>
+  <text x="772" y="636.45" class="label" text-anchor="middle"><tspan class="code">MISS</tspan></text>
+  <text x="772" y="657.9" class="detail" text-anchor="middle">未達 → 判定 <tspan class="code">NOT_RUN</tspan>（<tspan class="code">SCAN_ONLY</tspan>）</text>
+  <path d="M 290 670 V 702" class="link"/>
+  <text x="304" y="691" class="small">いいえ</text>
+  <rect x="60" y="704" width="460" height="58" rx="12" class="undecided"/>
+  <text x="290" y="728.45" class="label" text-anchor="middle"><tspan class="code">NO_ATTEMPT</tspan></text>
+  <text x="290" y="749.9" class="detail" text-anchor="middle">試行0回 → 判定 <tspan class="code">NOT_RUN</tspan>（<tspan class="code">NO_ATTEMPT</tspan>）</text>
+  <rect x="36" y="788" width="908" height="92" rx="14" class="group"/>
+  <text x="54" y="814" class="q">終了値（左の条件から先に当てはめる）</text>
+  <text x="54" y="842" class="detail"><tspan class="code">MAPPING_ERROR</tspan> がある → 2　　<tspan class="code">NO_ATTEMPT</tspan> か <tspan class="code">UNSUPPORTED</tspan> がある → 4　　それ以外 → 0（<tspan class="code">MISS</tspan> があっても0）</text>
+  <text x="54" y="866" class="small">点ごとの問題で終わるときも、4つの JSON はすべて書きます。</text>
+</svg>

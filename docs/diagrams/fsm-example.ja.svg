@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 548" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">例題の FSM の状態遷移</title>
+  <desc id="description">例題の FSM の状態 {hi,lo} の移り方です。初期状態は 00 です。en=1 のとき、00 から 01、01 から 10、10 から 00 へ進み、en=0 のときは同じ状態にとどまります。状態 11 は en=1 で 00 に移りますが、ほかの状態から 11 に入る矢印はありません。そのため cp_10（状態 10）は en=1 を2回続けるとサンプル2で成り立ち、cp_11（状態 11）は初期状態から決して成り立ちません。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="546" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">例題の FSM：状態 <tspan class="code">{hi,lo}</tspan> の移り方</text>
+  <text x="36" y="76" class="note">矢印は、クロックの立ち上がり1回での変化です。輪の矢印は、同じ状態にとどまることを表します。</text>
+  <rect x="294" y="100" width="648" height="350" rx="18" class="scope"/>
+  <text x="314" y="128" class="region">初期状態 00 から入れる状態</text>
+  <path d="M 112.9 231.6 C 57.4 174.4, 202.6 174.4, 147.1 231.6" class="link faint"/>
+  <text x="130" y="177.72" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 362.9 231.6 C 307.4 174.4, 452.6 174.4, 397.1 231.6" class="link"/>
+  <text x="380" y="177.72" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 572.9 231.6 C 517.4 174.4, 662.6 174.4, 607.1 231.6" class="link"/>
+  <text x="590" y="177.72" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 782.9 231.6 C 727.4 174.4, 872.6 174.4, 817.1 231.6" class="link"/>
+  <text x="800" y="177.72" class="small" text-anchor="middle"><tspan class="code">en=0</tspan></text>
+  <path d="M 422 270 H 547" class="link"/>
+  <text x="485" y="258" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <path d="M 632 270 H 757" class="link"/>
+  <text x="695" y="258" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <path d="M 770.3 299.7 Q 590.0 440 409.7 299.7" class="link"/>
+  <text x="590" y="392" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <path d="M 172 270 H 337" class="link faint"/>
+  <text x="255" y="258" class="small" text-anchor="middle"><tspan class="code">en=1</tspan></text>
+  <path d="M 380 408 V 313" class="link"/>
+  <text x="380" y="430" class="small" text-anchor="middle">初期状態</text>
+  <circle cx="130" cy="270" r="42" class="st-unreach"/>
+  <text x="130" y="278" class="state" text-anchor="middle"><tspan class="code">11</tspan></text>
+  <circle cx="380" cy="270" r="42" class="st"/>
+  <text x="380" y="278" class="state" text-anchor="middle"><tspan class="code">00</tspan></text>
+  <circle cx="590" cy="270" r="42" class="st"/>
+  <text x="590" y="278" class="state" text-anchor="middle"><tspan class="code">01</tspan></text>
+  <circle cx="800" cy="270" r="42" class="st-hot"/>
+  <text x="800" y="278" class="state" text-anchor="middle"><tspan class="code">10</tspan></text>
+  <text x="822" y="340" class="tag accent" text-anchor="middle"><tspan class="code">cp_10</tspan></text>
+  <text x="130" y="340" class="tag purple" text-anchor="middle"><tspan class="code">cp_11</tspan></text>
+  <text x="130" y="372" class="small" text-anchor="middle">ほかの状態から</text>
+  <text x="130" y="392" class="small" text-anchor="middle">入る矢印がない</text>
+  <text x="36" y="490" class="tag accent"><tspan class="code">cp_10</tspan></text>
+  <text x="100" y="490" class="detail">状態 10。en=1 を2回続けると、サンプル2で成り立つ（<tspan class="code">+drive</tspan> で成功、<tspan class="code">+idle</tspan> では未達）</text>
+  <text x="36" y="518" class="tag purple"><tspan class="code">cp_11</tspan></text>
+  <text x="100" y="518" class="detail">状態 11。ほかの状態から入る矢印がないので、初期状態 00 からは決して成り立たない（到達不能）</text>
+</svg>

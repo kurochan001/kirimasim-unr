@@ -1,0 +1,21 @@
+# 試験用の固定入力
+
+`l0/` は例題 L0（[docs/example](../../docs/example/README.md)）の手順1の出力を、実行せずに再構成したものです。シミュレータのビルドなしで U0 の受け入れ試験 S01〜S15 を動かすために使います。
+
+| ファイル | 内容 |
+|---|---|
+| `idle.json`、`drive.json` | `kirimasim.coverage/1` のカバレッジ。`+idle` と `+drive` の実行 |
+| `idle-result.json`、`drive-result.json` | `kirimasim.result/1` の結果ファイル |
+
+## 値の出どころ
+
+- 次の値は[再現例の確認記録](../../docs/example/README.md#確認記録)のとおりです。`design`、2つの cover の `source`（`[0,12,3]` と `[0,13,3]`）、`attempts=4`、`vacuous=0`、成功数（`idle` は0と0、`drive` は1と0）、`exit_code=0`、`end.reason=finish`、終了時刻 40 ns。
+- `args` と `files.coverage` は、再現手順1のコマンドをリポジトリのルートで実行したときの値です（与えたとおりの相対パス）。
+- 項目の名前と並び順は、kirimasim `2772e55f` の `docs/spec/CLI.ja.md` 2.8 節、`src/driver/result.cpp`、`src/driver/coverage_file.cpp` に合わせました。
+- 実出力と同じとは限らない値があります。`timing` は0（実行時間を含めないため）、`end.time` の `steps` と `precision`、`tool.slang`（`KIRIMASIM_SLANG_PIN` の先頭8桁）、`diagnostics` は再構成した値です。UNR は `timing` と `end.time` を読みません。
+
+## 使い方
+
+試験は毎回一時ディレクトリに、リポジトリの `docs/example`（`plan.json`、`fsm.sv`、`tb.sv`）と、ここにある4ファイルを `runs/example` として複製します。異常系は複製の該当箇所だけを書き換えます。ここにあるファイルは書き換えません。個人のパスと実行時間は含めません。
+
+実際の kirimasim 0.6.1 の出力との照合は、環境変数 `KIRIMASIM` を設定したときだけ `tests/test_example_kirimasim.py` が行います。

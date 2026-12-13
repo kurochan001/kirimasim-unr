@@ -63,6 +63,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 
 | 用語 | 意味 |
 |---|---|
+| UNR | unreachability（到達不能性）の略で、kirimasim-unr のことです。到達不能を示すだけでなく、到達できる点には到達例を示し、決められない点は未決着として残します |
 | 計画（plan.json） | UNR への入力です。調べる点の一覧（`targets`）、シミュレーションの結果ファイルとカバレッジの場所（`simulation`）、形式検証の条件（`formal`）を書きます。形式は `kirimasim-unr.plan/1` です |
 | 結果ファイル | kirimasim が `--result=<file>` で書く JSON です。終了理由、診断、アサーションの失敗数、実行時の引数などが入ります |
 | カバレッジファイル | kirimasim が `--coverage=<file>` で書く JSON です。各点の `attempts`、`successes` などが入ります |

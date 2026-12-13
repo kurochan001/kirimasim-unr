@@ -91,7 +91,19 @@ python3 -m venv .venv
 
 ## kirimasim シリーズ
 
-このリポジトリは kirimasim シリーズの一つとして開発しています。リポジトリどうしの関係は [kirimasim の README](https://github.com/kurochan001/kirimasim/blob/main/README.ja.md#関連リポジトリ)にあります。[kirima-meta](https://github.com/kurochan001/kirima-meta) のシリーズの表には、U0 の完了後に登録します。
+このリポジトリは kirimasim シリーズの一つとして開発しています。下の図は、[kirimasim の README](https://github.com/kurochan001/kirimasim/blob/main/README.ja.md#関連リポジトリ) の図に kirimasim-unr を加えたものです。U0 を終えたので、[kirima-meta](https://github.com/kurochan001/kirima-meta) の管理対象への追加を [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で提案しています。青緑の枠は、その変更がマージされた後の管理範囲です。
+
+![kirimasim シリーズの中の kirimasim-unr。kirima-meta は kurochan001 の slang のフォークを含む 11 リポジトリを管理し、上流の slang は対象外です。kirimasim-unr は kirimasim が書く結果ファイルとカバレッジを読みます。kirimasim-regress と kirimasim-bench は kirimasim を実行し、kirimasim は slang で設計を解析して適合テストや RTL の例を実行します。kirimasim-ams は kirimasim と kirimaspice をつなぎ、kirimasim-fmi との連携は計画中です。](docs/diagrams/related-repositories.ja.svg)
+
+### UNR の立ち位置
+
+kirimasim-unr は、シミュレーションの後、カバレッジの完了判定の前で働きます。kirimasim-regress は検証計画を実行して、カバレッジがどこまで達したかを報告します。UNR はそこで未達のまま残った点を受け取り、未達の理由を調べます。UNR 自身はシミュレーションも証明もせず、除外を適用することもありません。
+
+1. **読む（U0、実装済み）。** kirimasim が書いた結果ファイルとカバレッジを読み、その実行を根拠に使えるかを確かめ、計画に書いた点と照合します。図の kirimasim-unr から kirimasim への矢印がこれです。
+2. **探して再生する（U1）。** 未達の点ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
+3. **証明とレビュー（U2）。** 到達不能とするのは、証明を出した検証器とは独立に、その証明を検査できた点だけです。そうした点はレビュー候補になります。除外するかどうかは人が決め、kirimasim-regress の計画に書きます。UNR はカバレッジも計画も書き換えません。
+
+つまり UNR は、シミュレータと検証器の間に立ち、結論をカバレッジのデータベースではなく人に渡します。
 
 | リポジトリ | UNR との関係 |
 | --- | --- |

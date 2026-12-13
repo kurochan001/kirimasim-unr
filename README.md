@@ -91,7 +91,19 @@ The design documents are in Japanese for now.
 
 ## The kirimasim series
 
-This repository is developed as part of the kirimasim series. How the repositories relate is described in [kirimasim's README](https://github.com/kurochan001/kirimasim/blob/main/README.md#related-repositories). The repository will be added to the series table in [kirima-meta](https://github.com/kurochan001/kirima-meta) after U0 is complete.
+This repository is developed as part of the kirimasim series. The diagram adds kirimasim-unr to the one in [kirimasim's README](https://github.com/kurochan001/kirimasim/blob/main/README.md#related-repositories). With U0 complete, adding UNR to the repositories managed by [kirima-meta](https://github.com/kurochan001/kirima-meta) is proposed in [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6); the teal outline shows the scope after that change is merged.
+
+![kirimasim-unr in the kirimasim series. kirima-meta manages eleven repositories, including the kurochan001 fork of slang; upstream slang is outside this group. kirimasim-unr reads the result and coverage files that kirimasim writes. kirimasim-regress and kirimasim-bench run kirimasim, and kirimasim uses slang and runs conformance tests and RTL examples. kirimasim-ams connects kirimasim to kirimaspice, and integration with kirimasim-fmi is planned.](docs/diagrams/related-repositories.svg)
+
+### Where UNR fits
+
+kirimasim-unr works after simulation and before coverage sign-off. kirimasim-regress runs a verification plan and reports how much coverage was hit; UNR takes the points that were still missed and finds out why. It does not simulate, it does not prove anything itself, and it never applies an exclusion.
+
+1. **Read (U0, available now).** UNR reads the result file and coverage file that kirimasim wrote, checks that the run is usable as evidence, and matches the points named in a plan. This is the arrow from kirimasim-unr to kirimasim in the diagram.
+2. **Search and replay (U1).** For each missed point, UNR asks the checkers kirimasim-formal and kirimasim-formal-native for an input sequence that reaches it, and replays that sequence on the original design in kirimasim's four-state simulation. A point that replays is a missing test. The checkers are not in the diagram because kirima-meta does not manage them.
+3. **Prove and review (U2).** A point is called unreachable only when a proof is checked independently of the checker that produced it. Such points become review candidates. A person decides whether to exclude each one and writes the exclusion into the kirimasim-regress plan; UNR does not edit the coverage or the plan.
+
+So UNR sits between the simulator and the checkers, and it hands its conclusions to people rather than to the coverage database.
 
 | Repository | Relation to UNR |
 | --- | --- |

@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 660" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- Copyright (c) 2026 The kirimasim Authors -->
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <!-- Adapted from kirimasim/docs/diagrams/related-repositories.ja.svg at d49d62fe. Added kirimasim-unr and moved the mark of this repository to it. -->
+  <title id="title">kirimasim-unr と関連リポジトリ</title>
+  <desc id="description">kirima-meta は kirimasim と関連する 10 リポジトリの版を管理します。slang は kurochan001 のフォークが管理対象で、上流は対象外です。kirimasim は slang で設計を解析し、適合テストや RTL の例を実行します。kirimasim-regress と kirimasim-bench は kirimasim を実行し、kirimasim-ams は kirimasim と kirimaspice をつなぎます。kirimasim-fmi との連携は計画中です。このリポジトリの kirimasim-unr は、kirimasim が書く結果ファイルとカバレッジを読み、未達の点を分類します。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', sans-serif; fill: #152a37; }
+    .heading { font-size: 26px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 19px; font-weight: 650; text-anchor: middle; }
+    .main-label { font-size: 24px; font-weight: 700; text-anchor: middle; }
+    .detail { font-size: 14px; fill: #3d5361; text-anchor: middle; }
+    .edge { fill: #3d5361; }
+    .edge:not([font-size]) { font-size: 14px; }
+    .middle { text-anchor: middle; }
+    .link { fill: none; stroke: #476274; stroke-width: 2.5; marker-end: url(#arrow); }
+    .fork { stroke-dasharray: 6 5; }
+    .planned { stroke-dasharray: 2 5; }
+    .front, .main, .tests, .tool, .sister { rx: 12px; stroke-width: 1.5px; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .meta { fill: #006052; }
+    .front { fill: #f4f7f8; stroke: #b2c2ca; }
+    .main { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5px; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; }
+    .tool { fill: #fdf3e6; stroke: #c58a2e; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; }
+    .self { stroke-width: 2.5px; }
+  </style>
+  <rect x="1" y="1" width="1038" height="658" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="35" y="48" class="heading">kirimasim-unr と関連リポジトリ</text>
+  <text x="35" y="78" class="note">青緑の枠は kirima-meta の管理範囲です。矢印は利用する側から利用される側を指します。</text>
+
+  <path class="scope" d="M 387 96 H 1009 Q 1026 96 1026 113 V 621 Q 1026 638 1009 638 H 33 Q 16 638 16 621 V 239 Q 16 222 33 222 H 353 Q 370 222 370 205 V 113 Q 370 96 387 96 Z"/>
+  <text x="873.5" y="125" class="label meta">kirima-meta</text>
+  <text x="873.5" y="148" class="detail meta">11 リポジトリの版管理・ビルド・レビュー</text>
+
+  <path class="link fork" d="M 385 155 H 285"/>
+  <path class="link" d="M 520 250 V 198"/>
+  <path class="link" d="M 305 300 H 385"/>
+  <path class="link" d="M 655 300 H 737"/>
+  <path class="link" d="M 655 300 H 703 V 212 H 737"/>
+  <path class="link" d="M 655 300 H 703 V 388 H 737"/>
+  <path class="link" d="M 520 536 V 350"/>
+  <path class="link" d="M 655 579 H 737"/>
+  <text x="327" y="145" class="edge middle" font-size="13">フォーク元</text>
+  <text x="530" y="229" class="edge">フロントエンド</text>
+  <text x="345" y="290" class="edge middle">実行</text>
+  <text x="679" y="290" class="edge middle">実行</text>
+  <text x="510" y="490" class="edge" text-anchor="end">--vpi で読み込む</text>
+  <text x="696" y="569" class="edge middle">C API</text>
+
+  <rect x="35" y="112" width="250" height="86" class="front"/>
+  <text x="160" y="148" class="label">slang</text>
+  <text x="160" y="174" class="detail">上流: MikePopoloski/slang</text>
+  <rect x="385" y="112" width="270" height="86" class="front"/>
+  <text x="520" y="140" class="label">kurochan001/slang</text>
+  <text x="520" y="164" class="detail">固定したタグで使うフォーク。</text>
+  <text x="520" y="184" class="detail">上流での取り込みを待つバグ修正</text>
+
+  <rect x="385" y="250" width="270" height="100" class="main"/>
+  <text x="520" y="294" class="main-label">kirimasim</text>
+  <text x="520" y="320" class="detail">SystemVerilog シミュレータ</text>
+
+  <rect x="35" y="257" width="270" height="86" class="tool"/>
+  <text x="170" y="287" class="label">kirimasim-regress</text>
+  <text x="170" y="311" class="detail">検証計画を実行して</text>
+  <text x="170" y="331" class="detail">Excel の報告書を書く</text>
+
+  <rect x="737" y="176" width="273" height="72" class="tests"/>
+  <text x="873.5" y="205" class="label">kirimasim-tests</text>
+  <text x="873.5" y="229" class="detail">IEEE 1800-2023 の適合テスト</text>
+  <rect x="737" y="264" width="273" height="72" class="tests"/>
+  <text x="873.5" y="293" class="label">kirimasim-uvm-tests</text>
+  <text x="873.5" y="317" class="detail">IEEE 1800.2 (UVM) の適合テスト</text>
+  <rect x="737" y="352" width="273" height="72" class="tests"/>
+  <text x="873.5" y="381" class="label">lsi-verification-handbook</text>
+  <text x="873.5" y="405" class="detail">動かせる RTL の例</text>
+
+  <rect x="385" y="536" width="270" height="86" class="tool"/>
+  <text x="520" y="566" class="label">kirimasim-ams</text>
+  <text x="520" y="590" class="detail">デジタル・アナログ混在の VPI ブリッジ</text>
+  <text x="520" y="610" class="detail">Icarus Verilog でも動く</text>
+  <rect x="737" y="543" width="273" height="72" class="sister"/>
+  <text x="873.5" y="572" class="label">kirimaspice</text>
+  <text x="873.5" y="596" class="detail">SPICE 回路シミュレータ</text>
+  <path class="link planned" d="M 305 579 H 385"/>
+  <text x="345" y="569" class="edge middle" style="font-size: 12px">FMU を実行</text>
+  <text x="345" y="599" class="edge middle" style="font-size: 12px">（予定）</text>
+  <rect x="35" y="536" width="270" height="86" class="tool"/>
+  <text x="170" y="566" class="label">kirimasim-fmi</text>
+  <text x="170" y="590" class="detail">FMI 3 の連成のマスター</text>
+  <text x="170" y="610" class="detail">Python、いまは M0</text>
+  <path class="link" d="M 737 476 H 625 V 352"/>
+  <text x="681" y="466" class="edge middle">実行</text>
+  <rect x="737" y="440" width="273" height="72" class="tests"/>
+  <text x="873.5" y="469" class="label">kirimasim-bench</text>
+  <text x="873.5" y="493" class="detail">ほかのシミュレータと比べる</text>
+  <rect x="35" y="380" width="270" height="86" class="tool self"/>
+  <text x="170" y="410" class="label">kirimasim-unr</text>
+  <text x="170" y="434" class="detail">未達のカバレッジ点を分類</text>
+  <text x="170" y="454" class="detail">このリポジトリ</text>
+  <path class="link" d="M 305 423 H 450 V 350"/>
+  <text x="378" y="413" class="edge middle">結果を読む</text>
+</svg>

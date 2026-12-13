@@ -88,7 +88,7 @@ python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
 - 選択した bin の照合の規則を U5 で決めます。それまでは計画外の件数に残り、警告 `UNSELECTED_MAY_INCLUDE_TARGET` が出ます。
 - U1 の基準再実行（IN-02.5）では、記録した `--seed` と `--fail-on-error` を引き継ぎます。それ以外のオプションをどこまで受理するかは、そのときに決めます。
 - U3 でコードカバレッジを扱うときは、新しい本体（7576f3bf 以降）がカバレッジに加える `code` の欄（`definitions=code-1`）の契約を確認します。U0 は `--code-coverage` を含む結果を終了2で拒否します。
-- kirima-meta のシリーズの表への登録は、別リポジトリの作業として指示を待っています（README の記載どおり、U0 の完了後に登録します）。
+- kirima-meta の管理対象への追加は [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で提案しました。マージと、`manifest.lock.json` を書く `meta.py lock` は人が行います。README の構成図は、マージ後の管理範囲を示しています。
 
 ## U1 以降で注意すること
 

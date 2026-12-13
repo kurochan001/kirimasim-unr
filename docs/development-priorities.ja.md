@@ -135,7 +135,7 @@ UNR を進めるうえで、他のリポジトリに求めることの一覧で�
 | G1 | `kirimasim-regress.formal/1` で、cover の到達不能の証明を表す方法 | cover 向けの状態は `reached` と、深さまでの未達を表す `unreached` で、証明にそのまま当てはまる状態がない | U2b |
 | G2 | 除外の行の `point` の kirimasim 向けの書式と、`evidence` から UNR の証拠を指す方法 | レビュー候補を人が計画に写せるようにする | U2b、U5 |
 
-kirima-meta のシリーズの表への登録は、U0 の完了後に行います。
+kirima-meta のシリーズの表への登録は、U0 の完了後に [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で提案しました。
 
 ## 本体 P12 と並行して進める範囲
 

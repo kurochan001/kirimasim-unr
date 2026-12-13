@@ -1,0 +1,11 @@
+/out/
+/runs/
+/build/
+/.venv/
+__pycache__/
+*.pyc
+*.vcd
+*.fst
+*.log
+CLAUDE.local.md
+.claude/settings.local.json

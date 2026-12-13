@@ -86,6 +86,7 @@ The design documents are in Japanese for now.
 | [What UNR is, for beginners](docs/what-is-unr.ja.md) | Why points are missed, the three answers UNR gives, the overall flow, what UNR does not do, what works today |
 | [Glossary](docs/glossary.ja.md) | Terms of coverage, formal verification, UNR's inputs and outputs, scan classes, verdicts, exit codes and related tools |
 | [FAQ](docs/faq.ja.md) | How verdicts are decided, how to read scan's exit codes and warnings, exclusions and day-to-day use |
+| [Z3 explained](docs/z3.ja.md) | The answers of the SMT solver Z3 (`sat`, `unsat`, `unknown`), where the series uses it, how it serves bounded checks and proofs, and why UNR does not take its answers as given |
 | [Why UNR comes first, and the implementation order](docs/development-priorities.ja.md) | Order and start conditions of each stage, the ladder of examples, requests to other repositories, decision points, open decisions |
 | [Development handoff](HANDOFF.md) | Starting point for Claude Code, scope of the first implementation, completion criteria |
 | [Requirements and behavior specification](docs/spec.ja.md) | Inputs, matching, reachability verdicts, proofs, reviews, plan for each stage |

@@ -1,6 +1,6 @@
 # kirimasim-unr の FAQ
 
-2026年12月13日 · [UNR とは何か](what-is-unr.ja.md) · [用語集](glossary.ja.md) · [要求・動作仕様](spec.ja.md)
+2026年12月13日 · [UNR とは何か](what-is-unr.ja.md) · [用語集](glossary.ja.md) · [Z3 の解説](z3.ja.md) · [要求・動作仕様](spec.ja.md)
 
 よく出る疑問への答えです。答えの根拠は[要求・動作仕様](spec.ja.md)で、この FAQ と食い違うときは仕様が正です。言葉の意味は[用語集](glossary.ja.md)にあります。
 
@@ -128,6 +128,10 @@ UNR は手元だけで動き、外部のサービスにデータを送りませ�
 ### 教材 `local-coverage-unreachable` とは何が違いますか？
 
 [lsi-verification-handbook の `local-coverage-unreachable`](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) は、同じ分類を SBY と Verilator で行う教材です。UNR は、その手順を kirimasim の出力とこのシリーズの検証器で自動化するもので、分類の言葉を教材に合わせています。違いの1つは時間切れの扱いで、教材はエラーにしますが、UNR は `INCONCLUSIVE` にします。対応表は[仕様の第6節](spec.ja.md#6-到達不能の証明とレビュー)にあります。
+
+### UNR は Z3 を使いますか？
+
+UNR 自身は使いません。Z3 を使うのは、UNR が U1b から呼び出す kirimasim-formal-native です。回路の動きと cover の条件を Z3 に渡して、到達例を探します。U2b では、到達不能の証明を独立に検査する手段の候補にもなります。kirimasim 本体も制約付きランダム化に Z3 を使いますが、UNR とは直接関係しません。詳しくは [Z3 の解説](z3.ja.md)にあります。
 
 ### kirimasim-formal と kirimasim-formal-native は何が違いますか？
 

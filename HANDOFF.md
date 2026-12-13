@@ -13,7 +13,7 @@
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
 - 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。文や分岐などは本体 P12 の計画段階です。既存の `points` は機能カバレッジの bin です。
 - kirima-meta の管理対象です（[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6)）。スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) には 45876d9 が記録されています。
-- はじめての人向けに、[UNR とは何か](docs/what-is-unr.ja.md)、[用語集](docs/glossary.ja.md)、[FAQ](docs/faq.ja.md) があります。仕様を変えたときは、この3つの記述も合わせて直してください。
+- はじめての人向けに、[UNR とは何か](docs/what-is-unr.ja.md)、[用語集](docs/glossary.ja.md)、[FAQ](docs/faq.ja.md)、[Z3 の解説](docs/z3.ja.md) があります。仕様を変えたときは、この4つの記述も合わせて直してください。
 - 共通の2つの CLI は有界探索です。InFormal 上流のシェルで IC3 の結果も確認しましたが、共通 CLI で検査可能な非有界証明を出力する機能はまだありません。
 
 ## 最初に再現すること

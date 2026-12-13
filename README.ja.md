@@ -86,6 +86,7 @@ python3 -m venv .venv
 | [UNR とは何か（はじめての人向け）](docs/what-is-unr.ja.md) | 未達の理由、UNR が出す3つの答え、全体の流れ、UNR がしないこと、いまできること |
 | [用語集](docs/glossary.ja.md) | カバレッジ、形式検証、UNR の入出力、scan の分類、判定、終了値、関連するツールの言葉 |
 | [FAQ](docs/faq.ja.md) | 判定の考え方、scan の終了値と警告の読み方、除外と運用についての疑問 |
+| [Z3 の解説](docs/z3.ja.md) | SMT ソルバー Z3 の答え（`sat`、`unsat`、`unknown`）、シリーズの中で Z3 を使う場所、BMC と証明での使われ方、UNR が答えをそのまま信じない理由 |
 | [UNR を先に開発する理由と実装順](docs/development-priorities.ja.md) | 段階ごとの順序と開始条件、例題のはしご、他リポジトリへの要求、判断の時点、先に決めること |
 | [開発引き継ぎ](HANDOFF.md) | Claude Code の開始点、初回の実装範囲、完了条件 |
 | [要求・動作仕様](docs/spec.ja.md) | 入力、照合、到達判定、証明、レビュー、段階別の計画 |

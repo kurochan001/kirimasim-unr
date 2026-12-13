@@ -6,6 +6,7 @@
 
 | 読む資料 | 内容 |
 |---|---|
+| [UNR を先に開発する理由と実装順](docs/development-priorities.ja.md) | InFormal で先に進める範囲、本体 P12 との並行開発、slang＋Z3 版を拡張する判断基準 |
 | [開発引き継ぎ](HANDOFF.md) | Claude Code の開始点、初回の実装範囲、完了条件 |
 | [要求・動作仕様](docs/spec.ja.md) | 入力、照合、到達判定、証明、レビュー、段階別の計画 |
 | [受け入れ試験](docs/acceptance.ja.md) | 正常系、誤除外を防ぐ試験、両エンジンの不一致 |

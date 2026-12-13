@@ -16,6 +16,7 @@ from .coverage import (
     POINT_KINDS,
     SCAN_CLASSES,
     UNMEASURED_KINDS,
+    UNSELECTED_MAY_INCLUDE_TARGET,
     UNSUPPORTED,
     PointResult,
 )
@@ -45,6 +46,10 @@ SOURCE_CHANGE_MESSAGE = (
     "結果ファイルは入力の内容のハッシュを持たないので、シミュレーションの後で RTL が"
     "書き換えられても U0 は検出できません。manifest.json のハッシュは読んだ時点の値です。"
     "この結果を証明の根拠に使わないでください"
+)
+UNSELECTED_MESSAGE = (
+    "U0 は bin の対象をカバレッジの行と照合しないので、計画外の件数（unselected_by_kind の points と"
+    " unmeasured）にこれらの対象の行が含まれることがあります。照合の規則は U5 で決めます"
 )
 
 OUTPUT_NAMES = ("points.json", "report.json", "review-candidates.json")
@@ -124,6 +129,11 @@ def build_documents(
         "simulation": simulation,
         "warnings": [{"code": SOURCE_CHANGE_NOT_DETECTABLE, "message": SOURCE_CHANGE_MESSAGE}],
     }
+    unmapped = [p.target.id for p in points
+                if any(w["code"] == UNSELECTED_MAY_INCLUDE_TARGET for w in p.warnings)]
+    if unmapped:
+        report["warnings"].append(
+            {"code": UNSELECTED_MAY_INCLUDE_TARGET, "message": UNSELECTED_MESSAGE, "ids": unmapped})
     return Documents(
         points={"schema": POINTS_SCHEMA, "points": point_rows},
         report=report,

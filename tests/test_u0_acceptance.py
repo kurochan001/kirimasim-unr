@@ -64,6 +64,8 @@ class S01IdleScan(ScanCase):
         self.assertEqual(points["state_10"]["counters"], {"attempts": 4, "successes": 0, "vacuous": 0})
         self.assertEqual(points["state_11"]["source"], {"plan": [0, 13, 3], "coverage": [0, 13, 3]})
         self.assertEqual(report["simulation"]["plusargs"], ["+idle"])
+        self.assertEqual(report["simulation"]["options"], ["--state=4"])
+        self.assertEqual([w["code"] for w in report["warnings"]], ["SOURCE_CHANGE_NOT_DETECTABLE"])
         self.assertIn("MISS 2", run.stdout)
 
 
@@ -181,8 +183,19 @@ class S06OutOfScope(ScanCase):
             target("en_bin", "coverpoint-bin", "cp_en", [1, 20, 5])))
         run = self.scan()
         self.assertEqual(run.code, 4, run.stderr)
-        results, _ = self.by_id(self.assert_complete(4))
+        docs = self.assert_complete(4)
+        results, points = self.by_id(docs)
         self.assertEqual(results["en_bin"]["scan"], "UNSUPPORTED")
+        # U0 cannot tell which bin rows the target selects: they stay in the
+        # unselected counts, and both the point and the report say so.
+        self.assertEqual(docs["report"]["unselected"], 5)
+        self.assertEqual(results["en_bin"]["warnings"], ["UNSELECTED_MAY_INCLUDE_TARGET"])
+        self.assertEqual(points["en_bin"]["warnings"],
+                         [{"code": "UNSELECTED_MAY_INCLUDE_TARGET", "kind": "coverpoint-bin"}])
+        warning = next(w for w in docs["report"]["warnings"] if w["code"] == "UNSELECTED_MAY_INCLUDE_TARGET")
+        self.assertEqual(warning["ids"], ["en_bin"])
+        self.assertNotIn("UNSELECTED_MAY_INCLUDE_TARGET", [w["code"] for w in docs["report"]["warnings"]
+                                                         if w is not warning])
 
 
 class S07Mapping(ScanCase):
@@ -296,6 +309,15 @@ class S09RejectedRuns(ScanCase):
         ("unknown assertion count", lambda d: d["reports"].update(assertion_failures=None),
          "reports.assertion_failures"),
         ("option outside the base form", lambda d: d["args"].insert(0, "-DWIDE"), "-DWIDE"),
+        ("code coverage", lambda d: d["args"].insert(0, "--code-coverage=line"), "--code-coverage=line"),
+        ("flag with a value", lambda d: d["args"].insert(0, "--fail-on-error=1"), "--fail-on-error=1"),
+        ("value option without a value", lambda d: d["args"].insert(0, "--seed"), "--seed"),
+        ("seed not decimal", lambda d: (d["args"].insert(0, "--seed=0x5"), d.update(seed=5)), "--seed=0x5"),
+        ("seed over 64 bits", lambda d: d["args"].insert(0, f"--seed={1 << 64}"), "2^64 未満"),
+        ("seed differs from --seed", lambda d: d["args"].insert(0, "--seed=5"), "seed: 0 で"),
+        ("seed without --seed", lambda d: d.update(seed=5), "--seed がない"),
+        ("seed twice", lambda d: (d["args"].insert(0, "--seed=5"), d["args"].insert(0, "--seed=5"),
+                                  d.update(seed=5)), "--seed が2回"),
         ("two-state run", lambda d: d["args"].__setitem__(0, "--state=2"), "--state=2"),
         ("other coverage file", lambda d: d["files"].update(coverage=["runs/example/other.json"]),
          "files.coverage"),
@@ -310,6 +332,18 @@ class S09RejectedRuns(ScanCase):
                 if change is not None:
                     self.tree.edit(IDLE_RESULT, change)
                 self.assert_rejected(self.scan(), 2, f"結果ファイル ../../{IDLE_RESULT}", needle)
+
+    def test_s09_seed_and_fail_on_error_are_accepted_and_recorded(self) -> None:
+        def change(d: dict) -> None:
+            d["args"][1:1] = ["--seed=18446744073709551615", "--fail-on-error"]
+            d["seed"] = (1 << 64) - 1
+        self.tree.edit(IDLE_RESULT, change)
+        run = self.scan()
+        self.assertEqual(run.code, 0, run.stderr)
+        simulation = self.assert_complete(0)["report"]["simulation"]
+        self.assertEqual(simulation["seed"], (1 << 64) - 1)
+        self.assertEqual(simulation["options"],
+                         ["--state=4", "--seed=18446744073709551615", "--fail-on-error"])
 
     def test_s09_result_with_the_same_file_name_in_another_directory(self) -> None:
         archive = self.tree.path("archive")

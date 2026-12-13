@@ -30,9 +30,14 @@ RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
 COVERAGE_DEFINITIONS = "functional-1"
 
-# The simulator options that U0 accepts: the base form of spec IN-02.2.
-ACCEPTED_OPTIONS = ("state", "top", "coverage", "result")
+# The simulator options that U0 accepts (spec IN-02.2): the base form, plus
+# --seed and --fail-on-error, which change neither the design nor the files.
+VALUE_OPTIONS = ("state", "top", "coverage", "result", "seed")
+FLAG_OPTIONS = ("fail-on-error",)
 REQUIRED_OPTIONS = ("top", "coverage", "result")
+# Checked against the plan instead of being recorded as run options.
+PATH_OPTIONS = ("top", "coverage", "result")
+DECIMAL = re.compile(r"(0|[1-9][0-9]*)")
 
 # Classification (spec IN-03).
 HIT = "HIT"
@@ -50,6 +55,7 @@ SOURCE_MISMATCH = "SOURCE_MISMATCH"
 UNSUPPORTED_KIND = "UNSUPPORTED_KIND"
 SOURCE_FILE_NUMBER_CHANGED = "SOURCE_FILE_NUMBER_CHANGED"
 VACUOUS_SUCCESSES_ONLY = "VACUOUS_SUCCESSES_ONLY"
+UNSELECTED_MAY_INCLUDE_TARGET = "UNSELECTED_MAY_INCLUDE_TARGET"
 
 COUNTER_NAMES = {
     "cover-property": ("attempts", "successes", "vacuous"),
@@ -87,6 +93,7 @@ class SimulationRun:
     tool: dict[str, Any]
     seed: int
     args: tuple[str, ...]
+    options: tuple[str, ...]
     plusargs: tuple[str, ...]
     end_reason: str
     diagnostics_warnings: int
@@ -144,7 +151,11 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
     for i, arg in enumerate(args):
         if type(arg) is not str:
             raise InputError(src, f"args[{i}]", "文字列ではありません")
-    options, sources, plusargs = _parse_args(args, src)
+    options, recorded, sources, plusargs = _parse_args(args, src)
+    expected_seed = int(options.get("seed", "0"))
+    if seed != expected_seed:
+        given = f"--seed={options['seed']}" if "seed" in options else "--seed がない"
+        raise InputError(src, "seed", f"{seed} で、args の {given}（seed {expected_seed}）と合いません")
     if options["top"] != plan.top:
         raise InputError(src, "args", f"--top={options['top']} が計画のトップ {plan.top!r} と違います")
 
@@ -165,6 +176,7 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
         tool=dict(tool),
         seed=seed,
         args=tuple(args),
+        options=tuple(recorded),
         plusargs=tuple(plusargs),
         end_reason=end["reason"],
         diagnostics_warnings=diagnostics_warnings,
@@ -172,9 +184,10 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
     )
 
 
-def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], list[str]]:
-    """Split the recorded command line into options, sources and plusargs."""
+def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], list[str], list[str]]:
+    """Split the recorded command line into options, recorded options, sources and plusargs."""
     options: dict[str, str] = {}
+    recorded: list[str] = []
     sources: list[str] = []
     plusargs: list[str] = []
     for arg in args:
@@ -185,13 +198,21 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
             sources.append(arg)
             continue
         name, equals, value = arg[2:].partition("=") if arg.startswith("--") else ("", "", "")
-        if name not in ACCEPTED_OPTIONS or not equals:
-            raise InputError(src, "args", f"U0 が扱う基準形にないオプションです: {arg}")
+        accepted = name in VALUE_OPTIONS if equals else name in FLAG_OPTIONS
+        if not accepted:
+            raise InputError(src, "args",
+                             f"U0 が受理するオプションではありません: {arg}"
+                             "（基準形と --seed、--fail-on-error だけを受理します）")
         if name in options:
             raise InputError(src, "args", f"--{name} が2回あります")
-        if not value:
+        if equals and not value:
             raise InputError(src, "args", f"--{name} の値が空です")
         options[name] = value
+        if name not in PATH_OPTIONS:
+            recorded.append(arg)
+    seed = options.get("seed")
+    if seed is not None and (not DECIMAL.fullmatch(seed) or int(seed) > U64):
+        raise InputError(src, "args", f"--seed={seed} は 2^64 未満の10進の整数ではありません")
     if options.get("state", "4") != "4":
         raise InputError(src, "args", f"--state={options['state']} の実行は U0 の対象外です（4値だけ）")
     for name in REQUIRED_OPTIONS:
@@ -199,7 +220,7 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
             raise InputError(src, "args", f"--{name} がありません")
     if not sources:
         raise InputError(src, "args", "ソースの指定がありません")
-    return options, sources, plusargs
+    return options, recorded, sources, plusargs
 
 
 def _simulation_directory(result_path: Path, result_arg: str, src: str) -> Path | None:
@@ -412,9 +433,14 @@ def classify(plan: Plan, coverage: Coverage) -> tuple[list[PointResult], dict[st
 
 def _classify_target(target: Target, coverage: Coverage) -> PointResult:
     if target.kind not in DIRECTIVE_KINDS:
-        # Bins have no hierarchical name to map in U0: not analysed.
-        return PointResult(target, UNSUPPORTED, UNSUPPORTED_KIND,
-                           detail=f"{target.kind} は U0 の解析対象外です")
+        # A bin row has no full hierarchical name to match: its covergroup
+        # instance is an opaque id. U0 cannot tell which rows the target
+        # selects, so they stay in the unselected counts (spec IN-03).
+        return PointResult(
+            target, UNSUPPORTED, UNSUPPORTED_KIND,
+            warnings=[{"code": UNSELECTED_MAY_INCLUDE_TARGET, "kind": target.kind}],
+            detail=f"{target.kind} は U0 の解析対象外です",
+        )
     same_name = [d for d in coverage.directives if d.name == target.name]
     if not same_name:
         return PointResult(target, MAPPING_ERROR, NOT_FOUND,

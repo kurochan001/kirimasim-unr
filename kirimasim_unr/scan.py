@@ -82,6 +82,7 @@ def run_scan(plan_text: str, out_text: str, argv: list[str]) -> ScanOutcome:
     simulation = {
         "tool": run.tool,
         "seed": run.seed,
+        "options": list(run.options),
         "plusargs": list(run.plusargs),
         "end_reason": run.end_reason,
         "design": coverage.design,

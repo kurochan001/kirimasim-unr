@@ -1,0 +1,40 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-l1/guarded_unit-result.json",
+    "coverage": "../../runs/example-l1/guarded_unit.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": ["guarded_unit.sv", "tb_guarded_unit.sv"]
+  },
+  "formal": {
+    "top": "guarded_unit",
+    "source": "guarded_unit.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {"name": "rst_n", "width": 1},
+      {"name": "test_mode", "width": 1},
+      {"name": "req_valid", "width": 1},
+      {"name": "enable", "width": 1},
+      {"name": "authorized", "width": 1},
+      {"name": "a", "width": 4},
+      {"name": "b", "width": 4},
+      {"name": "resp_ready", "width": 1}
+    ],
+    "assumptions": ["as_initial_reset"],
+    "depth": 8,
+    "backends": ["informal"],
+    "timeout_s": 120
+  },
+  "targets": [
+    {
+      "id": "gu-stall",
+      "kind": "cover-property",
+      "name": "tb.dut.gu_stall",
+      "source": [0, 52, 2],
+      "label": "gu_stall"
+    }
+  ]
+}

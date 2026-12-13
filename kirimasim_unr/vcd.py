@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 BITS = re.compile(r"[01xz]+")
+RANGE = re.compile(r"\[(\d+)(?::(\d+))?\]")
 
 
 class VcdError(Exception):
@@ -26,6 +27,7 @@ class Var:
     width: int
     name: str
     scope: tuple[str, ...]
+    range: str = ""  # Such as [7:0] when it spans the whole width; the name is then the bare name.
 
 
 @dataclass
@@ -110,11 +112,18 @@ def parse(text: str) -> Vcd:
             if len(body) not in (4, 5):
                 raise VcdError(f"$var の書き方が違います: {' '.join(body)}")
             kind, width_text, code, name = body[:4]
-            if len(body) == 5:
-                name += body[4]  # A bit range such as [3:0].
             if not width_text.isdigit() or int(width_text) < 1:
                 raise VcdError(f"$var {name} の幅 {width_text} が正しくありません")
-            var = Var(code, kind, int(width_text), name, tuple(scope))
+            bit_range = ""
+            if len(body) == 5:
+                # A range that spans the whole width, such as [7:0], belongs to the variable;
+                # anything else (a single bit of a vector) stays part of the name.
+                found = RANGE.fullmatch(body[4])
+                if found and found[2] is not None and abs(int(found[1]) - int(found[2])) + 1 == int(width_text):
+                    bit_range = body[4]
+                else:
+                    name += body[4]
+            var = Var(code, kind, int(width_text), name, tuple(scope), bit_range)
             if code in by_code:
                 if by_code[code].width != var.width:
                     raise VcdError(f"識別子 {code} が幅の違う変数に使われています")

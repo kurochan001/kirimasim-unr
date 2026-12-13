@@ -69,6 +69,8 @@ def parse(argv: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
             options[name] = value
         elif arg.startswith("+"):
             plusargs.append(arg)
+        elif arg.startswith("-W"):
+            options[arg] = ""
         else:
             sources.append(arg)
     return options, sources, plusargs

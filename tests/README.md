@@ -66,6 +66,18 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 
 `Executables` は、選んだ検証器の実行ファイルがないと何も起動せずに終了2で止まることと、オプションが環境変数より優先されることを確かめます。`test_u1_units.py` は VCD の読み取り、DUT の文字列の検査（cover の形、クロック、アサーションのラベル）、終了値の優先順位の単体試験です。
 
+## U1c の試験
+
+`test_u1c.py` は、例題 L1 で決めた規則を偽のシミュレータと単体試験で確かめます。
+
+| 試験 | 確かめること |
+|---|---|
+| `InitialStateOverwritten`（5件） | 偽のシミュレータが時点0だけ `hi`・`lo` を X にすると（リセットで上書きされる初期値の代わり）、`REACHABLE` のまま `initial_unknown` に記録する。時点0の X の後に、0と1の違い、X、到達時点の不一致があれば `WITNESS_NEEDS_INITIAL_STATE`。時点0の X がない0と1の違いは `ERROR`（`REPLAY_MISMATCH`） |
+| `CompareBits` | 多ビットの値をビットごとに比べる。どこかのビットの0と1の違いは、他のビットの X より優先する |
+| `VectorRanges`（2件） | VCD の `[7:0]`・`[0:3]` のような幅全体の範囲は変数名から外し、`[2]` のような選択は名前に残す。値の左への拡張 |
+
+`test_example_l1.py` は、環境変数 `FORK` と `KIRIMASIM` を指定したときだけ、[例題 L1](../docs/example-l1/README.md) の4つの計画を実際のフォークと kirimasim で実行します（L01〜L03）。基礎試験のシミュレーションも試験の中で行います。2026年12月14日に、フォーク 2e6dd928 と kirimasim 0.6.1 の 7576f3bf で4件とも合格しました。
+
 ## 偽の検証器とシミュレータ
 
 `AnalyzeCase`（[support.py](support.py)）は、一時ディレクトリに `kirimasim-formal`、`informal`、`kirimasim-formal-native`、`kirimasim` の実行ファイルを作り、環境変数 `FORK`、`NATIVE`、`KIRIMASIM` でそれを指定します。中身は次の3つの Python スクリプトです。

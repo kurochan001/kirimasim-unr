@@ -282,7 +282,13 @@ class B13FormalInputs(AnalyzeCase):
         self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
 
     def test_width_two(self) -> None:
+        # Multi-bit inputs are allowed from U1c; a width that differs from the witness is a plan error.
         self.set_formal(depth=3, inputs=[{"name": "en", "width": 2}])
+        docs = self.assert_analyzed(self.analyze(), 2)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+
+    def test_width_zero(self) -> None:
+        self.set_formal(depth=3, inputs=[{"name": "en", "width": 0}])
         self.assert_rejected(self.analyze(), 2, "formal.inputs[0].width", out="analyze")
 
 

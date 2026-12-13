@@ -36,6 +36,8 @@ BACKENDS = ("informal", "native")
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+# U1c drives multi-bit inputs (the fork alone). The bound only keeps testbenches finite.
+MAX_INPUT_WIDTH = 65536
 HIERARCHY_SEGMENT = re.compile(r"[^\s.]+")
 
 
@@ -231,11 +233,9 @@ def _inputs(value: Any, display: str, clock: str) -> tuple[FormalInput, ...]:
         if name in seen:
             raise InputError(display, join(field, "name"), f"入力 {name!r} が重複しています")
         seen.add(name)
-        width = require_uint(item["width"], display, join(field, "width"), limit=U32)
+        width = require_uint(item["width"], display, join(field, "width"), limit=MAX_INPUT_WIDTH)
         if width < 1:
             raise InputError(display, join(field, "width"), "幅は1以上でなければなりません")
-        if width != 1:
-            raise InputError(display, join(field, "width"), "初期版の入力の幅は1だけです")
         result.append(FormalInput(name, width))
     return tuple(result)
 

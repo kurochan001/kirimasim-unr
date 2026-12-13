@@ -6,7 +6,10 @@
 2. Replay: a generated testbench drives the inputs of each sample before the
    rising edge, and kirimasim runs the unchanged DUT in four-state mode.
 3. State match: the replay's value of every witness signal just before each
-   rising edge equals the witness.
+   rising edge equals the witness, bit by bit. An x or z at sample 0 is
+   allowed when everything after it matches and the reach time holds (a reset
+   overwrote the free initial value); otherwise it makes the point
+   WITNESS_NEEDS_INITIAL_STATE.
 4. Reach time: replays cut after ``sample`` and ``sample + 1`` rising edges
    differ in the target's successes by exactly one.
 
@@ -31,6 +34,7 @@ INSTANCE = "dut"
 TRACE_COMMENT = re.compile(r"informal trace of (?P<name>\S+): (?P<cycles>\d+) cycles")
 FAILED_LINE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+): error: Assertion failed \[(?P<scope>[^\]@]+?) @")
 UNCONNECTED = "[-Wunconnected-input-port]"
+UNCONNECTED_OUTPUT = "unconnected-output-port"
 MISSING_PORT = re.compile(r"port '([^']+)' does not exist")
 
 
@@ -208,7 +212,9 @@ def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path) -
     (directory / "dut.sv").write_bytes(ctx.dut_bytes)
     (directory / "tb.sv").write_text(
         testbench(tb, ctx.formal_top, ctx.clock, witness, edges, ctx.version), encoding="utf-8")
-    argv = [f"--top={tb}", "--state=4", "--fail-on-error", "--wave=wave.vcd",
+    # The generated testbench leaves the DUT's outputs open; only that warning is turned off.
+    # Every other warning, an open input among them, still fails the replay.
+    argv = [f"--top={tb}", "--state=4", "--fail-on-error", f"-Wno-{UNCONNECTED_OUTPUT}", "--wave=wave.vcd",
             "--coverage=coverage.json", "--result=result.json", "dut.sv", "tb.sv"]
     run = ReplayRun(edges, directory)
     run.execution = procs.run([str(ctx.simulator), *argv], directory, REPLAY_TIMEOUT_S,
@@ -321,13 +327,47 @@ def _rising_edges(wave: vcd.Vcd, tb: str, clock: str) -> list[int]:
     return edges
 
 
-def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> list[dict[str, Any]]:
-    """Compare every witness signal at every sample with the replay (spec BMC-02.3)."""
+def compare_bits(got: str | None, want: str) -> str:
+    """``same``, ``differ`` (some bit is 0 in one and 1 in the other) or ``unknown``.
+
+    Bits are compared one by one: a definite 0/1 difference anywhere wins
+    over x or z elsewhere; otherwise an x or z bit where the witness has 0 or
+    1 makes the value ``unknown``. No value at all is ``unknown``.
+    """
+    if got is None:
+        return "unknown"
+    if len(got) != len(want):
+        return "differ"
+    unknown = False
+    for g, w in zip(got, want):
+        if g in "xz":
+            unknown = True
+        elif g != w:
+            return "differ"
+    return "unknown" if unknown else "same"
+
+
+@dataclass
+class StateMatch:
+    rows: list[dict[str, Any]]
+    initial_unknown: list[str]  # Signals that are x or z in the replay at sample 0 only.
+    problem: Finding | None  # The first difference after sample 0.
+
+
+def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> StateMatch:
+    """Compare every witness signal at every sample with the replay (spec BMC-02.3).
+
+    An x or z at sample 0 is kept aside: when a reset overwrites the free
+    initial value, the rest of the replay still matches the witness. Later
+    differences are classified by their first occurrence.
+    """
     edges = _rising_edges(wave, tb, clock)
     if len(edges) != witness.sample + 1:
         raise _error("REPLAY_FAILED", f"再生の立ち上がりが {len(edges)} 回で、{witness.sample + 1} 回ではありません")
     signals = {v.name: v for v in wave.scope_vars((tb, INSTANCE))}
-    rows = []
+    rows: list[dict[str, Any]] = []
+    initial: list[str] = []
+    problem: Finding | None = None
     for t, edge in enumerate(edges):
         row: dict[str, Any] = {"sample": t, "time": edge, "values": {}}
         for name, width in witness.signals:
@@ -339,19 +379,27 @@ def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> list[d
             got = wave.value_before(var.code, edge)
             want = witness.rows[t][name]
             row["values"][name] = got
-            if got == want:
+            state = compare_bits(got, want)
+            if state == "same":
                 continue
-            if got is None or set(got) & {"x", "z"}:
-                if t == 0:
-                    raise Finding("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE", EXIT_UNDECIDED,
-                                  f"再生の時点0で {name} が {got} で、到達例は {want} と置いています。"
-                                  "初期値のない状態です。リセットや初期値をモデルの仮定に加えて再実行してください")
-                raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
-                              f"再生のサンプル {t} で {name} が {got} で、到達例は {want} です。"
-                              "2値のモデルが4値の動作を表せていません")
-            raise _error("REPLAY_MISMATCH", f"再生のサンプル {t} で {name} が {got} で、到達例の {want} と違います")
+            if t == 0 and state == "unknown":
+                initial.append(name)
+            elif problem is None and state == "unknown":
+                problem = Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
+                                  f"再生のサンプル {t} で {name} が {got} で、到達例は {want} です。"
+                                  "2値のモデルが4値の動作を表せていません")
+            elif problem is None:
+                problem = _error("REPLAY_MISMATCH",
+                                 f"再生のサンプル {t} で {name} が {got} で、到達例の {want} と違います")
         rows.append(row)
-    return rows
+    return StateMatch(rows, initial, problem)
+
+
+def _needs_initial_state(initial: list[str], later: Finding) -> Finding:
+    return Finding("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE", EXIT_UNDECIDED,
+                   f"再生の時点0で {', '.join(initial)} が X か Z で、到達例は0か1と置いています。"
+                   f"その後の再生が到達例と合いません（{later.message}）。初期値のない状態に到達例が"
+                   "依存しています。リセットや初期値をモデルの仮定に加えて再実行してください")
 
 
 def _target_counts(coverage: Any, tb: str, label: str, line: int, column: int) -> tuple[int, int]:
@@ -402,13 +450,24 @@ def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, 
     full = _replay(ctx, witness, witness.sample + 1, directory / f"replay-{witness.sample + 1}")
     record["replays"].append(full.summary(directory))
     assert full.wave is not None
-    record["states"] = match_states(full.wave, tb, ctx.clock, witness)
+    states = match_states(full.wave, tb, ctx.clock, witness)
+    record["states"] = states.rows
+    if states.initial_unknown:
+        record["initial_unknown"] = states.initial_unknown
     runs = [full]
     if witness.sample > 0:
         cut = _replay(ctx, witness, witness.sample, directory / f"replay-{witness.sample}")
         record["replays"].insert(0, cut.summary(directory))
         runs = [cut, full]
-    record["reach_time"] = check_reach_time(runs, tb, label, line, column, witness.sample)
+    try:
+        if states.problem is not None:
+            raise states.problem
+        record["reach_time"] = check_reach_time(runs, tb, label, line, column, witness.sample)
+    except Finding as finding:
+        if states.initial_unknown and finding.reason in (
+                "FOUR_STATE_DIFFERENCE", "REPLAY_MISMATCH", "REACH_TIME_MISMATCH"):
+            raise _needs_initial_state(states.initial_unknown, finding) from None
+        raise
     record["assert_failures"] = full.assert_failures
     return record
 

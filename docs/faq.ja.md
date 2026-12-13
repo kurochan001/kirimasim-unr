@@ -22,7 +22,7 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 
 ### いま使えるのは何ですか？
 
-U0 の `scan` と、U1a・U1b の `analyze` です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。到達不能（`UNREACHABLE`）の判定はまだ出しません。
+U0 の `scan` と、U1a〜U1c の `analyze` です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。到達不能（`UNREACHABLE`）の判定はまだ出しません。
 
 ### 何を用意すれば動きますか？
 
@@ -30,7 +30,7 @@ Python 3.12 以降だけです。標準ライブラリ以外の依存はあり�
 
 ### どんなカバレッジに対応していますか？
 
-U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つ、入出力と状態が1ビットの同期回路で、1サンプルで条件が決まる cover です（U1c で多ビットにも広げます）。文や分岐などのコードカバレッジは U3 以降です。
+U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。両方式で比べられるのは入出力と状態が1ビットの回路だけです。多ビットの信号と初回リセットの仮定は、U1c からフォーク単独で扱えます（[例題 L1](example-l1/README.md)）。文や分岐などのコードカバレッジは U3 以降です。
 
 ## 判定について
 
@@ -145,6 +145,10 @@ kirimasim 0.6.1 の結果ファイルとカバレッジです。実行時の引�
 ### FOUR_STATE_DIFFERENCE と出ました
 
 時点1以降で、到達例が0か1と置いた信号が、再生では X か Z になりました。たとえば `1'bx` を代入する設計です。検証器の2値のモデルが4値の動作を表せていないので、判定は `UNSUPPORTED` です。0と1の食い違い（`REPLAY_MISMATCH`）なら、検証器の答えか再生のどちらかが壊れているので `ERROR` になります。
+
+### リセットのある回路で、時点0の値が X と記録されました
+
+到達例は、リセット前のレジスターの値も0か1と置きます。kirimasim の4値の再生では、その値はリセットがかかるまで X です。時点1以降の値がすべて到達例と合い、到達例が示すサンプルで初めて cover が成り立てば、到達例はその初期値に依存していないので `REACHABLE` にします。X だった信号は、証拠の `check.json` の `initial_unknown` に残します。時点1以降で食い違ったり、到達時点が合わなかったりしたら、初期値に依存していると考えて `WITNESS_NEEDS_INITIAL_STATE` にします。
 
 ### FORMAL_INPUTS_MISMATCH と出ました
 

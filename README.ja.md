@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
+[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
-[![U1b の analyze は完了](https://img.shields.io/badge/U1b%20analyze-done-40556B)](#u1-の-analyze-を動かす)
+[![U1c の analyze は完了](https://img.shields.io/badge/U1c%20analyze-done-40556B)](#u1-の-analyze-を動かす)
 [![Python 3.12 以降](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
@@ -18,12 +18,12 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 
 ## 開発の状況
 
-仕様案 0.2、既存ツールで試せる小さな例、U0 の `scan` と U1a・U1b の `analyze` を収録しています。`scan` はシミュレーション結果を読んで計画の点を分類するだけで、検証器は起動しません。`analyze` は未達の点の到達例をフォークと独自版の検証器で探し、元の DUT のまま kirimasim で再生して確かめます。どちらも `UNREACHABLE` は出さず、レビュー候補は常に0件です。カバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
+仕様案 0.2、既存ツールで試せる小さな例、U0 の `scan` と U1a〜U1c の `analyze` を収録しています。`scan` はシミュレーション結果を読んで計画の点を分類するだけで、検証器は起動しません。`analyze` は未達の点の到達例をフォークと独自版の検証器で探し、元の DUT のまま kirimasim で再生して確かめます。どちらも `UNREACHABLE` は出さず、レビュー候補は常に0件です。カバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
-| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）と U1b（両方式の比較）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。次は U1c |
+| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d は回帰側の M8 の実装待ち |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | 未着手 |
 | U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | 未着手 |
 
@@ -88,6 +88,8 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 
 `--rerun-baseline` を付けると、元のシミュレーションを記録した引数と種で再実行し、`design` とカバレッジが一致することを確かめてから解析します。一致しなければ終了2で何も書きません。例題の深さ3では、`state_10` が両方の到達例でサンプル2に `REACHABLE`、`state_11` が `INCONCLUSIVE`（独自版は深さ3まで探して未達、フォークは未決着）で、終了値は4です。
 
+多ビットの入力と状態、初回リセットの仮定を持つ回路は、フォーク単独で扱えます（U1c）。リセットのある回路では、再生の時点0のレジスターは X ですが、時点1以降の値と到達時点がすべて到達例と合えば `REACHABLE` にし、X だった信号を証拠に記録します。教材の2回路を使った手順と結果は[例題 L1](docs/example-l1/README.md) にあります。
+
 2つの検証器の答えは点ごとにまとめます。どちらかの到達例を再生できれば `REACHABLE` です。もう一方が同じ深さの探索を終えて「届かない」と報告していれば `DISAGREEMENT`（終了3）にします。もう一方の時間切れや壊れた出力は判定を変えず、`notices` に残して終了値を上げます。仮定の矛盾（`INCONSISTENT`）はどちらか一方でも優先します。
 
 出力先には `scan` と同じ4つの JSON に加えて、`evidence/` に証拠を残します。検証器の1回の実行は `evidence/<search_key>/`（検証器の出力一式、標準出力・標準エラー、`invocation.json`）、点ごとの検査は `evidence/<run_key>/<検証器>/`（`check.json` と、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形）、基準再実行は `evidence/baseline/` です。`manifest.json` はすべてのファイルのハッシュを持ちます。証拠には波形とログが含まれるので、コミットしないでください。
@@ -113,7 +115,7 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 
 最初は kirimasim が既に出力する名前付き `cover property` を使います。文、分岐、トグル、FSM などのコードカバレッジは、測定点の意味とシミュレータの出力契約を確認してから追加します。到達不能な箇所はレビュー候補として出力し、元のカバレッジを保持します。
 
-同じ分類を SBY と Verilator で行う教材が [lsi-verification-handbook の `local-coverage-unreachable`](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) にあります。UNR は分類の語彙をこの教材に合わせ、教材の回路を2つ目の例題に使います。承認済みの除外を適用するのは [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) です。
+同じ分類を SBY と Verilator で行う教材が [lsi-verification-handbook の `local-coverage-unreachable`](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) にあります。UNR は分類の語彙をこの教材に合わせ、教材の回路を2つ目の例題（[例題 L1](docs/example-l1/README.md)）に使います。承認済みの除外を適用するのは [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) です。
 
 ## 資料
 
@@ -131,6 +133,7 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 | [受け入れ試験](docs/acceptance.ja.md) | 正常系、誤除外を防ぐ試験、両エンジンの不一致 |
 | [FSM の再現手順](docs/example/README.md) | シミュレーション、2つの有界検査、上流 IC3 の参考実験 |
 | [検証計画の例](docs/example/plan.json) | 実装予定の入力契約を具体化した JSON |
+| [例題 L1](docs/example-l1/README.md) | 教材の2回路（リセット、多ビット、深さ15の到達）で U1c を確かめた手順、結果、見つかった課題 |
 | [計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md) | 固定版のソースと実測で確かめた範囲、見つけた問題、仕様 0.2 への反映、未決定の点 |
 
 ## kirimasim シリーズ
@@ -144,7 +147,7 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 kirimasim-unr は、シミュレーションの後、カバレッジの完了判定の前で働きます。kirimasim-regress は検証計画を実行して、カバレッジがどこまで達したかを報告します。UNR はそこで未達のまま残った点を受け取り、未達の理由を調べます。UNR 自身はシミュレーションも証明もせず、除外を適用することもありません。
 
 1. **読む（U0、実装済み）。** kirimasim が書いた結果ファイルとカバレッジを読み、その実行を根拠に使えるかを確かめ、計画に書いた点と照合します。図の kirimasim-unr から kirimasim への矢印がこれです。
-2. **探して再生する（U1、U1a・U1b は実装済み）。** 未達の点ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
+2. **探して再生する（U1、U1a〜U1c は実装済み）。** 未達の点ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
 3. **証明とレビュー（U2）。** 到達不能とするのは、証明を出した検証器とは独立に、その証明を検査できた点だけです。そうした点はレビュー候補になります。除外するかどうかは人が決め、kirimasim-regress の計画に書きます。UNR はカバレッジも計画も書き換えません。
 
 つまり UNR は、シミュレータと検証器の間に立ち、結論をカバレッジのデータベースではなく人に渡します。

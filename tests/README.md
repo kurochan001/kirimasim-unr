@@ -1,4 +1,4 @@
-# U0 と U1a の試験
+# U0 と U1 の試験
 
 標準ライブラリの `unittest` だけを使います。リポジトリのルートで実行します。
 
@@ -7,7 +7,7 @@ python3 -m unittest discover -s tests -v   # 単体試験
 ./check.sh                                 # 単体試験と例題の scan
 ```
 
-検証器もシミュレータも要りません。`analyze` の試験は、[tests/fakes](fakes) の偽のフォークと偽の kirimasim を使います（下の「偽の検証器とシミュレータ」）。
+検証器もシミュレータも要りません。`analyze` の試験は、[tests/fakes](fakes) の偽のフォーク、偽の独自版、偽の kirimasim を使います（下の「偽の検証器とシミュレータ」）。
 
 各試験は一時ディレクトリに例題（`docs/example`）と[固定入力](fixtures/README.md)を複製して実行します。実行の前後で入力ファイルの SHA-256 が変わらないことも毎回検査します。リポジトリの `runs/` には書き込みません（`check.sh` の出力を除く）。
 
@@ -33,11 +33,11 @@ python3 -m unittest discover -s tests -v   # 単体試験
 | S14 | `test_s14_source_changed_after_simulation_is_not_detected` | シミュレーション後の RTL 変更は U0 では検出できない。manifest に変更後のハッシュ、report に警告 |
 | S15 | `test_s15_*`（2件） | ファイル番号だけの違いは SOURCE_FILE_NUMBER_CHANGED の警告で終了0。同じ種類と名前の行が2つなら MAPPING_ERROR、終了2 |
 
-`test_cli.py` は S01〜S15 以外の CLI の基本動作（独自版を含む計画の `analyze` が U1b まで終了3で止まること、使い方の誤り、版の表示）と JSON の読み方を確かめます。
+`test_cli.py` は S01〜S15 以外の CLI の基本動作（検証器の実行ファイルがない `analyze` が終了2で止まること、使い方の誤り、版の表示）と JSON の読み方を確かめます。
 
-## U1a の受け入れ試験
+## U1 の受け入れ試験
 
-B01〜B04、B06、B08〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が ID です。B05 と B07 は両方式が必要なので U1b で扱います。計画は `formal.backends` を `["informal"]` に変えて使います。
+B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が ID です。下の表の試験は、計画の `formal.backends` を `["informal"]` に変えてフォーク単独で動かします（U1a）。両方式（U1b）の試験は表の後にあります。
 
 | ID | 試験 | 確かめること |
 |---|---|---|
@@ -56,25 +56,34 @@ B01〜B04、B06、B08〜B16 は `test_u1_acceptance.py` にあります。クラ
 | B15 | `B15Baseline`（3件） | `--rerun-baseline` で同じ結果なら証拠を残して解析。テストベンチの変更（`design` の違い）と、カウンターの違いは終了2で何も書かず、検証器も起動しない |
 | B16 | `B16InternalBudget`（2件） | 内部予算（3秒、25秒）を `report.json` と `invocation.json` に記録し、`timeout_s` の長さを表示しない。`timeout_s` を超えた検証器はプロセスグループごと止めて `TIMEOUT`、終了4 |
 
-`NativeIsU1b` は、独自版を含む計画が終了3で何も書かないことと、`FORK` がないと終了2で止まることを確かめます。`test_u1_units.py` は VCD の読み取り、DUT の文字列の検査（cover の形、クロック、アサーションのラベル）、終了値の優先順位の単体試験です。
+両方式（`formal.backends` が `["informal", "native"]`）の試験は次のとおりです。
+
+| ID | 試験 | 確かめること |
+|---|---|---|
+| B05 | `B05Timeouts`（2件） | フォークだけが時間切れなら、独自版の到達例で `REACHABLE` のまま、`notices` に `TIMEOUT` を残して終了4。両方が時間切れなら2点とも `INCONCLUSIVE`（`TIMEOUT`）、終了4 |
+| B07 | `B07Disagreement`（4件） | フォークの到達例を再生できたのに、独自版が同じ深さで `NOT_REACHED` なら `DISAGREEMENT`、終了3。独自版の `INCONCLUSIVE`、フォークの `INCONCLUSIVE`、再生できない到達例では不一致にしない |
+| B01〜B04、B06、B08〜B16 | `BothCheckers`（17件） | 深さ2で2点とも `NOT_REACHED_WITHIN_DEPTH`。深さ3で両方の到達例を再生して `REACHABLE`。片方だけ・両方の `INCONSISTENT`。合法な経路の後の到達例、独自版の報告の不整合（`first_illegal` の誤用、短い `trace`、0/1以外や真偽値の値、フォークの欄や状態）。両方の assert の所見。独自版が明示的な X を断る場合。片方・両方の壊れた到達例。入力の書き漏らし、到達時点、基準再実行、2つの内部予算 |
+
+`Executables` は、選んだ検証器の実行ファイルがないと何も起動せずに終了2で止まることと、オプションが環境変数より優先されることを確かめます。`test_u1_units.py` は VCD の読み取り、DUT の文字列の検査（cover の形、クロック、アサーションのラベル）、終了値の優先順位の単体試験です。
 
 ## 偽の検証器とシミュレータ
 
-`AnalyzeCase`（[support.py](support.py)）は、一時ディレクトリに `kirimasim-formal`、`informal`、`kirimasim` の3つの実行ファイルを作り、環境変数 `FORK` と `KIRIMASIM` でそれを指定します。中身は次の2つの Python スクリプトです。
+`AnalyzeCase`（[support.py](support.py)）は、一時ディレクトリに `kirimasim-formal`、`informal`、`kirimasim-formal-native`、`kirimasim` の実行ファイルを作り、環境変数 `FORK`、`NATIVE`、`KIRIMASIM` でそれを指定します。中身は次の3つの Python スクリプトです。
 
 | ファイル | 動作 |
 |---|---|
 | [fakes/fake_fork.py](fakes/fake_fork.py) | 例題について実際のフォークと同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（到達例は[固定の VCD](fixtures/u1/fsm.cp_10.vcd)）、`cp_11` は `INCONCLUSIVE`、終了4です。環境変数 `FAKE_FORK` の JSON で、報告・到達例・終了値などを1か所ずつ壊せます |
+| [fakes/fake_native.py](fakes/fake_native.py) | 例題について実際の独自版と同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（`trace` の `en` は 1、1、0）、`cp_11` は `NOT_REACHED`、終了4です。深さ2では2点とも `NOT_REACHED` です。範囲外の入力は、実物と同じく出力先を作らずに終了2にできます。`FAKE_NATIVE` の JSON で報告などを壊せます |
 | [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`FAKE_KIRIMASIM` の JSON で成功数や警告などを変えられます |
 
 どちらも起動のたびに引数を記録するので、試験は起動の回数と引数も確かめます。
 
 ## 実際の検証器で確かめる試験
 
-`test_example_informal.py` は、環境変数 `FORK` にフォークの `kirimasim-formal`（同じディレクトリに `informal`）、`KIRIMASIM` に kirimasim 0.6.1 を指定したときだけ実行します。例題で B01・B02・B15 を、[手書きの4つの変種](fixtures/u1/README.md)で B08（仮定の矛盾）、B10（assert の違反）、B11（明示的な X）、B12（初期値なし）を確かめます。2026年12月14日に、フォーク 2e6dd928 と kirimasim 0.6.1 の 7576f3bf で6件とも合格しました。
+`test_example_formal.py` は、環境変数 `FORK` にフォークの `kirimasim-formal`（同じディレクトリに `informal`）、`KIRIMASIM` に kirimasim 0.6.1 を指定したときだけ実行します。例題で B01・B02・B15 を、[手書きの4つの変種](fixtures/u1/README.md)で B08（仮定の矛盾）、B10（assert の違反）、B11（明示的な X）、B12（初期値なし）を確かめます。さらに `NATIVE` に独自版の `kirimasim-formal-native` を指定すると、同じ6件を両方式でも確かめます。2026年12月14日に、フォーク 2e6dd928、独自版（ソース 78069b3）、kirimasim 0.6.1 の 7576f3bf で12件とも合格しました。
 
 ```bash
-FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim ./check.sh
+FORK=/path/to/kirimasim-formal NATIVE=/path/to/kirimasim-formal-native KIRIMASIM=/path/to/kirimasim ./check.sh
 ```
 
 ## 実際の kirimasim で確かめる試験

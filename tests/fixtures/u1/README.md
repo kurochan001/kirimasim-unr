@@ -3,16 +3,16 @@
 | ファイル | 内容 | 使う試験 |
 |---|---|---|
 | `fsm.cp_10.vcd` | フォーク 2e6dd928 の追加 CLI が例題 [fsm.sv](../../../docs/example/fsm.sv) を深さ3で探索したときの `cp_10` の到達例です。2026年12月14日の実出力をそのまま置いています。個人のパスや時刻は含みません | 偽のフォーク（`tests/fakes/fake_fork.py`）が返す到達例。`test_u1_units.py` の VCD の読み取り |
-| `contra.sv` | 例題に `as_on: assume property (... en)` と `as_late: assume property (... !hi)` を足し、cover を `cp_10` と `cp_01` にした DUT。2つの仮定の下では、サンプル1の後に合法な経路がなくなります | `test_example_informal.py` の B08 |
+| `contra.sv` | 例題に `as_on: assume property (... en)` と `as_late: assume property (... !hi)` を足し、cover を `cp_10` と `cp_01` にした DUT。2つの仮定の下では、サンプル1の後に合法な経路がなくなります | `test_example_formal.py` の B08 |
 | `failing.sv` | 例題に `ap_never_10: assert property (... !(hi && !lo))` を足した DUT。`cp_10` に届く経路で assert が破れます | B10 |
 | `free.sv` | 例題から2つの宣言初期値を外した DUT | B12 |
 | `xval.sv` | `hi <= !hi && lo` を `hi <= 1'bx` にした DUT | B11 |
 
-4つの `.sv` は UNR の試験のために手で書いたものです。実際のフォークでの結果（2026年12月14日）は次のとおりです。
+4つの `.sv` は UNR の試験のために手で書いたものです。実際の検証器での結果（2026年12月14日）は次のとおりです。UNR の判定はフォーク単独のときのものです。両方式でも同じ判定になります（`failing.sv` の `cp_11` だけ、独自版が探索を終えるので `NOT_REACHED_WITHIN_DEPTH`）。
 
-| DUT | フォーク（深さ3） | UNR の判定 |
-|---|---|---|
-| `contra.sv`（仮定2つ） | `INCONSISTENT`、`assumption_depth_raw=1`、終了値2。`cp_01` はサンプル1で `COVERED` | 2点とも `INCONSISTENT`（`LEGAL_PATHS_END`）、終了2。`cp_01` の到達例は再生して残す |
-| `failing.sv` | `FAILED`、終了値1。`ap_never_10` はサンプル2で `FAILED`、`cp_10` はサンプル2で `COVERED` | `cp_10` は `REACHABLE`、assert の違反は所見、`cp_11` は `INCONCLUSIVE`、終了4 |
-| `free.sv` | `COVERED`、終了値0。2つの cover ともサンプル0で `COVERED` | 2点とも `INCONCLUSIVE`（`WITNESS_NEEDS_INITIAL_STATE`）、終了4 |
-| `xval.sv` | `cp_10` はサンプル2で `COVERED`、終了値0。X は2値に置き換わっている | `UNSUPPORTED`（`FOUR_STATE_DIFFERENCE`）、終了4 |
+| DUT | フォーク（深さ3） | 独自版（深さ3） | UNR の判定 |
+|---|---|---|---|
+| `contra.sv`（仮定2つ） | `INCONSISTENT`、`assumption_depth_raw=1`、終了値2。`cp_01` はサンプル1で `COVERED` | `INCONSISTENT`、`first_illegal=2`、終了値2。`cp_01` はサンプル1で `COVERED` | 2点とも `INCONSISTENT`（`LEGAL_PATHS_END`）、終了2。`cp_01` の到達例は再生して残す |
+| `failing.sv` | `FAILED`、終了値1。`ap_never_10` はサンプル2で `FAILED`、`cp_10` はサンプル2で `COVERED` | `FAILED`、終了値1。同じサンプル。`cp_11` は `NOT_REACHED` | `cp_10` は `REACHABLE`、assert の違反は所見、`cp_11` は `INCONCLUSIVE`、終了4 |
+| `free.sv` | `COVERED`、終了値0。2つの cover ともサンプル0で `COVERED` | 同じ | 2点とも `INCONCLUSIVE`（`WITNESS_NEEDS_INITIAL_STATE`）、終了4 |
+| `xval.sv` | `cp_10` はサンプル2で `COVERED`、終了値0。X は2値に置き換わっている | `X/Z or non-scalar literal` で終了値2。出力先を作らない | `UNSUPPORTED`（`FOUR_STATE_DIFFERENCE`）、終了4 |

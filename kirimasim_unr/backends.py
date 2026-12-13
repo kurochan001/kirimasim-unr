@@ -1,8 +1,17 @@
-"""Running the kirimasim-formal fork's bounded CLI and checking its report (spec BMC-01).
+"""Running the two bounded checkers and checking their reports (spec BMC-01).
 
-The CLI takes ``TOP DEPTH SOURCE.sv NEW_DIR`` and writes ``report.json`` in
-the common format ``kirimasim-formal/1`` of kirimasim-formal-tests. UNR
-checks the header, the exit code, the assumptions and the property
+Both CLIs take ``TOP DEPTH SOURCE.sv NEW_DIR`` and write ``report.json`` in
+the common format ``kirimasim-formal/1`` of kirimasim-formal-tests. The
+dialects differ in a few fields, which ``Backend`` describes:
+
+- the fork (``informal``) reports the last legal sample as
+  ``assumption_depth_raw``, gives a witness as a VCD file, and never says a
+  cover was searched completely: a miss is INCONCLUSIVE;
+- the native checker (``native``) reports ``first_illegal`` only when the
+  legal paths end, gives a witness as ``trace`` in the report, and says
+  NOT_REACHED when it examined every sample up to the depth.
+
+UNR checks the header, the exit code, the assumptions and the property
 inventory before it uses any result, and never reads a missing or broken
 report as a bounded miss.
 """
@@ -18,18 +27,41 @@ from . import procs
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED
 from .jsonutil import JsonError, load_json_strict
 
-BACKEND = "informal"
 REPORT_SCHEMA = "kirimasim-formal/1"
-# The fork's fixed internal budget (spec BMC-01, constraints table). The
-# plan's timeout_s only stops the run from outside; it cannot extend these.
-INTERNAL_BUDGET = {"per_property_s": 3, "prove_total_s": 25}
 LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
 STATUS_EXIT = {"BOUNDED_SAFE": 0, "COVERED": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4}
-PROPERTY_STATUS = {
-    "cover": ("COVERED", "INCONCLUSIVE"),
-    "assert": ("FAILED", "BOUNDED_SAFE", "INCONCLUSIVE"),
-}
+
+
+@dataclass(frozen=True)
+class Backend:
+    name: str
+    command: str            # The executable's name, for the records.
+    variable: str           # The environment variable that names it.
+    option: str             # The command-line option that names it.
+    companions: tuple[str, ...]  # Files that must sit next to the executable.
+    cover_statuses: tuple[str, ...]
+    witness: str            # "vcd" or "trace".
+    legality: str           # "assumption_depth_raw" or "first_illegal".
+    # The checker's fixed internal budget (spec BMC-01, constraints table).
+    # The plan's timeout_s only stops the run from outside; it cannot extend these.
+    internal_budget: dict[str, int]
+    complete_miss: str | None  # The cover status that means "searched every sample, none".
+
+
+INFORMAL = Backend(
+    name="informal", command="kirimasim-formal", variable="FORK", option="--informal",
+    companions=("informal",), cover_statuses=("COVERED", "INCONCLUSIVE"), witness="vcd",
+    legality="assumption_depth_raw", internal_budget={"per_property_s": 3, "prove_total_s": 25},
+    complete_miss=None,
+)
+NATIVE = Backend(
+    name="native", command="kirimasim-formal-native", variable="NATIVE", option="--native",
+    companions=(), cover_statuses=("COVERED", "NOT_REACHED", "INCONCLUSIVE"), witness="trace",
+    legality="first_illegal", internal_budget={"per_query_s": 3},
+    complete_miss="NOT_REACHED",
+)
+BACKENDS = {b.name: b for b in (INFORMAL, NATIVE)}
+ASSERT_STATUSES = ("FAILED", "BOUNDED_SAFE", "INCONCLUSIVE")
 
 
 @dataclass(frozen=True)
@@ -44,20 +76,28 @@ class Problem:
 
 @dataclass
 class BackendRun:
-    backend: str
-    directory: Path  # The fork's NEW_DIR.
+    backend: Backend
+    directory: Path  # The checker's NEW_DIR.
     execution: procs.Execution | None = None
     report: dict[str, Any] | None = None
     status: str | None = None
     properties: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     problem: Problem | None = None
 
+    @property
+    def legal_until(self) -> int | None:
+        """The last sample with a legal path when the paths end, else None."""
+        if self.status != "INCONSISTENT" or self.report is None:
+            return None
+        value = self.report[self.backend.legality]
+        return value if self.backend.legality == "assumption_depth_raw" else value - 1
+
     def summary(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": self.status,
             "exit_code": self.execution.returncode if self.execution else None,
             "timed_out": self.execution.timed_out if self.execution else False,
-            "internal_budget": dict(INTERNAL_BUDGET),
+            "internal_budget": dict(self.backend.internal_budget),
         }
         if self.problem:
             out["problem"] = {"verdict": self.problem.verdict, "reason": self.problem.reason,
@@ -65,33 +105,36 @@ class BackendRun:
         return out
 
 
-def run(executable: Path, top: str, depth: int, source: Path, evidence: Path,
+def run(backend: Backend, executable: Path, top: str, depth: int, source: Path, evidence: Path,
         timeout_s: int) -> BackendRun:
-    """Run the fork into ``evidence/informal`` and check what it wrote."""
-    directory = evidence / BACKEND
+    """Run one checker into ``evidence/<backend>`` and check what it wrote."""
+    directory = evidence / backend.name
     argv = [str(executable), top, str(depth), str(source), str(directory)]
-    display = ["kirimasim-formal", top, str(depth), "<formal.source>", BACKEND]
-    backend = BackendRun(BACKEND, directory)
-    backend.execution = procs.run(argv, evidence, timeout_s, evidence / "stdout.txt",
-                                  evidence / "stderr.txt", display)
-    backend.problem = _check(backend, top, depth)
+    display = [backend.command, top, str(depth), "<formal.source>", backend.name]
+    result = BackendRun(backend, directory)
+    result.execution = procs.run(argv, evidence, timeout_s, evidence / "stdout.txt",
+                                 evidence / "stderr.txt", display)
+    result.problem = _check(result, top, depth)
     unsafe = _remove_unsafe(directory)
     if unsafe:
-        backend.problem = Problem(
+        result.problem = Problem(
             "ERROR", "EVIDENCE_UNSAFE", EXIT_FAILURE,
             f"検証器の出力先に通常のファイルでないもの（{', '.join(unsafe)}）がありました。"
             "出力先の外を指すおそれがあるので消し、この実行の結果を使いません")
-    return backend
+    return result
 
 
 def _remove_unsafe(directory: Path) -> list[str]:
-    """Delete links and special files under the fork's directory; return their paths.
+    """Delete links and special files under the checker's directory; return their paths.
 
     The evidence is published as plain files: a link could point a reader
     outside the output, so none is kept or followed.
     """
-    found = []
-    if not directory.is_dir() or directory.is_symlink():
+    found: list[str] = []
+    if directory.is_symlink():
+        directory.unlink()
+        return ["."]
+    if not directory.is_dir():
         return found
     for path in sorted(directory.rglob("*")):
         if path.is_symlink() or not (path.is_file() or path.is_dir()):
@@ -115,10 +158,10 @@ def _check(run: BackendRun, top: str, depth: int) -> Problem | None:
         return Problem("ERROR", "BACKEND_FAILED", EXIT_FAILURE, f"検証器の終了値 {rc} は想定外です")
     if not report_path.is_file():
         if rc == 2:
-            # Input errors and unsupported designs end with 2 and no report.
+            # Input errors and designs outside the scope end with 2 and no report.
             return Problem("UNSUPPORTED", "BACKEND_REJECTED_INPUT", EXIT_UNDECIDED,
                            "検証器が入力を受け付けませんでした（終了値2、report.json なし）。"
-                           "未対応の構文や未解決のモジュールがないか stderr.txt と informal/stderr.log を見てください")
+                           "未対応の構文や未解決のモジュールがないか stderr.txt を見てください")
         return Problem("ERROR", "REPORT_MISSING", EXIT_FAILURE,
                        f"検証器が終了値 {rc} で report.json を書いていません")
     try:
@@ -131,24 +174,62 @@ def _check(run: BackendRun, top: str, depth: int) -> Problem | None:
         return Problem("ERROR", "REPORT_INVALID", EXIT_FAILURE, message)
     if run.status == "INCONSISTENT":
         return Problem("INCONSISTENT", "LEGAL_PATHS_END", EXIT_INPUT,
-                       f"仮定を満たす経路がサンプル {report['assumption_depth_raw']} の後で途切れます"
-                       "（assumption_depth_raw）。仮定を点検してください。それより前の到達例は証拠に残します")
+                       f"仮定を満たす経路がサンプル {run.legal_until} の後で途切れます"
+                       f"（{run.backend.legality}={report[run.backend.legality]}）。"
+                       "仮定を点検してください。それより前の到達例は検査して証拠に残します")
+    return None
+
+
+def _check_legality(backend: Backend, report: dict[str, Any], status: str, depth: int) -> str | None:
+    if backend.legality == "assumption_depth_raw":
+        raw = report.get("assumption_depth_raw")
+        if type(raw) is not int or not 0 <= raw <= depth - 1:
+            return f"assumption_depth_raw {raw!r} が 0〜{depth - 1} の整数ではありません"
+        if (status == "INCONSISTENT") != (raw < depth - 1):
+            return f"status {status} と assumption_depth_raw {raw} が対応しません"
+        return None
+    present = "first_illegal" in report
+    if present != (status == "INCONSISTENT"):
+        return "first_illegal は status が INCONSISTENT のときだけ、必ず書かれるはずです"
+    if present:
+        value = report["first_illegal"]
+        if type(value) is not int or not 0 <= value <= depth - 1:
+            return f"first_illegal {value!r} が 0〜{depth - 1} の整数ではありません"
+    return None
+
+
+def _check_trace(trace: Any, sample: int) -> str | None:
+    if not isinstance(trace, list) or len(trace) != sample + 1:
+        return f"trace がサンプル0〜{sample} の {sample + 1} 個の配列ではありません"
+    names = None
+    for t, row in enumerate(trace):
+        if not isinstance(row, dict) or not row:
+            return f"trace[{t}] が空でないオブジェクトではありません"
+        if names is None:
+            names = list(row)
+        elif list(row) != names:
+            return f"trace[{t}] の信号が trace[0] と違います"
+        for name, value in row.items():
+            if not LABEL.fullmatch(name):
+                return f"trace[{t}] の信号名 {name!r} が単純な名前ではありません"
+            if type(value) is not int or value not in (0, 1):
+                return f"trace[{t}].{name} が0か1の整数ではありません（{value!r}）"
     return None
 
 
 def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -> str | None:
     """The header, exit code and properties of ``kirimasim-formal/1``; None when sound."""
+    backend = run.backend
     if not isinstance(report, dict):
         return "report.json がオブジェクトではありません"
-    required = ("schema", "backend", "top", "depth", "status", "assumptions",
-                "assumption_depth_raw", "properties")
+    required = ("schema", "backend", "top", "depth", "status", "assumptions", "properties")
     missing = [k for k in required if k not in report]
     if missing:
         return f"report.json に {', '.join(missing)} がありません"
     if report["schema"] != REPORT_SCHEMA:
         return f"schema が {report['schema']!r} です（{REPORT_SCHEMA} だけを受理します）"
-    if report["backend"] != BACKEND:
-        return f"backend が {report['backend']!r} です"
+    if report["backend"] != backend.name:
+        return f"backend が {report['backend']!r} で、{backend.name!r} ではありません"
     if report["top"] != top:
         return f"top が {report['top']!r} で、計画の {top!r} と違います"
     if type(report["depth"]) is not int or report["depth"] != depth:
@@ -158,11 +239,12 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
         return f"status {status!r} は知らない値です"
     if STATUS_EXIT[status] != rc:
         return f"status {status} と終了値 {rc} が対応しません"
-    raw = report["assumption_depth_raw"]
-    if type(raw) is not int or not 0 <= raw <= depth - 1:
-        return f"assumption_depth_raw {raw!r} が 0〜{depth - 1} の整数ではありません"
-    if (status == "INCONSISTENT") != (raw < depth - 1):
-        return f"status {status} と assumption_depth_raw {raw} が対応しません"
+    message = _check_legality(backend, report, status, depth)
+    if message:
+        return message
+    legal_until = (None if status != "INCONSISTENT" else
+                   report["assumption_depth_raw"] if backend.legality == "assumption_depth_raw"
+                   else report["first_illegal"] - 1)
     assumptions = report["assumptions"]
     if not isinstance(assumptions, list) or any(
             type(a) is not str or not LABEL.fullmatch(a) for a in assumptions):
@@ -172,35 +254,43 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
     properties = report["properties"]
     if not isinstance(properties, list) or not properties:
         return "properties が空か、配列ではありません。空の結果を成功とは扱いません"
+    allowed = {"cover": backend.cover_statuses, "assert": ASSERT_STATUSES}
     for i, prop in enumerate(properties):
         where = f"properties[{i}]"
         if not isinstance(prop, dict):
             return f"{where} がオブジェクトではありません"
         kind, pid, pstatus = prop.get("kind"), prop.get("id"), prop.get("status")
-        if kind not in PROPERTY_STATUS:
+        if kind not in allowed:
             return f"{where}.kind {kind!r} は知らない値です"
         if type(pid) is not str or not LABEL.fullmatch(pid):
             return f"{where}.id {pid!r} が単純なラベルではありません"
-        if (kind, pid) in run.properties or pid in assumptions:
+        if any(pid == other for _, other in run.properties) or pid in assumptions:
             return f"ラベル {pid} が重複しています"
-        if pstatus not in PROPERTY_STATUS[kind]:
-            return f"{where}（{pid}）の status {pstatus!r} は {kind} の値ではありません"
+        if pstatus not in allowed[kind]:
+            return f"{where}（{pid}）の status {pstatus!r} は {backend.name} の {kind} の値ではありません"
         witness = pstatus in ("COVERED", "FAILED")
-        extra = set(prop) - {"kind", "id", "status"} - ({"sample", "vcd"} if witness else set())
+        extra = set(prop) - {"kind", "id", "status"} - ({"sample", backend.witness} if witness else set())
         if extra:
             return f"{where}（{pid}）に知らない欄 {', '.join(sorted(extra))} があります"
         if witness:
             sample = prop.get("sample")
             if type(sample) is not int or not 0 <= sample < depth:
                 return f"{where}（{pid}）の sample {sample!r} が 0〜{depth - 1} の範囲にありません"
-            if prop.get("vcd") != f"work/{top}.{pid}.vcd":
-                return f"{where}（{pid}）の vcd {prop.get('vcd')!r} が work/{top}.{pid}.vcd ではありません"
+            if legal_until is not None and sample > legal_until:
+                return f"{where}（{pid}）の sample {sample} が、合法な経路のある範囲（〜{legal_until}）の外です"
+            if backend.witness == "vcd":
+                if prop.get("vcd") != f"work/{top}.{pid}.vcd":
+                    return f"{where}（{pid}）の vcd {prop.get('vcd')!r} が work/{top}.{pid}.vcd ではありません"
+            else:
+                problem = _check_trace(prop.get("trace"), sample)
+                if problem:
+                    return f"{where}（{pid}）の {problem}"
         run.properties[(kind, pid)] = prop
     kinds = {k for k, _ in run.properties}
     statuses = {p["status"] for p in run.properties.values()}
     expected = ("INCONSISTENT" if status == "INCONSISTENT" else
                 "FAILED" if "FAILED" in statuses else
-                "INCONCLUSIVE" if "INCONCLUSIVE" in statuses else
+                "INCONCLUSIVE" if statuses & {"INCONCLUSIVE", "NOT_REACHED"} else
                 "BOUNDED_SAFE" if "assert" in kinds else "COVERED")
     if status != expected:
         return f"全体の status {status} が各プロパティの結果（{expected} になるはず）と合いません"

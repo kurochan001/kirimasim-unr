@@ -1,6 +1,6 @@
 # 最小例で未達と到達不能を区別する
 
-この例は既存の kirimasim と検証器を直接実行します。手順4で、同じ出力を UNR の `scan` と `analyze` に渡します。[plan.json](plan.json) は両方式の計画で、U1b の比較試験に使います。U1a の `analyze` には、検証器をフォークだけにした [plan-informal.json](plan-informal.json) を使います。
+この例は既存の kirimasim と検証器を直接実行します。手順4で、同じ出力を UNR の `scan` と `analyze` に渡します。[plan.json](plan.json) は2つの検証器を使う両方式の計画です（U1b）。[plan-informal.json](plan-informal.json) は検証器をフォークだけにした計画です（U1a）。
 
 ## 回路と期待値
 
@@ -118,10 +118,11 @@ PY
 
 ```bash
 python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
-python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/analyze-01 --rerun-baseline
+python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01 --rerun-baseline
+python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/analyze-02
 ```
 
-`scan` は2点とも `MISS`、終了値0です。`analyze` は `KIRIMASIM` と `FORK` を使い、深さ3で `state_10` がサンプル2で `REACHABLE`、`state_11` が `INCONCLUSIVE`、終了値4です。到達例の検査と再生の記録は `runs/analyze-01/evidence/` にあります。深さを2にすると2点とも `INCONCLUSIVE` です。
+`scan` は2点とも `MISS`、終了値0です。`analyze` は `KIRIMASIM`、`FORK`、`NATIVE`（`plan-informal.json` では `NATIVE` は不要）を使います。深さ3では、どちらの計画でも `state_10` がサンプル2で `REACHABLE`、`state_11` が `INCONCLUSIVE`、終了値4です。`state_11` の理由は、両方式では独自版が深さ3まで探し終えたことを示す `NOT_REACHED_WITHIN_DEPTH`、フォークだけでは `NO_WITNESS_WITHIN_BUDGET` です。到達例の検査と再生の記録は `runs/analyze-01/evidence/` にあります。深さを2にすると2点とも `INCONCLUSIVE` です。
 
 ## 確認記録
 
@@ -165,3 +166,12 @@ python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/anal
 | UNR の再生 | 立ち上がり2回で `attempts=2`、`successes=0`。3回で `attempts=3`、`successes=1`。全サンプルで `en`・`hi`・`lo` が到達例と一致し、警告0。`state_10` は `REACHABLE` |
 | 到達例の VCD の形 | 先頭に `informal trace of fsm.cp_10: 3 cycles` の注記。トップのスコープに `clk` が wire と reg で2つあり、到達フラグはスコープ `informal` の `fsm.cp_10`。サンプル t は時刻 10t |
 | 基準再実行 | 手順1の `+idle` を同じ引数で再実行し、`design` とカバレッジが一致 |
+
+同じ日に、U1b の `analyze` で両方式の計画（[plan.json](plan.json)）を実行しました。独自版は macOS の手順でビルドしたもの（ソースは 78069b3）です。
+
+| 確認したこと | 結果 |
+|---|---|
+| 両方式、深さ3 | `state_10` は両方の到達例（フォークの VCD と独自版の `trace`）を再生し、どちらもサンプル2で `REACHABLE`。`state_11` はフォークが `INCONCLUSIVE`、独自版が `NOT_REACHED` で、UNR は `INCONCLUSIVE`（`NOT_REACHED_WITHIN_DEPTH`）。終了値4 |
+| 両方式、深さ2 | 独自版が2点とも `NOT_REACHED` で、UNR は2点とも `INCONCLUSIVE`（`NOT_REACHED_WITHIN_DEPTH`）、終了値4 |
+| 独自版の到達例 | `en` は 1、1、0。最後のサンプルの `en` は到達に関係しないが、そのまま再生に使い、状態の照合も通る |
+| 食い違いと時間切れ | 例題では2つの検証器は食い違わず、時間切れも起きない。`DISAGREEMENT` と片方の時間切れは偽の検証器の試験（B05、B07）で確かめた |

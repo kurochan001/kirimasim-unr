@@ -1,39 +1,35 @@
-"""The analyze command (U1a): search the missed covers with the fork and replay the witnesses.
+"""The analyze command (U1): search the missed covers with the checkers and replay the witnesses.
 
 The input stage is scan's. Then, for every MISS point whose cover U1 can
-handle, the kirimasim-formal fork searches the DUT once up to the plan's
-depth, UNR checks the report against the plan and the simulation, and every
-witness of a selected cover is checked and replayed on the unchanged DUT
-with kirimasim (spec BMC-01, BMC-02). Nothing is proven unreachable here.
+handle, each checker of ``formal.backends`` searches the DUT once up to the
+plan's depth. UNR checks every report against the plan and the simulation,
+checks and replays every witness of a selected cover on the unchanged DUT
+with kirimasim (spec BMC-01, BMC-02), and combines the checkers' answers per
+point. Nothing is proven unreachable here.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import __version__, baseline, informal, screen
+from . import __version__, backends, baseline, screen
+from .backends import Backend, BackendRun, Problem
 from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
-from .errors import (
-    EXIT_FAILURE,
-    EXIT_INPUT,
-    EXIT_OK,
-    EXIT_UNDECIDED,
-    InputError,
-    NotImplementedCommand,
-)
+from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
 from .jsonutil import dump_document, load_json, sha256_hex
 from .keys import search_key
-from .replay import Finding, ReplayContext, read_witness, replay_witness
+from .replay import Finding, ReplayContext, read_witness, replay_witness, witness_from_trace
 from .report import OutputDirectory, build_documents, publish, write_file
 from .scan import Prepared, manifest_base, point_rows, prepare, simulation_record
 
 COMMAND = "analyze"
 # OUT-02: when several problems remain, 3 wins over 2, 2 over 4, and 4 over 0.
 EXIT_PRIORITY = (EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED, EXIT_OK)
+FINDING_NOTE = "設計上の所見です。到達例の判定や到達不能の根拠には使いません"
 
 
 @dataclass(frozen=True)
@@ -41,8 +37,12 @@ class Executables:
     """Paths given on the command line, or None to use the environment variable."""
 
     informal: str | None = None
+    native: str | None = None
     kirimasim: str | None = None
     rerun_baseline: bool = False
+
+    def given(self, backend: Backend) -> str | None:
+        return getattr(self, backend.name)
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,18 @@ class AnalyzeOutcome:
     exit_code: int
     out: str
     report: dict
+
+
+@dataclass
+class Search:
+    """One checker's run and what it says about each searched point."""
+
+    backend: Backend
+    executable: Path
+    run: BackendRun | None = None
+    problem: Problem | None = None
+    evidence: str = ""
+    points: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def combine(codes: list[int]) -> int:
@@ -68,6 +80,16 @@ def _executable(given: str | None, variable: str, option: str, what: str) -> Pat
     path = Path(os.path.abspath(text))
     if not path.is_file() or not os.access(path, os.X_OK):
         raise InputError(f"{what}の実行ファイル {text}（{source}）", None, "実行できるファイルではありません")
+    return path
+
+
+def _checker(backend: Backend, executables: Executables) -> Path:
+    path = _executable(executables.given(backend), backend.variable, backend.option,
+                       f"{backend.command}（{backend.name}）")
+    for companion in backend.companions:
+        if not (path.parent / companion).is_file():
+            raise InputError(f"{backend.command} の実行ファイル {path}", None,
+                             f"同じディレクトリに {companion} がありません。2つのバイナリを同じ場所に置いてください")
     return path
 
 
@@ -117,7 +139,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         dut_text = prep.dut.data.decode("utf-8")
     except UnicodeDecodeError:
         raise InputError(f"DUT ソース {prep.dut.text}", None, "UTF-8 として読めません") from None
-    search: list[PointResult] = []
+    targets: list[PointResult] = []
     clocks = screen.check_clocks(dut_text, plan.clock)
     for point in prep.points:
         if point.scan != MISS:
@@ -133,25 +155,20 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         if not check.single_sample:
             outcomes[target.id] = _outcome("UNSUPPORTED", check.reason, EXIT_UNDECIDED, check.message)
             continue
-        search.append(point)
+        targets.append(point)
 
-    simulator = fork = None
+    simulator = None
+    searches: list[Search] = []
     tools: dict[str, Any] = {"kirimasim-unr": __version__, "simulator": prep.run.tool}
-    if search:
-        if "native" in plan.backends:
-            raise NotImplementedCommand(
-                "独自版（native）との接続は U1b で実装します。U1a では formal.backends を "
-                '["informal"] にした計画を使ってください')
-        fork = _executable(executables.informal, "FORK", "--informal", "kirimasim-formal（フォークの追加 CLI）")
-        if not (fork.parent / "informal").is_file():
-            raise InputError(f"kirimasim-formal の実行ファイル {fork}", None,
-                             "同じディレクトリに informal がありません。フォークの2つのバイナリを同じ場所に置いてください")
+    if targets:
+        for name in plan.backends:
+            backend = backends.BACKENDS[name]
+            searches.append(Search(backend, _checker(backend, executables)))
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（再生用）")
-        tools.update({
-            "informal": {"kirimasim-formal": sha256_hex(fork.read_bytes()),
-                         "informal": sha256_hex((fork.parent / "informal").read_bytes())},
-            "replay_simulator": sha256_hex(simulator.read_bytes()),
-        })
+        for search in searches:
+            files = [search.executable] + [search.executable.parent / c for c in search.backend.companions]
+            tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
+        tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
 
     if executables.rerun_baseline and simulator is None:
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（基準再実行用）")
@@ -175,15 +192,18 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         baseline.move_into(rerun, out.path / "evidence" / "baseline")
         analysis["baseline"] = dict(rerun.record, evidence="evidence/baseline/",
                                     message="元の実行を同じ引数と種で再実行し、design とカバレッジが一致しました")
-    if search:
-        assert fork is not None and simulator is not None
-        _search(prep, out, search, dut_text, fork, simulator, tools, run_keys, outcomes, analysis)
+    if targets:
+        assert simulator is not None
+        for search in searches:
+            _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis)
+        for point in targets:
+            outcomes[point.target.id] = _decide(point, searches, plan.depth)
 
     exit_code = combine([o["exit_code"] for o in outcomes.values()])
     documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,
                                 simulation_record(prep), outcomes, {"analysis": analysis})
     conditions = {"executables": {
-        "informal": str(fork) if fork else None,
+        **{s.backend.name: str(s.executable) for s in searches},
         "kirimasim": str(simulator) if simulator else None,
     }}
     manifest = manifest_base(COMMAND, argv, prep, exit_code, conditions)
@@ -191,46 +211,53 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     return AnalyzeOutcome(exit_code, out_text, documents.report)
 
 
-def _search(prep: Prepared, out: OutputDirectory, search: list[PointResult], dut_text: str,
-            fork: Path, simulator: Path, tools: dict[str, Any], run_keys: dict[str, str | None],
-            outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any]) -> None:
+def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,
+            simulator: Path, tools: dict[str, Any], run_keys: dict[str, str | None],
+            analysis: dict[str, Any]) -> None:
+    """Run one checker and decide what it says about each target (``search.points``)."""
     plan = prep.plan
-    key = search_key(plan, [prep.dut.sha256], informal.BACKEND, tools["informal"])
+    backend = search.backend
+    key = search_key(plan, [prep.dut.sha256], backend.name, tools[backend.name])
     evidence = out.path / "evidence" / key
     evidence.mkdir(parents=True)
-    relative = f"evidence/{key}/"
-    backend = informal.run(fork, plan.formal_top, plan.depth, plan.formal_source.path, evidence,
-                           plan.timeout_s)
-    problem = backend.problem
-    copied = backend.directory / "design.sv"
+    search.evidence = f"evidence/{key}/"
+    run = backends.run(backend, search.executable, plan.formal_top, plan.depth, plan.formal_source.path,
+                       evidence, plan.timeout_s)
+    search.run = run
+    problem = run.problem
+    copied = run.directory / "design.sv"
     if problem is None and copied.is_file() and sha256_hex(copied.read_bytes()) != prep.dut.sha256:
-        problem = informal.Problem("ERROR", "INPUT_CHANGED", EXIT_FAILURE,
-                                   "検証器が読んだ DUT が、UNR が読んだ DUT と違います。実行中に書き換えられました")
+        problem = Problem("ERROR", "INPUT_CHANGED", EXIT_FAILURE,
+                          "検証器が読んだ DUT が、UNR が読んだ DUT と違います。実行中に書き換えられました")
     if problem is None or problem.verdict == "INCONSISTENT":
-        inventory = informal.check_inventory(backend, plan.assumptions, _covers_in_instance(prep),
-                                             [p.target.label for p in search])
+        inventory = backends.check_inventory(run, plan.assumptions, _covers_in_instance(prep),
+                                             [p.target.label for p in targets])
         problem = inventory or problem
-    summary = backend.summary()
+    search.problem = problem
+    summary = run.summary()
     if problem is not None:
         summary["problem"] = {"verdict": problem.verdict, "reason": problem.reason, "message": problem.message}
-    summary.update({"evidence": relative, "depth": plan.depth, "timeout_s": plan.timeout_s})
-    analysis["backends"][informal.BACKEND] = summary
+    summary.update({"evidence": search.evidence, "depth": plan.depth, "timeout_s": plan.timeout_s})
+    analysis["backends"][backend.name] = summary
     _write_json(evidence / "invocation.json", {
-        "backend": informal.BACKEND,
-        "execution": backend.execution.record() if backend.execution else None,
-        "executables": tools["informal"],
+        "backend": backend.name,
+        "execution": run.execution.record() if run.execution else None,
+        "executables": tools[backend.name],
         "timeout_s": plan.timeout_s,
-        "internal_budget": dict(informal.INTERNAL_BUDGET),
+        "internal_budget": dict(backend.internal_budget),
         "note": "timeout_s は外側からの打ち切りだけに使います。検証器の内部予算は延びません",
     })
-    if backend.report is not None and (problem is None or problem.verdict == "INCONSISTENT"):
-        for (kind, pid), prop in sorted(backend.properties.items()):
+    usable = run.report is not None and (problem is None or problem.verdict == "INCONSISTENT")
+    if usable:
+        for (kind, pid), prop in sorted(run.properties.items()):
             if kind == "assert" and prop["status"] == "FAILED":
-                analysis["findings"].append({
-                    "backend": informal.BACKEND, "kind": "assert", "id": pid, "status": "FAILED",
-                    "sample": prop["sample"], "vcd": relative + informal.BACKEND + "/" + prop["vcd"],
-                    "message": "設計上の所見です。到達例の判定や到達不能の根拠には使いません",
-                })
+                finding = {"backend": backend.name, "kind": "assert", "id": pid, "status": "FAILED",
+                           "sample": prop["sample"], "message": FINDING_NOTE}
+                if backend.witness == "vcd":
+                    finding["vcd"] = f"{search.evidence}{backend.name}/{prop['vcd']}"
+                else:
+                    finding["trace"] = prop["trace"]
+                analysis["findings"].append(finding)
 
     ctx = ReplayContext(
         simulator=simulator,
@@ -238,62 +265,132 @@ def _search(prep: Prepared, out: OutputDirectory, search: list[PointResult], dut
         dut_text=dut_text,
         formal_top=plan.formal_top,
         clock=plan.clock,
-        asserts=frozenset(pid for kind, pid in backend.properties if kind == "assert"),
+        asserts=frozenset(pid for kind, pid in run.properties if kind == "assert"),
         assumptions=frozenset(plan.assumptions),
         version=__version__,
     )
-    for point in search:
+    for point in targets:
         target = point.target
-        prop = backend.properties.get(("cover", target.label))
+        prop = run.properties.get(("cover", target.label)) if usable else None
         status = prop["status"] if prop else None
-        backends: dict[str, Any] = {informal.BACKEND: {"depth": plan.depth, "status": status}}
-        evidence_paths = [relative]
+        record: dict[str, Any] = {"depth": plan.depth, "status": status, "search": search.evidence}
         if problem is not None and problem.verdict != "INCONSISTENT":
-            outcomes[target.id] = _outcome(problem.verdict, problem.reason, problem.exit_code,
-                                           problem.message, backends=backends, evidence=evidence_paths)
+            search.points[target.id] = _outcome(problem.verdict, problem.reason, problem.exit_code,
+                                                problem.message, backend=record)
             continue
         if status == "COVERED":
             assert prop is not None and point.directive is not None
-            backends[informal.BACKEND]["sample"] = prop["sample"]
-            r_key = run_keys[target.id]
-            point_dir = out.path / "evidence" / str(r_key)
-            evidence_paths.append(f"evidence/{r_key}/")
-            outcome = _check_witness(ctx, backend.directory, prop, target.label, point.directive.source,
-                                     point_dir, plan)
-            backends[informal.BACKEND]["witness"] = outcome["reason"] if outcome["verdict"] != "REACHABLE" else "REPLAYED"
+            record["sample"] = prop["sample"]
+            check = f"evidence/{run_keys[target.id]}/{backend.name}/"
+            record["check"] = check
+            outcome = _check_witness(ctx, run, prop, target.label, point.directive.source,
+                                     out.path / check, plan)
+            record["witness"] = "REPLAYED" if outcome["verdict"] == "REACHABLE" else outcome["reason"]
             if problem is not None and outcome["exit_code"] in (EXIT_OK, EXIT_UNDECIDED):
                 outcome = _outcome(problem.verdict, problem.reason, problem.exit_code, problem.message)
-            outcomes[target.id] = dict(outcome, backends=backends, evidence=evidence_paths)
         elif problem is not None:
-            outcomes[target.id] = _outcome(problem.verdict, problem.reason, problem.exit_code,
-                                           problem.message, backends=backends, evidence=evidence_paths)
+            outcome = _outcome(problem.verdict, problem.reason, problem.exit_code, problem.message)
+        elif status == backend.complete_miss:
+            outcome = _outcome(
+                "INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH", EXIT_UNDECIDED,
+                f"{backend.name} は深さ {plan.depth}（サンプル0〜{plan.depth - 1}）のすべてを調べ、"
+                "到達例はありませんでした。それより先は調べていないので、到達不能の根拠にはなりません")
         else:
-            outcomes[target.id] = _outcome(
+            outcome = _outcome(
                 "INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET", EXIT_UNDECIDED,
-                f"深さ {plan.depth}（サンプル0〜{plan.depth - 1}）までに到達例が見つかりませんでした。"
-                "フォークは探索を終えた未達と内部予算の打ち切りを区別しません。到達不能の根拠にはなりません",
-                backends=backends, evidence=evidence_paths)
+                f"{backend.name} は深さ {plan.depth}（サンプル0〜{plan.depth - 1}）までに到達例を見つけられませんでした。"
+                + ("フォークは探索を終えた未達と内部予算の打ち切りを区別しません。" if backend.complete_miss is None
+                   else "未決着です。") + "到達不能の根拠にはなりません")
+        search.points[target.id] = dict(outcome, backend=record)
 
 
-def _check_witness(ctx: ReplayContext, run_dir: Path, prop: dict[str, Any], label: str,
+def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], label: str,
                    source: tuple[int, int, int], point_dir: Path, plan: Any) -> dict[str, Any]:
+    backend = run.backend
     point_dir.mkdir(parents=True)
-    record: dict[str, Any] = {"backend": informal.BACKEND, "label": label, "sample": prop["sample"],
-                              "vcd": prop["vcd"]}
+    record: dict[str, Any] = {"backend": backend.name, "label": label, "sample": prop["sample"]}
     try:
-        witness = read_witness(run_dir, prop["vcd"], plan.formal_top, label, prop["sample"], plan.clock,
-                               plan.inputs)
+        if backend.witness == "vcd":
+            record["vcd"] = prop["vcd"]
+            witness = read_witness(run.directory, prop["vcd"], plan.formal_top, label, prop["sample"],
+                                   plan.clock, plan.inputs)
+        else:
+            record["trace"] = "report.json"
+            witness = witness_from_trace(prop["trace"], prop["sample"], plan.inputs)
         record["witness"] = {"signals": [{"name": n, "width": w} for n, w in witness.signals],
                              "samples": witness.rows}
         record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay"))
         outcome = _outcome("REACHABLE", "WITNESS_REPLAYED", EXIT_OK,
-                           f"到達例を元の DUT で再生し、サンプル {prop['sample']} で初めて成り立つことを確かめました")
+                           f"{backend.name} の到達例を元の DUT で再生し、サンプル {prop['sample']} で"
+                           "初めて成り立つことを確かめました")
     except Finding as finding:
         outcome = _outcome(finding.verdict, finding.reason, finding.exit_code, finding.message)
     record["verdict"] = {k: outcome[k] for k in ("verdict", "reason", "exit_code")}
     record["message"] = outcome.get("message", "")
     _write_json(point_dir / "check.json", record)
     return outcome
+
+
+def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str, Any]:
+    """Combine the checkers' answers for one point (spec BMC-02, the paragraphs after the table).
+
+    Contradicting assumptions come first. A replayed witness decides the
+    point; a complete bounded miss of the other checker at the same depth
+    contradicts it (DISAGREEMENT), a timeout or an unfinished search does
+    not, but the other checker's failures still raise the exit code.
+    Without a witness the worst problem decides, by the exit code priority.
+    """
+    answers = {s.backend.name: s.points[point.target.id] for s in searches}
+    records = {name: answer["backend"] for name, answer in answers.items()}
+    evidence = sorted({path for r in records.values() for path in (r["search"], r.get("check")) if path})
+    extra = {"backends": records, "evidence": evidence}
+
+    def chosen(answer: dict[str, Any], **more: Any) -> dict[str, Any]:
+        result = {k: v for k, v in answer.items() if k != "backend"}
+        result.update(extra, **more)
+        return result
+
+    by_verdict: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for name, answer in answers.items():
+        by_verdict.setdefault(answer["verdict"], []).append((name, answer))
+    if "INCONSISTENT" in by_verdict:
+        return chosen(by_verdict["INCONSISTENT"][0][1])
+    if "REACHABLE" in by_verdict:
+        name, answer = by_verdict["REACHABLE"][0]
+        sample = records[name]["sample"]
+        misses = [n for n, a in answers.items() if a["reason"] == "NOT_REACHED_WITHIN_DEPTH" and sample < depth]
+        if misses:
+            return _outcome(
+                "DISAGREEMENT", "WITNESS_AGAINST_BOUNDED_MISS", EXIT_FAILURE,
+                f"{name} の到達例はサンプル {sample} で再生できましたが、{', '.join(misses)} は同じ深さ {depth} の"
+                "探索を終えて到達しないと報告しました。どちらかの検証器のモデルが違います。証拠を残して調べてください",
+                **extra)
+        notices = [{"backend": n, "verdict": a["verdict"], "reason": a["reason"]}
+                   for n, a in answers.items()
+                   if a["verdict"] not in ("REACHABLE", "INCONCLUSIVE") or a["reason"] == "TIMEOUT"]
+        result = chosen(answer)
+        if notices:
+            result["notices"] = notices
+            result["exit_code"] = combine([EXIT_OK] + [answers[n["backend"]]["exit_code"] for n in notices])
+        return result
+    for code in EXIT_PRIORITY:
+        worst = [a for a in answers.values() if a["exit_code"] == code]
+        if not worst:
+            continue
+        if code == EXIT_UNDECIDED:
+            for verdict in ("UNSUPPORTED", "INCONCLUSIVE"):
+                found = [a for a in worst if a["verdict"] == verdict]
+                if found:
+                    return chosen(_preferred(found))
+        return chosen(worst[0])
+    raise AssertionError("no answer")
+
+
+def _preferred(answers: list[dict[str, Any]]) -> dict[str, Any]:
+    """Among undecided answers, the one that says the most: a complete bounded miss first."""
+    order = ("NOT_REACHED_WITHIN_DEPTH", "WITNESS_NEEDS_INITIAL_STATE", "FOUR_STATE_DIFFERENCE",
+             "BACKEND_REJECTED_INPUT", "NO_WITNESS_WITHIN_BUDGET", "TIMEOUT")
+    return min(answers, key=lambda a: order.index(a["reason"]) if a["reason"] in order else len(order))
 
 
 def summary_lines(report: dict[str, Any]) -> list[str]:
@@ -303,7 +400,10 @@ def summary_lines(report: dict[str, Any]) -> list[str]:
         if row["verdict"] not in ("NOT_RUN", "REACHABLE") or row["reason"] == "NO_ATTEMPT":
             detail = f": {row['message']}" if row.get("message") else ""
             lines.append(f"  {row['id']}: {row['verdict']}（{row['reason']}）{detail}")
+        for notice in row.get("notices", []):
+            lines.append(f"  {row['id']}: {notice['backend']} は {notice['verdict']}（{notice['reason']}）")
     for finding in report.get("analysis", {}).get("findings", []):
-        lines.append(f"  所見: assert {finding['id']} がサンプル {finding['sample']} で破れます（{finding['vcd']}）")
+        where = finding.get("vcd", "report.json の trace")
+        lines.append(f"  所見: {finding['backend']} の assert {finding['id']} がサンプル "
+                     f"{finding['sample']} で破れます（{where}）")
     return lines
-

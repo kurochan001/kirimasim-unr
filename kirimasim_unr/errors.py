@@ -34,8 +34,3 @@ class InputError(UnrError):
         where = f"{source}: {field}: " if field else f"{source}: "
         super().__init__(where + message)
 
-
-class NotImplementedCommand(UnrError):
-    """A command that this stage does not provide yet (exit code 3)."""
-
-    exit_code = EXIT_FAILURE

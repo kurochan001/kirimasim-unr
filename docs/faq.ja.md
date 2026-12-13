@@ -22,11 +22,11 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 
 ### いま使えるのは何ですか？
 
-U0 の `scan` と U1a の `analyze` です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。到達不能（`UNREACHABLE`）の判定はまだ出しません。独自版（kirimasim-formal-native）との比較は U1b です。
+U0 の `scan` と、U1a・U1b の `analyze` です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。到達不能（`UNREACHABLE`）の判定はまだ出しません。
 
 ### 何を用意すれば動きますか？
 
-Python 3.12 以降だけです。標準ライブラリ以外の依存はありません。`./check.sh` は、リポジトリに入っている固定の入力で試験を実行するので、シミュレータも検証器も要りません。自分のシミュレーション結果を `scan` するには、kirimasim 0.6.1 で `--result` と `--coverage` を付けて実行した出力が必要です。`analyze` には、さらに kirimasim 0.6.1 の実行ファイル（再生に使います）と、フォークの `kirimasim-formal` と `informal` が要ります。`./check.sh` の `analyze` の試験は、`tests/fakes` の偽の検証器と偽のシミュレータで動くので、どちらも要りません。
+Python 3.12 以降だけです。標準ライブラリ以外の依存はありません。`./check.sh` は、リポジトリに入っている固定の入力で試験を実行するので、シミュレータも検証器も要りません。自分のシミュレーション結果を `scan` するには、kirimasim 0.6.1 で `--result` と `--coverage` を付けて実行した出力が必要です。`analyze` には、さらに kirimasim 0.6.1 の実行ファイル（再生に使います）と、計画の `formal.backends` で選んだ検証器（フォークの `kirimasim-formal` と `informal`、独自版の `kirimasim-formal-native`）が要ります。`./check.sh` の `analyze` の試験は、`tests/fakes` の偽の検証器と偽のシミュレータで動くので、どちらも要りません。
 
 ### どんなカバレッジに対応していますか？
 
@@ -121,18 +121,22 @@ kirimasim 0.6.1 の結果ファイルとカバレッジです。実行時の引�
 
 ### analyze は何をしますか？
 
-`scan` と同じ照合をしたあと、未達（`MISS`）の点だけをフォークの検証器に渡し、計画の `formal.depth` まで到達例を探させます。同じ DUT の cover は1回の実行でまとめて探します。到達例が見つかった点は、次の順に確かめます。
+`scan` と同じ照合をしたあと、未達（`MISS`）の点だけを計画の `formal.backends` で選んだ検証器に渡し、計画の `formal.depth` まで到達例を探させます。同じ DUT の cover は、検証器ごとに1回の実行でまとめて探します。到達例が見つかった点は、検証器ごとに次の順に確かめます。
 
-1. **構造検査**　到達例の VCD に計画の `formal.inputs` がすべてあり、値が0か1で、長さがサンプル数と合い、cover がそのサンプルで初めて成り立っているか
+1. **構造検査**　到達例（フォークは VCD、独自版は `report.json` の `trace`）に計画の `formal.inputs` がすべてあり、値が0か1で、長さがサンプル数と合っているか
 2. **再生**　UNR が作ったテストベンチで、元の DUT を書き換えずに到達例の入力を与え、kirimasim を `--state=4 --fail-on-error` で動かす。警告もエラーも0か
 3. **状態の照合**　各クロックの立ち上がり直前の値が、到達例のすべての信号で一致するか
 4. **到達時点の確認**　立ち上がりを1回少なくした再生と比べ、cover の成功数がちょうど1増えるか
 
-全部通った点だけが `REACHABLE` です。既達の点では検証器を起動しません。対象がすべて既達なら、検証器は一度も動きません。
+どちらかの検証器の到達例が全部通った点だけが `REACHABLE` です。既達の点では検証器を起動しません。対象がすべて既達なら、検証器は一度も動きません。
+
+### 2つの検証器の答えが違ったらどうなりますか？
+
+どちらかの到達例を再生で確かめられれば、その点は `REACHABLE` です。もう一方が同じ深さまで探し終えて「届かない」（独自版の `NOT_REACHED`）と報告していたら、どちらかの検証器が誤っているので `DISAGREEMENT`（終了値3）にします。もう一方が時間切れや内部予算切れで答えを出せなかっただけなら、食い違いではありません。時間切れや壊れた出力は、判定を変えずに `report.json` の点の `notices` に残し、終了値を上げます。フォークの `INCONCLUSIVE` は、深さまで探し終えたのか予算で打ち切ったのかを区別できないので、`DISAGREEMENT` の根拠にしません。
 
 ### REACHABLE になった点はどうすればよいですか？
 
-テストが足りないという知らせです。到達例の入力列は、その点の証拠のディレクトリ（`report.json` の `evidence` の2つ目）の `check.json` にサンプルごとに入っています。同じ場所の `replay/replay-N/tb.sv` は、その入力列を与える再生用のテストベンチです。これを参考に、元のテストに刺激を足してください。
+テストが足りないという知らせです。到達例の入力列は、その点の証拠のディレクトリ（`report.json` の点の `backends.<検証器>.check`）の `check.json` にサンプルごとに入っています。同じ場所の `replay/replay-N/tb.sv` は、その入力列を与える再生用のテストベンチです。これを参考に、元のテストに刺激を足してください。
 
 ### WITNESS_NEEDS_INITIAL_STATE と出ました
 
@@ -148,7 +152,7 @@ kirimasim 0.6.1 の結果ファイルとカバレッジです。実行時の引�
 
 ### INCONSISTENT（LEGAL_PATHS_END）と出ました
 
-仮定（`assume`）を満たす経路が、決めた深さの途中で途切れています。仮定どうしが矛盾しているか、ある時点から先の動作を消しています。仮定を見直してください。途切れる前に見つかった到達例は、検査と再生をして証拠に残します。
+仮定（`assume`）を満たす経路が、決めた深さの途中で途切れています。仮定どうしが矛盾しているか、ある時点から先の動作を消しています。仮定を見直してください。途切れる前に見つかった到達例は、検査と再生をして証拠に残します。2つの検証器のどちらか一方でも `INCONSISTENT` なら、この判定を優先します。
 
 ### UNSUPPORTED（COVER_NOT_SINGLE_SAMPLE、CLOCK_NOT_SUPPORTED）と出ました
 
@@ -160,7 +164,7 @@ U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形�
 
 ### 検証器の時間をもっと長くしたい
 
-計画の `timeout_s` は、検証器を外から止めるための上限です。フォークには内部の時間予算（プロパティ1つに3秒、全体で25秒）があり、`timeout_s` を延ばしても探索は延びません。UNR は内部予算の値を `report.json` と証拠の `invocation.json` に記録し、`timeout_s` の長さまで探したとは表示しません。`timeout_s` で止めた点は `INCONCLUSIVE`（理由 `TIMEOUT`）です。
+計画の `timeout_s` は、検証器を外から止めるための上限です。2つの検証器には内部の時間予算（フォークはプロパティ1つに3秒、全体で25秒。独自版は Z3 への問い合わせ1回に3秒）があり、`timeout_s` を延ばしても探索は延びません。UNR は内部予算の値を `report.json` と証拠の `invocation.json` に記録し、`timeout_s` の長さまで探したとは表示しません。`timeout_s` で止めた点は `INCONCLUSIVE`（理由 `TIMEOUT`）です。
 
 ## 運用について
 
@@ -178,8 +182,8 @@ UNR は手元だけで動き、外部のサービスにデータを送りませ�
 
 ### UNR は Z3 を使いますか？
 
-UNR 自身は使いません。Z3 を使うのは、UNR が U1b から呼び出す kirimasim-formal-native です。回路の動きと cover の条件を Z3 に渡して、到達例を探します。U2b では、到達不能の証明を独立に検査する手段の候補にもなります。kirimasim 本体も制約付きランダム化に Z3 を使いますが、UNR とは直接関係しません。詳しくは [Z3 の解説](z3.ja.md)にあります。
+UNR 自身は使いません。Z3 を使うのは、UNR が U1b から呼び出している kirimasim-formal-native です。回路の動きと cover の条件を Z3 に渡して、到達例を探します。U2b では、到達不能の証明を独立に検査する手段の候補にもなります。kirimasim 本体も制約付きランダム化に Z3 を使いますが、UNR とは直接関係しません。詳しくは [Z3 の解説](z3.ja.md)にあります。
 
 ### kirimasim-formal と kirimasim-formal-native は何が違いますか？
 
-kirimasim-formal は、形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で有界の探索をし、到達例を VCD で出します。kirimasim-formal-native は、C++ の slang と Z3 による独自の検証器で、1ビットの同期回路を探索し、到達例を JSON で出します。UNR は U1a で kirimasim-formal から使い始め、U1b で kirimasim-formal-native を加えて2つを比べます。どちらも、いまの共通の CLI は有界の探索だけです。
+kirimasim-formal は、形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で有界の探索をし、到達例を VCD で出します。kirimasim-formal-native は、C++ の slang と Z3 による独自の検証器で、1ビットの同期回路を探索し、到達例を JSON で出します。UNR は U1a で kirimasim-formal から使い始め、U1b で kirimasim-formal-native を加えて2つを比べるようになりました。どちらも、いまの共通の CLI は有界の探索だけです。

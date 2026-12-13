@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1a の analyze を動かす](#u1a-の-analyze-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
+[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
-[![U1a の analyze は完了](https://img.shields.io/badge/U1a%20analyze-done-40556B)](#u1a-の-analyze-を動かす)
+[![U1b の analyze は完了](https://img.shields.io/badge/U1b%20analyze-done-40556B)](#u1-の-analyze-を動かす)
 [![Python 3.12 以降](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
@@ -18,12 +18,12 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 
 ## 開発の状況
 
-仕様案 0.2、既存ツールで試せる小さな例、U0 の `scan` と U1a の `analyze` を収録しています。`scan` はシミュレーション結果を読んで計画の点を分類するだけで、検証器は起動しません。`analyze` は未達の点の到達例をフォークの検証器で探し、元の DUT のまま kirimasim で再生して確かめます。どちらも `UNREACHABLE` は出さず、レビュー候補は常に0件です。カバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
+仕様案 0.2、既存ツールで試せる小さな例、U0 の `scan` と U1a・U1b の `analyze` を収録しています。`scan` はシミュレーション結果を読んで計画の点を分類するだけで、検証器は起動しません。`analyze` は未達の点の到達例をフォークと独自版の検証器で探し、元の DUT のまま kirimasim で再生して確かめます。どちらも `UNREACHABLE` は出さず、レビュー候補は常に0件です。カバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
-| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a は完了。偽の検証器による試験と、フォーク・kirimasim 0.6.1 の実行で試験済み。次は U1b |
+| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）と U1b（両方式の比較）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。次は U1c |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | 未着手 |
 | U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | 未着手 |
 
@@ -65,33 +65,42 @@ python3 -m venv .venv
 
 `runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
 
-## U1a の analyze を動かす
+## U1 の analyze を動かす
 
 `analyze` は `scan` と同じ照合をしてから、未達（`MISS`）の点の到達例を検証器で探します。見つかった到達例は、元の DUT のまま kirimasim で再生し、全サンプルの値が一致して、到達例が示すサンプルで初めて cover が成り立つことを確かめてから `REACHABLE` にします。見つからない点は `INCONCLUSIVE` です。既達の点では検証器を起動しません。
 
-U1a の検証器は [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) のフォークの追加 CLI だけです。計画の `formal.backends` は `["informal"]` にします。例題では [plan-informal.json](docs/example/plan-informal.json) がそれです。`native` を含む計画は、探索が必要になったところで終了3で止まり、何も書きません（独自版は U1b で接続します）。
+検証器は計画の `formal.backends` で選びます。`informal` は [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) のフォークの追加 CLI（U1a）、`native` は [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) の独自版（U1b）です。例題の [plan.json](docs/example/plan.json) は両方、[plan-informal.json](docs/example/plan-informal.json) はフォークだけを使います。
 
-必要なものは kirimasim 0.6.1（再生と基準再実行に使う）と、フォークの `kirimasim-formal` と `informal` です。フォークの2つのバイナリは同じディレクトリに置きます。手元では固定版 2e6dd928 を、ビルド済みの CaDiCaL を `INFORMAL_CADICAL_DIR` で指定して `cargo build --locked --release -p informal-cli` でビルドしました。
+| 用意するもの | 使う場面 | 指定のしかた |
+| --- | --- | --- |
+| kirimasim 0.6.1 | 到達例の再生と基準再実行 | `--kirimasim` か環境変数 `KIRIMASIM` |
+| フォークの `kirimasim-formal` と `informal`（同じディレクトリ） | `informal` を選んだとき | `--informal` か環境変数 `FORK` |
+| 独自版の `kirimasim-formal-native` | `native` を選んだとき | `--native` か環境変数 `NATIVE` |
+
+手元では、フォークの固定版 2e6dd928 を、ビルド済みの CaDiCaL を `INFORMAL_CADICAL_DIR` で指定して `cargo build --locked --release -p informal-cli` でビルドしました。独自版は、その README の macOS の手順でビルドしたもの（ソースは 78069b3。71b5a55 まで `src` の変更はありません）を使いました。
 
 ```bash
 export KIRIMASIM=/path/to/kirimasim
 export FORK=/path/to/kirimasim-formal/target/release/kirimasim-formal
-python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/analyze-01
+export NATIVE=/path/to/kirimasim-formal-native/build/kirimasim-formal-native
+python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
-環境変数の代わりに `--kirimasim` と `--informal` で指定することもできます。`--rerun-baseline` を付けると、元のシミュレーションを記録した引数と種で再実行し、`design` とカバレッジが一致することを確かめてから解析します。一致しなければ終了2で何も書きません。例題の深さ3では、`state_10` がサンプル2で `REACHABLE`、`state_11` が `INCONCLUSIVE` で、終了値は4です。
+`--rerun-baseline` を付けると、元のシミュレーションを記録した引数と種で再実行し、`design` とカバレッジが一致することを確かめてから解析します。一致しなければ終了2で何も書きません。例題の深さ3では、`state_10` が両方の到達例でサンプル2に `REACHABLE`、`state_11` が `INCONCLUSIVE`（独自版は深さ3まで探して未達、フォークは未決着）で、終了値は4です。
 
-出力先には `scan` と同じ4つの JSON に加えて、`evidence/` に証拠を残します。検証器の1回の実行は `evidence/<search_key>/`（検証器の出力一式、標準出力・標準エラー、`invocation.json`）、点ごとの検査は `evidence/<run_key>/`（`check.json` と、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形）、基準再実行は `evidence/baseline/` です。`manifest.json` はすべてのファイルのハッシュを持ちます。証拠には波形とログが含まれるので、コミットしないでください。
+2つの検証器の答えは点ごとにまとめます。どちらかの到達例を再生できれば `REACHABLE` です。もう一方が同じ深さの探索を終えて「届かない」と報告していれば `DISAGREEMENT`（終了3）にします。もう一方の時間切れや壊れた出力は判定を変えず、`notices` に残して終了値を上げます。仮定の矛盾（`INCONSISTENT`）はどちらか一方でも優先します。
+
+出力先には `scan` と同じ4つの JSON に加えて、`evidence/` に証拠を残します。検証器の1回の実行は `evidence/<search_key>/`（検証器の出力一式、標準出力・標準エラー、`invocation.json`）、点ごとの検査は `evidence/<run_key>/<検証器>/`（`check.json` と、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形）、基準再実行は `evidence/baseline/` です。`manifest.json` はすべてのファイルのハッシュを持ちます。証拠には波形とログが含まれるので、コミットしないでください。
 
 | 終了値 | `analyze` での意味 |
 | --- | --- |
-| 0 | 選んだ点がすべて既達か `REACHABLE` |
-| 2 | 計画・入力・対応付けの誤り（`formal.inputs` の書き漏らしを含む）、仮定の矛盾（`INCONSISTENT`）、基準再実行の不一致、出力先が既にある |
-| 3 | 検証器の失敗や壊れた報告、到達例の構造検査・再生・到達時点の確認の失敗（`ERROR`）、`native` を含む計画 |
-| 4 | `INCONCLUSIVE`、`UNSUPPORTED`、試行0回、時間切れの点が残る |
+| 0 | 選んだ点がすべて既達か `REACHABLE` で、どの検証器にも問題がない |
+| 2 | 計画・入力・対応付けの誤り（`formal.inputs` の書き漏らしを含む）、検証器の実行ファイルがない、仮定の矛盾（`INCONSISTENT`）、基準再実行の不一致、出力先が既にある |
+| 3 | 検証器の失敗や壊れた報告、到達例の構造検査・再生・到達時点の確認の失敗（`ERROR`）、2つの検証器の不一致（`DISAGREEMENT`） |
+| 4 | `INCONCLUSIVE`、`UNSUPPORTED`、試行0回、時間切れの点や検証器が残る |
 | 130 | 割り込み |
 
-判定と理由の一覧、仕様の範囲内で実装が決めたことは [HANDOFF.md](HANDOFF.md#u1a-の実装記録2026年12月14日) にあります。検証器なしで動く試験の説明は [tests/README.md](tests/README.md) にあります。
+判定と理由の一覧、仕様の範囲内で実装が決めたことは [HANDOFF.md](HANDOFF.md#u1-の実装記録2026年12月14日) にあります。検証器なしで動く試験の説明は [tests/README.md](tests/README.md) にあります。
 
 ## 何を判断するか
 
@@ -135,7 +144,7 @@ python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/anal
 kirimasim-unr は、シミュレーションの後、カバレッジの完了判定の前で働きます。kirimasim-regress は検証計画を実行して、カバレッジがどこまで達したかを報告します。UNR はそこで未達のまま残った点を受け取り、未達の理由を調べます。UNR 自身はシミュレーションも証明もせず、除外を適用することもありません。
 
 1. **読む（U0、実装済み）。** kirimasim が書いた結果ファイルとカバレッジを読み、その実行を根拠に使えるかを確かめ、計画に書いた点と照合します。図の kirimasim-unr から kirimasim への矢印がこれです。
-2. **探して再生する（U1、U1a はフォークで実装済み）。** 未達の点ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
+2. **探して再生する（U1、U1a・U1b は実装済み）。** 未達の点ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
 3. **証明とレビュー（U2）。** 到達不能とするのは、証明を出した検証器とは独立に、その証明を検査できた点だけです。そうした点はレビュー候補になります。除外するかどうかは人が決め、kirimasim-regress の計画に書きます。UNR はカバレッジも計画も書き換えません。
 
 つまり UNR は、シミュレータと検証器の間に立ち、結論をカバレッジのデータベースではなく人に渡します。

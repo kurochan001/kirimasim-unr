@@ -126,6 +126,24 @@ def read_witness(run_dir: Path, vcd_text: str, top: str, label: str, sample: int
     return Witness(sample, signals, rows, list(inputs))
 
 
+def witness_from_trace(trace: list[dict[str, int]], sample: int,
+                       inputs: tuple[FormalInput, ...]) -> Witness:
+    """The native checker's ``trace`` as a witness (its shape is checked with the report).
+
+    The trace does not tell inputs from registers; the plan's formal.inputs do.
+    Every value is one bit in the native checker's scope.
+    """
+    names = list(trace[0])
+    for item in inputs:
+        if item.name not in names:
+            raise _plan_mismatch(f"計画の入力 {item.name} が検証器の到達例（trace）にありません。"
+                                 "formal.inputs が DUT の入力ポートと合っているか確かめてください")
+        if item.width != 1:
+            raise _plan_mismatch(f"計画の入力 {item.name} の幅 {item.width} が、到達例の幅 1 と違います")
+    rows = [{name: str(row[name]) for name in names} for row in trace]
+    return Witness(sample, [(name, 1) for name in names], rows, list(inputs))
+
+
 # ---------------------------------------------------------------------- replay
 
 

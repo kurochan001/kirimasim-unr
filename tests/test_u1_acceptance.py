@@ -1,8 +1,9 @@
-"""Acceptance tests B01-B04, B06 and B08-B16 of docs/acceptance.ja.md (U1a, InFormal only).
+"""Acceptance tests B01-B16 of docs/acceptance.ja.md (U1a with the fork alone, U1b with both checkers).
 
-The fork and kirimasim are the fakes of tests/fakes: the fork answers like
-the real one for the example, and the simulator runs a hand-written model
-of docs/example/fsm.sv. B05 and B07 need both backends and belong to U1b.
+The checkers and kirimasim are the fakes of tests/fakes: the checkers
+answer like the real ones for the example, and the simulator runs a
+hand-written model of docs/example/fsm.sv. The B tests other than B05 and
+B07 use the fork alone; ``BothCheckers`` repeats the main ones with both.
 """
 
 from __future__ import annotations
@@ -39,9 +40,11 @@ class B02Reached(AnalyzeCase):
         docs = self.assert_analyzed(self.analyze(out=name), 4, name)
         self.assertEqual(self.verdicts(docs), REACHED)
         results = {r["id"]: r for r in docs["report"]["results"]}
-        self.assertEqual(results["state_10"]["backends"]["informal"],
+        record = results["state_10"]["backends"]["informal"]
+        self.assertEqual({k: record[k] for k in ("depth", "status", "sample", "witness")},
                          {"depth": depth, "status": "COVERED", "sample": 2, "witness": "REPLAYED"})
-        evidence = self.out(name) / results["state_10"]["evidence"][1]
+        self.assertEqual(results["state_10"]["evidence"], sorted([record["search"], record["check"]]))
+        evidence = self.out(name) / record["check"]
         check = json.loads((evidence / "check.json").read_text(encoding="utf-8"))
         self.assertEqual(check["sample"], 2)
         self.assertEqual(check["reach_time"]["counts"], [
@@ -212,7 +215,8 @@ class B10AssertAndCover(AnalyzeCase):
         self.assertEqual([(f["id"], f["status"], f["sample"]) for f in findings], [("ap_never_10", "FAILED", 2)])
         self.assertEqual(docs["report"]["analysis"]["backends"]["informal"]["status"], "FAILED")
         state_10 = docs["report"]["results"][0]
-        check = json.loads((self.out() / state_10["evidence"][1] / "check.json").read_text(encoding="utf-8"))
+        check = json.loads((self.out() / state_10["backends"]["informal"]["check"] / "check.json")
+                           .read_text(encoding="utf-8"))
         self.assertEqual(check["assert_failures"], [{"label": "ap_never_10", "line": 14}])
         self.assertEqual(self.tree.read(PLAN)["formal"]["assumptions"], [])
         self.assertEqual(len(self.launches(self.fork_log)), 1)
@@ -339,16 +343,256 @@ class B16InternalBudget(AnalyzeCase):
         self.assertTrue(backend["timed_out"])
 
 
-class NativeIsU1b(AnalyzeCase):
-    def test_both_backends_are_not_implemented(self) -> None:
-        self.set_formal(backends=["informal", "native"])
-        self.assert_rejected(self.analyze(), 3, "U1b", out="analyze")
-        self.assertEqual(self.launches(self.fork_log), [])
+class Executables(AnalyzeCase):
+    backends = ("informal", "native")
 
     def test_missing_fork(self) -> None:
-        del self.extra_env["FORK"]
         self.extra_env["FORK"] = ""
         self.assert_rejected(self.analyze(), 2, "FORK", out="analyze")
+        self.assertEqual(self.launches(self.native_log), [])
+
+    def test_missing_native(self) -> None:
+        self.extra_env["NATIVE"] = str(self.base / "missing")
+        self.assert_rejected(self.analyze(), 2, "NATIVE", out="analyze")
+        self.assertEqual(self.launches(self.fork_log), [])
+
+    def test_options_win_over_the_environment(self) -> None:
+        self.extra_env.update(FORK="", NATIVE="")
+        run = self.analyze("--informal", str(self.bin / "kirimasim-formal"),
+                           "--native", str(self.bin / "kirimasim-formal-native"))
+        self.assert_analyzed(run, 4)
+
+
+class BothCheckers(AnalyzeCase):
+    """B01-B04 and B08-B12 with both checkers (U1b)."""
+
+    backends = ("informal", "native")
+
+    def test_b01_depth_two(self) -> None:
+        self.set_formal(depth=2)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(set(self.verdicts(docs).values()), {("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH")})
+        self.assertEqual(len(self.launches(self.fork_log)), 1)
+        self.assertEqual(len(self.launches(self.native_log)), 1)
+
+    def test_b02_both_witnesses_replay(self) -> None:
+        self.set_formal(depth=3)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs), {"state_10": REACHED["state_10"],
+                                               "state_11": ("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH")})
+        state_10 = docs["report"]["results"][0]
+        for name in ("informal", "native"):
+            self.assertEqual(state_10["backends"][name]["witness"], "REPLAYED", name)
+        self.assertEqual(len(state_10["evidence"]), 4)
+        self.assertNotIn("notices", state_10)
+        state_11 = docs["report"]["results"][1]
+        self.assertEqual({n: r["status"] for n, r in state_11["backends"].items()},
+                         {"informal": "INCONCLUSIVE", "native": "NOT_REACHED"})
+        native = json.loads((self.out() / state_10["backends"]["native"]["check"] / "check.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(native["witness"]["samples"][2], {"en": "0", "hi": "1", "lo": "0"})
+        self.assertEqual(len(self.launches(self.sim_log)), 4)
+
+    def test_b03_selected_only(self) -> None:
+        self.set_formal(depth=3)
+        self.tree.edit(PLAN, lambda doc: doc.update(targets=doc["targets"][:1]))
+        docs = self.assert_analyzed(self.analyze(), 0)
+        self.assertEqual(self.verdicts(docs), {"state_10": REACHED["state_10"]})
+
+    def test_b04_already_hit(self) -> None:
+        self.tree.use_mode("drive")
+        self.tree.edit(PLAN, lambda doc: doc.update(targets=doc["targets"][:1]))
+        self.extra_env.update(FORK="", NATIVE="")
+        docs = self.assert_analyzed(self.analyze(), 0)
+        self.assertEqual(self.verdicts(docs), {"state_10": ("NOT_RUN", "ALREADY_HIT")})
+        self.assertEqual(self.launches(self.fork_log) + self.launches(self.native_log), [])
+
+    def test_b08_both_inconsistent(self) -> None:
+        self.set_formal(depth=4, assumptions=["as_on"])
+        self.fork_scenario(report_patch={"status": "INCONSISTENT", "assumption_depth_raw": 2,
+                                         "assumptions": ["as_on"]})
+        self.native_scenario(report_patch={"status": "INCONSISTENT", "first_illegal": 3,
+                                           "assumptions": ["as_on"]}, exit_code=2)
+        docs = self.assert_analyzed(self.analyze(), 2)
+        self.assertEqual(set(self.verdicts(docs).values()), {("INCONSISTENT", "LEGAL_PATHS_END")})
+        state_10 = docs["report"]["results"][0]
+        self.assertEqual({n: r["witness"] for n, r in state_10["backends"].items()},
+                         {"informal": "REPLAYED", "native": "REPLAYED"})
+
+    def test_b08_one_inconsistent(self) -> None:
+        self.set_formal(depth=4, assumptions=["as_on"])
+        self.fork_scenario(report_patch={"assumptions": ["as_on"]})
+        self.native_scenario(report_patch={"status": "INCONSISTENT", "first_illegal": 3,
+                                           "assumptions": ["as_on"]}, exit_code=2)
+        docs = self.assert_analyzed(self.analyze(), 2)
+        self.assertEqual(set(self.verdicts(docs).values()), {("INCONSISTENT", "LEGAL_PATHS_END")})
+
+    def test_b08_witness_after_the_legal_paths(self) -> None:
+        self.set_formal(depth=4)
+        self.native_scenario(report_patch={"status": "INCONSISTENT", "first_illegal": 2}, exit_code=2)
+        docs = self.assert_analyzed(self.analyze(), 3)
+        # A witness at sample 2 when sample 2 has no legal path: the native report is broken.
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "REPORT_INVALID"))
+        self.assertEqual(docs["report"]["results"][0]["notices"][0]["reason"], "REPORT_INVALID")
+
+    def test_b09_native_report(self) -> None:
+        cases = {
+            "first_illegal without INCONSISTENT": {"report_patch": {"first_illegal": 1}},
+            "short trace": {"property_patch": {"cp_10": {"trace": [{"en": 1, "hi": 0, "lo": 0}]}}},
+            "value two": {"property_patch": {"cp_10": {"trace": [{"en": 2, "hi": 0, "lo": 0}] * 3}}},
+            "boolean value": {"property_patch": {"cp_10": {"trace": [{"en": True, "hi": 0, "lo": 0}] * 3}}},
+            "fork vcd": {"property_patch": {"cp_10": {"vcd": "work/fsm.cp_10.vcd"}}},
+            "fork status": {"property_patch": {"cp_11": {"status": "BOUNDED_SAFE"}}},
+            "fork backend": {"report_patch": {"backend": "informal"}},
+        }
+        for number, (name, scenario) in enumerate(cases.items()):
+            with self.subTest(name):
+                self.set_formal(depth=3)
+                self.native_scenario(**scenario)
+                out = f"b09-{number}"
+                docs = self.assert_analyzed(self.analyze(out=out), 3, out)
+                self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "REPORT_INVALID"))
+                # The fork's valid witness still stands for state_10; the broken report raises the exit code.
+                self.assertEqual(self.verdicts(docs)["state_10"], ("REACHABLE", "WITNESS_REPLAYED"))
+                self.assertEqual(docs["report"]["results"][0]["notices"][0]["reason"], "REPORT_INVALID")
+
+    def test_b10_assert_findings_from_both(self) -> None:
+        self.tree.edit_text("docs/example/fsm.sv", "endmodule", ASSERT_LINE.lstrip() + "endmodule")
+        self.tree.edit_text("docs/example/fsm.sv", "ap_never_10", "  ap_never_10")
+        self.set_formal(depth=3)
+        witness = (U1_FIXTURES / "fsm.cp_10.vcd").read_text(encoding="utf-8")
+        self.fork_scenario(
+            extra_properties=[{"id": "ap_never_10", "kind": "assert", "status": "FAILED", "sample": 2,
+                               "vcd": "work/fsm.ap_never_10.vcd"}],
+            files={"work/fsm.ap_never_10.vcd": witness.replace("fsm.cp_10", "fsm.ap_never_10")})
+        self.native_scenario(extra_properties=[{"id": "ap_never_10", "kind": "assert", "status": "FAILED",
+                                                "sample": 2, "trace": [{"en": 1, "hi": 0, "lo": 0},
+                                                                       {"en": 1, "hi": 0, "lo": 1},
+                                                                       {"en": 0, "hi": 1, "lo": 0}]}])
+        self.sim_scenario(assert_fail_line=14)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED["state_10"])
+        findings = docs["report"]["analysis"]["findings"]
+        self.assertEqual([(f["backend"], f["id"]) for f in findings],
+                         [("informal", "ap_never_10"), ("native", "ap_never_10")])
+
+    def test_b11_explicit_x(self) -> None:
+        self.tree.edit_text("docs/example/fsm.sv", "hi <= !hi && lo;", "hi <= 1'bx;")
+        self.set_formal(depth=3)
+        self.native_scenario(reject=True)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("UNSUPPORTED", "FOUR_STATE_DIFFERENCE"))
+        self.assertEqual(docs["report"]["analysis"]["backends"]["native"]["problem"]["reason"],
+                         "BACKEND_REJECTED_INPUT")
+
+    def test_b12_free_initial_state(self) -> None:
+        self.tree.edit_text("docs/example/fsm.sv", "logic hi = 1'b0;", "logic hi;")
+        self.tree.edit_text("docs/example/fsm.sv", "logic lo = 1'b0;", "logic lo;")
+        self.set_formal(depth=3)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE"))
+
+    def test_b06_one_broken_witness(self) -> None:
+        # The native witness replays, so the point is reachable; the broken fork output still fails the run.
+        self.set_formal(depth=3)
+        self.fork_scenario(vcd_replace=[["#10\n1!\n1%", "#10\n1!\n0%"]])
+        docs = self.assert_analyzed(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED["state_10"])
+        self.assertEqual(docs["report"]["results"][0]["notices"],
+                         [{"backend": "informal", "verdict": "ERROR", "reason": "REPLAY_MISMATCH"}])
+
+    def test_b06_both_broken(self) -> None:
+        self.set_formal(depth=3)
+        self.fork_scenario(remove=["work/fsm.cp_10.vcd"])
+        self.native_scenario(property_patch={"cp_10": {"trace": [{"en": 1, "hi": 1, "lo": 1}] * 3}})
+        docs = self.assert_analyzed(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"][0], "ERROR")
+        records = docs["report"]["results"][0]["backends"]
+        self.assertEqual({n: r["witness"] for n, r in records.items()},
+                         {"informal": "WITNESS_MISSING", "native": "REPLAY_MISMATCH"})
+
+    def test_b13_input_left_out(self) -> None:
+        self.set_formal(depth=3, inputs=[])
+        docs = self.assert_analyzed(self.analyze(), 2)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+
+    def test_b13_input_that_does_not_exist(self) -> None:
+        self.set_formal(depth=3, inputs=[{"name": "en", "width": 1}, {"name": "go", "width": 1}])
+        docs = self.assert_analyzed(self.analyze(), 2)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+
+    def test_b14_reach_time(self) -> None:
+        self.set_formal(depth=3)
+        self.sim_scenario(successes_by_edges={"2": {"cp_10": 1}})
+        docs = self.assert_analyzed(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("ERROR", "REACH_TIME_MISMATCH"))
+
+    def test_b15_baseline(self) -> None:
+        docs = self.assert_analyzed(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(docs["report"]["analysis"]["baseline"]["differences"], [])
+
+    def test_b16_budgets(self) -> None:
+        self.set_formal(depth=2, timeout_s=86400)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        budgets = {n: b["internal_budget"] for n, b in docs["report"]["analysis"]["backends"].items()}
+        self.assertEqual(budgets, {"informal": {"per_property_s": 3, "prove_total_s": 25},
+                                   "native": {"per_query_s": 3}})
+
+
+class B05Timeouts(AnalyzeCase):
+    backends = ("informal", "native")
+
+    def test_one_checker_times_out(self) -> None:
+        self.set_formal(depth=3, timeout_s=1)
+        self.fork_scenario(sleep=30)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs), {"state_10": REACHED["state_10"],
+                                               "state_11": ("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH")})
+        state_10 = docs["report"]["results"][0]
+        self.assertEqual(state_10["notices"], [{"backend": "informal", "verdict": "INCONCLUSIVE", "reason": "TIMEOUT"}])
+        self.assertEqual(state_10["backends"]["native"]["witness"], "REPLAYED")
+        self.assertTrue(docs["report"]["analysis"]["backends"]["informal"]["timed_out"])
+
+    def test_both_time_out(self) -> None:
+        self.set_formal(depth=3, timeout_s=1)
+        self.fork_scenario(sleep=30)
+        self.native_scenario(sleep=30)
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(set(self.verdicts(docs).values()), {("INCONCLUSIVE", "TIMEOUT")})
+
+
+class B07Disagreement(AnalyzeCase):
+    backends = ("informal", "native")
+
+    def test_witness_against_a_complete_miss(self) -> None:
+        self.set_formal(depth=3)
+        self.native_scenario(property_patch={"cp_10": {"status": "NOT_REACHED", "sample": None, "trace": None}})
+        docs = self.assert_analyzed(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("DISAGREEMENT", "WITNESS_AGAINST_BOUNDED_MISS"))
+        state_10 = docs["report"]["results"][0]
+        self.assertEqual(state_10["backends"]["informal"]["witness"], "REPLAYED")
+        self.assertEqual(state_10["backends"]["native"]["status"], "NOT_REACHED")
+
+    def test_unfinished_search_is_no_disagreement(self) -> None:
+        self.set_formal(depth=3)
+        self.native_scenario(property_patch={"cp_10": {"status": "INCONCLUSIVE", "sample": None, "trace": None}})
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED["state_10"])
+        self.assertNotIn("notices", docs["report"]["results"][0])
+
+    def test_fork_miss_is_no_disagreement(self) -> None:
+        # The fork's INCONCLUSIVE may be its internal budget, not a complete search (B16).
+        self.set_formal(depth=3)
+        self.fork_scenario(property_patch={"cp_10": {"status": "INCONCLUSIVE", "sample": None, "vcd": None}})
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED["state_10"])
+
+    def test_witness_that_does_not_replay_is_no_disagreement(self) -> None:
+        self.set_formal(depth=3)
+        self.native_scenario(property_patch={"cp_10": {"status": "NOT_REACHED", "sample": None, "trace": None}})
+        self.fork_scenario(vcd_replace=[["#10\n1!\n1%", "#10\n1!\n0%"]])
+        docs = self.assert_analyzed(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("ERROR", "REPLAY_MISMATCH"))
 
 
 if __name__ == "__main__":

@@ -219,16 +219,20 @@ U1_FIXTURES = REPO / "tests" / "fixtures" / "u1"
 class AnalyzeCase(ScanCase):
     """A test of analyze with the fake fork and the fake kirimasim of tests/fakes.
 
-    The plan is changed to ``formal.backends = ["informal"]`` (U1a). The
-    fakes log every call, so a test can count the launches.
+    The plan's ``formal.backends`` becomes ``backends``: the fork alone for
+    U1a, both checkers for U1b. The fakes log every call, so a test can
+    count the launches.
     """
+
+    backends: tuple[str, ...] = ("informal",)
 
     def setUp(self) -> None:
         super().setUp()
         self.base = Path(self._temporary.name)
         self.bin = self.base / "bin"
         self.bin.mkdir()
-        for name, script in (("kirimasim-formal", "fake_fork.py"), ("kirimasim", "fake_kirimasim.py")):
+        for name, script in (("kirimasim-formal", "fake_fork.py"), ("kirimasim", "fake_kirimasim.py"),
+                             ("kirimasim-formal-native", "fake_native.py")):
             path = self.bin / name
             target = str(FAKES / script)
             path.write_text(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[0] = {target!r}\n"
@@ -236,19 +240,27 @@ class AnalyzeCase(ScanCase):
             path.chmod(0o755)
         (self.bin / "informal").write_text("fake\n", encoding="utf-8")
         self.fork_log = self.base / "fork.log"
+        self.native_log = self.base / "native.log"
         self.sim_log = self.base / "kirimasim.log"
         self.extra_env = {
             "FORK": str(self.bin / "kirimasim-formal"),
+            "NATIVE": str(self.bin / "kirimasim-formal-native"),
             "KIRIMASIM": str(self.bin / "kirimasim"),
             "FAKE_FORK_LOG": str(self.fork_log),
+            "FAKE_NATIVE_LOG": str(self.native_log),
             "FAKE_KIRIMASIM_LOG": str(self.sim_log),
         }
-        self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
+        self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=list(self.backends)))
 
     def fork_scenario(self, **changes: Any) -> None:
         path = self.base / "fork.json"
         path.write_text(json.dumps(changes), encoding="utf-8")
         self.extra_env["FAKE_FORK"] = str(path)
+
+    def native_scenario(self, **changes: Any) -> None:
+        path = self.base / "native.json"
+        path.write_text(json.dumps(changes), encoding="utf-8")
+        self.extra_env["FAKE_NATIVE"] = str(path)
 
     def sim_scenario(self, **changes: Any) -> None:
         path = self.base / "kirimasim.json"

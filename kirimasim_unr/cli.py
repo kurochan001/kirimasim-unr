@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
                                      parser_class=_Parser)
     for name, summary in (
         ("scan", "結果ファイルとカバレッジを読み、計画の点を照合・分類します（検証器は起動しません）"),
-        ("analyze", "scan の照合に加えて、未達の点の到達例を検証器で探し、元の DUT で再生して確かめます（U1a）"),
+        ("analyze", "scan の照合に加えて、未達の点の到達例を検証器で探し、元の DUT で再生して確かめます（U1）"),
     ):
         command = commands.add_parser(name, help=summary, description=summary)
         command.add_argument("plan", help="検証計画の JSON ファイル")
@@ -39,6 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--informal", metavar="PATH",
                                  help="フォークの追加 CLI kirimasim-formal の実行ファイル（省略時は環境変数 FORK）。"
                                       "同じディレクトリに informal が必要です")
+            command.add_argument("--native", metavar="PATH",
+                                 help="独自版 kirimasim-formal-native の実行ファイル（省略時は環境変数 NATIVE）")
             command.add_argument("--kirimasim", metavar="PATH",
                                  help="到達例の再生に使う kirimasim の実行ファイル（省略時は環境変数 KIRIMASIM）")
             command.add_argument("--rerun-baseline", action="store_true",
@@ -59,8 +61,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if options.command == "analyze":
-            executables = Executables(informal=options.informal, kirimasim=options.kirimasim,
-                                      rerun_baseline=options.rerun_baseline)
+            executables = Executables(informal=options.informal, native=options.native,
+                                      kirimasim=options.kirimasim, rerun_baseline=options.rerun_baseline)
             analyzed = run_analyze(options.plan, options.out, args_list, executables)
             print(f"analyze を終えました（終了値 {analyzed.exit_code}）")
             for line in summary_lines(analyzed.report):

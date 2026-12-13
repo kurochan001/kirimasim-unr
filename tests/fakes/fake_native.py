@@ -1,0 +1,93 @@
+"""A stand-in for ``kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR`` in the U1 tests.
+
+Without changes it answers like the native checker does for
+docs/example/fsm.sv: from depth 3 cp_10 is COVERED at sample 2 with the
+trace the real checker gives (en is free at the last sample and comes out
+0), cp_11 is NOT_REACHED, and the run exits 4. Below depth 3 both covers
+are NOT_REACHED. Like the real checker, an input error (FAKE_NATIVE's
+``reject``) exits 2 without creating NEW_DIR.
+
+The environment variable FAKE_NATIVE names a JSON file of changes (see
+``SCENARIO``). Every call is logged in FAKE_NATIVE_LOG when that is set.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+TRACE = [{"en": 1, "hi": 0, "lo": 0}, {"en": 1, "hi": 0, "lo": 1}, {"en": 0, "hi": 1, "lo": 0}]
+SCENARIO = {
+    "exit_code": None,       # Overrides the exit code.
+    "reject": False,         # Exit 2 without an output directory, as for an unsupported design.
+    "report": None,          # Replaces the whole report; false writes none.
+    "report_patch": {},      # Merged into the report.
+    "property_patch": {},    # id -> fields merged into that property; null removes it.
+    "extra_properties": [],  # Added to the properties.
+    "sleep": 0,
+}
+
+
+def scenario() -> dict:
+    data = dict(SCENARIO)
+    path = os.environ.get("FAKE_NATIVE")
+    if path:
+        data.update(json.loads(Path(path).read_text(encoding="utf-8")))
+    return data
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    log = os.environ.get("FAKE_NATIVE_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv) + "\n")
+    if len(argv) != 4:
+        print("usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR", file=sys.stderr)
+        return 2
+    top, depth_text, _source, new_dir = argv
+    depth = int(depth_text)
+    data = scenario()
+    if data["sleep"]:
+        time.sleep(data["sleep"])
+    if data["reject"]:
+        print("invalid or unsupported: X/Z or non-scalar literal", file=sys.stderr)
+        return 2
+    out = Path(new_dir)
+    out.mkdir()
+    if depth >= 3:
+        cover = {"id": "cp_10", "kind": "cover", "status": "COVERED", "sample": 2, "trace": TRACE}
+    else:
+        cover = {"id": "cp_10", "kind": "cover", "status": "NOT_REACHED"}
+    properties = [cover, {"id": "cp_11", "kind": "cover", "status": "NOT_REACHED"}]
+    patched = []
+    for prop in properties:
+        if prop["id"] in data["property_patch"]:
+            change = data["property_patch"][prop["id"]]
+            if change is None:
+                continue
+            prop = {k: v for k, v in {**prop, **change}.items() if v is not None}
+        patched.append(prop)
+    patched += data["extra_properties"]
+    statuses = [p["status"] for p in patched]
+    status = ("FAILED" if "FAILED" in statuses else
+              "INCONCLUSIVE" if set(statuses) & {"INCONCLUSIVE", "NOT_REACHED"} else "COVERED")
+    report = {"schema": "kirimasim-formal/1", "backend": "native", "top": top, "depth": depth,
+              "assumptions": [], "properties": patched, "status": status}
+    report.update(data["report_patch"])
+    if data["report"] is not None:
+        report = data["report"]
+    if report is not False:
+        (out / "report.json").write_text(json.dumps(report, separators=(",", ":")), encoding="utf-8")
+    code = data["exit_code"]
+    if code is None:
+        code = {"COVERED": 0, "BOUNDED_SAFE": 0, "FAILED": 1, "INCONSISTENT": 2,
+                "INCONCLUSIVE": 4}.get(report["status"] if report else "", 2)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

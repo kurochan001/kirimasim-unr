@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md)
+[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
@@ -12,6 +12,8 @@
 kirimasim-unr は、シミュレーションで未達だったカバレッジ点を、到達例を作れるもの、到達不能を証明できたもの、まだ判断できないものに分けるための、提案中のツールです。RTL の不具合、テスト不足、過剰な仮定を見分けることを目的とします。
 
 未達の点ごとに、到達する入力列、到達不能の証明、または判断できない理由を示します。証明とレビューを分け、根拠が足りない点をカバレッジの分母から落としません。到達不能と判定した点もレビュー候補として出すだけで、除外を自動では適用しません。[シミュレータ本体の kirimasim](https://github.com/kurochan001/kirimasim) · [要求・動作仕様](docs/spec.ja.md)
+
+カバレッジや形式検証にまだ詳しくない人は、[UNR とは何か](docs/what-is-unr.ja.md)から読んでください。言葉の意味は[用語集](docs/glossary.ja.md)に、よくある疑問への答えは [FAQ](docs/faq.ja.md) にあります。
 
 ## 開発の状況
 
@@ -81,6 +83,9 @@ python3 -m venv .venv
 
 | 読む資料 | 内容 |
 | --- | --- |
+| [UNR とは何か（はじめての人向け）](docs/what-is-unr.ja.md) | 未達の理由、UNR が出す3つの答え、全体の流れ、UNR がしないこと、いまできること |
+| [用語集](docs/glossary.ja.md) | カバレッジ、形式検証、UNR の入出力、scan の分類、判定、終了値、関連するツールの言葉 |
+| [FAQ](docs/faq.ja.md) | 判定の考え方、scan の終了値と警告の読み方、除外と運用についての疑問 |
 | [UNR を先に開発する理由と実装順](docs/development-priorities.ja.md) | 段階ごとの順序と開始条件、例題のはしご、他リポジトリへの要求、判断の時点、先に決めること |
 | [開発引き継ぎ](HANDOFF.md) | Claude Code の開始点、初回の実装範囲、完了条件 |
 | [要求・動作仕様](docs/spec.ja.md) | 入力、照合、到達判定、証明、レビュー、段階別の計画 |

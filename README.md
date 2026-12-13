@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md)
+[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
 
 [![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
@@ -12,6 +12,8 @@
 kirimasim-unr is a proposed tool that sorts the coverage points a simulation did not hit into three groups: points that a stimulus can reach, points proven unreachable, and points that cannot be decided yet. It aims to tell RTL bugs, missing tests and overly strong assumptions apart.
 
 For each point that was not hit, it will give an input sequence that reaches the point, a proof that no input sequence can, or the reason it cannot decide. Proofs and reviews are kept separate, and a point without enough evidence stays in the coverage denominator. A point found unreachable only becomes a review candidate; the tool never applies an exclusion by itself. [kirimasim simulator](https://github.com/kurochan001/kirimasim) · [Specification (Japanese)](docs/spec.ja.md)
+
+If coverage or formal verification is new to you, start with [What UNR is (Japanese)](docs/what-is-unr.ja.md). The [glossary (Japanese)](docs/glossary.ja.md) explains the terms, and the [FAQ (Japanese)](docs/faq.ja.md) answers common questions.
 
 ## Development status
 
@@ -81,6 +83,9 @@ The design documents are in Japanese for now.
 
 | Document | Contents |
 | --- | --- |
+| [What UNR is, for beginners](docs/what-is-unr.ja.md) | Why points are missed, the three answers UNR gives, the overall flow, what UNR does not do, what works today |
+| [Glossary](docs/glossary.ja.md) | Terms of coverage, formal verification, UNR's inputs and outputs, scan classes, verdicts, exit codes and related tools |
+| [FAQ](docs/faq.ja.md) | How verdicts are decided, how to read scan's exit codes and warnings, exclusions and day-to-day use |
 | [Why UNR comes first, and the implementation order](docs/development-priorities.ja.md) | Order and start conditions of each stage, the ladder of examples, requests to other repositories, decision points, open decisions |
 | [Development handoff](HANDOFF.md) | Starting point for Claude Code, scope of the first implementation, completion criteria |
 | [Requirements and behavior specification](docs/spec.ja.md) | Inputs, matching, reachability verdicts, proofs, reviews, plan for each stage |

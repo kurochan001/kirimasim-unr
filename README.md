@@ -24,7 +24,7 @@ The repository holds draft specification 0.2, a small example that runs with exi
 | --- | --- | --- |
 | U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
 | U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d waits for M8 in kirimasim-regress |
-| U2a–U2c | Check unreachability proofs independently and emit review candidates | Not started |
+| U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a (investigation) done: the upstream shell's certificates for all five unreachable items of L0 and L1 passed the pinned checkers ([record, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)). U2b is next |
 | U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |
 
 The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).

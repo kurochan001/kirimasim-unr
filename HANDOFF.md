@@ -4,7 +4,7 @@
 
 **U1a〜U1c の `analyze` は完了しました（2026年12月14日）。** フォークの追加 CLI と独自版で未達の点の到達例を探し、元の DUT のまま kirimasim で再生して確かめ、2つの答えを点ごとにまとめます。受け入れ試験の B01〜B16 は偽の検証器と偽のシミュレータで通り、例題と4つの変種では実際のフォーク（2e6dd928）、独自版（78069b3 のソース）、kirimasim 0.6.1（7576f3bf）でも通っています。U1c の例題 L1（[docs/example-l1](docs/example-l1/README.md)、教材の2回路）では、教材が到達可能とした項目がすべてフォーク単独で再生に成功し、L01〜L03 が通りました（[U1 の実装記録](#u1-の実装記録2026年12月14日)）。U0 の `scan` は2026年12月13日に完了しています（[U0 の実装記録](#u0-の実装記録2026年12月13日)）。検証器やシミュレータ本体には手を入れていません。
 
-[開発の優先順位と背景](docs/development-priorities.ja.md) に沿って、独自版の機能拡張を待たずに進めます。段階は U0、U1a〜U1d、U2a〜U2c、U3〜U5 です。U1d（回帰への出力）は、回帰側の M8 が提案の承認（kirimasim-regress d0baa336）までで未実装なので、まだ始められません。次は U2a で、上流の証明書出力と独立検査器を L0 と L1 で動かし、調査記録と U2b の設計提案を作ります（[開発の優先順位](docs/development-priorities.ja.md#証明経路の進め方)）。検証器側の機能と本体 P12 の計測機能は別リポジトリの作業で、求める内容は開発の優先順位の「他リポジトリへの要求」にあります。
+[開発の優先順位と背景](docs/development-priorities.ja.md) に沿って、独自版の機能拡張を待たずに進めます。段階は U0、U1a〜U1d、U2a〜U2c、U3〜U5 です。U1d（回帰への出力）は、回帰側の M8 が提案の承認（kirimasim-regress d0baa336）までで未実装なので、まだ始められません。**U2a（証明経路の調査）も2026年12月14日に終えました。** 上流シェルの `--certificate` は L0・L1 の到達不能の5件すべてに IC3 の不変条件の証明書を出し、固定版の Certifaiger・AIGER ツール・Kissat で確認されました（[調査記録](docs/notes/u2a-investigation-2026-12-14.ja.md)）。次は U2b で、経路 A（証明書）を先に実装します。設計の提案は調査記録の「U2b の設計の提案」にあり、開発の優先順位の D5 の推奨案で進めます。検証器側の機能と本体 P12 の計測機能は別リポジトリの作業で、求める内容は開発の優先順位の「他リポジトリへの要求」にあります。
 
 ## 現在地
 
@@ -185,6 +185,17 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 - 失敗したアサーションのラベルは標準エラーの行番号から引いている。本体が結果ファイルに失敗の一覧を出すようになれば、そちらに切り替える。
 - `screen.py` の文字列の検査は保守的で、正しい cover を断ることがある（例: 条件に `if` を含む関数呼び出し）。断った点は `UNSUPPORTED` で、到達可能とも到達不能とも言わない。
 - U1d の `formal.json` は回帰側の M8 の実装を待つ。
+
+## U2a の調査の要点（2026年12月14日）
+
+調査の全体は [docs/notes/u2a-investigation-2026-12-14.ja.md](docs/notes/u2a-investigation-2026-12-14.ja.md) にあります。U2b を始めるときに必要なことだけを書きます。
+
+- 検査器は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）。macOS で Certifaiger を作るときは、`aiger.c` を `cc` で別にコンパイルし、`aiger.h` だけを置いたディレクトリを `-I` にする（AIGER の `version` が C++ の `<version>` を隠すため）。どのリポジトリにも加えていない。UNR の手順に組み込むかは U2b の提案の承認と一緒に決める。
+- 上流シェルの Tcl は、L0 の [probe.tcl](docs/example/probe.tcl) と同じ形で、`reset -none` にして初回リセットは DUT の `as_initial_reset` で与えた。`--certificate DIR` で、到達不能の cover には `prop_N.btor2.cert.aig`（不変条件）と `prop_N.btor2.model.aig`、到達した cover には `prop_N.btor2.trace` が出る。要約は `prop_N.btor2.cert.json`。
+- 証明書の制約には DUT の仮定が入る（`as_initial_reset` は `!(at_start & rst_n)`）。計画の仮定の数と照らせる。
+- 不変条件は、証明書の記号表 → モデルのラッチの順 → Btor2 の `state` の順（各状態は下位ビットから）で RTL の名前に戻せた。モデルに記号表がないので、ビット展開の順序を信頼している（要求 F7）。
+- 独自版は1ビットだけで、L1 を `unsupported module member: WIDTH` で断る。経路 B は L0 の `cp_11` からになる。
+- 教材の強すぎる仮定 `as_always_permitted` を足すと、`gu_deny` と必須の `g_deny` がともに `unreachable` になる。計画の `formal.required`（提案）で `OVERCONSTRAINED` にできる。
 
 ## U1 以降で注意すること
 

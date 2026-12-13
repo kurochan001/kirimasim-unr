@@ -96,7 +96,7 @@ The design documents are in Japanese for now.
 
 ## The kirimasim series
 
-This repository is developed as part of the kirimasim series. The diagram adds kirimasim-unr to the one in [kirimasim's README](https://github.com/kurochan001/kirimasim/blob/main/README.md#related-repositories). With U0 complete, adding UNR to the repositories managed by [kirima-meta](https://github.com/kurochan001/kirima-meta) is proposed in [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6); the teal outline shows the scope after that change is merged.
+This repository is developed as part of the kirimasim series. The diagram is based on the one in [kirimasim's README](https://github.com/kurochan001/kirimasim/blob/main/README.md#related-repositories). After U0, UNR joined the repositories managed by [kirima-meta](https://github.com/kurochan001/kirima-meta) in [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6), and the suite baseline [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) records it. The teal outline marks that scope.
 
 ![kirimasim-unr in the kirimasim series. kirima-meta manages eleven repositories, including the kurochan001 fork of slang; upstream slang is outside this group. kirimasim-unr reads the result and coverage files that kirimasim writes. kirimasim-regress and kirimasim-bench run kirimasim, and kirimasim uses slang and runs conformance tests and RTL examples. kirimasim-ams connects kirimasim to kirimaspice, and integration with kirimasim-fmi is planned.](docs/diagrams/related-repositories.svg)
 

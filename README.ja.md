@@ -96,7 +96,7 @@ python3 -m venv .venv
 
 ## kirimasim シリーズ
 
-このリポジトリは kirimasim シリーズの一つとして開発しています。下の図は、[kirimasim の README](https://github.com/kurochan001/kirimasim/blob/main/README.ja.md#関連リポジトリ) の図に kirimasim-unr を加えたものです。U0 を終えたので、[kirima-meta](https://github.com/kurochan001/kirima-meta) の管理対象への追加を [kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で提案しています。青緑の枠は、その変更がマージされた後の管理範囲です。
+このリポジトリは kirimasim シリーズの一つとして開発しています。下の図は、[kirimasim の README](https://github.com/kurochan001/kirimasim/blob/main/README.ja.md#関連リポジトリ) の図をもとにしています。U0 を終えた後、[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で [kirima-meta](https://github.com/kurochan001/kirima-meta) の管理対象に加わり、スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) に記録されました。青緑の枠が kirima-meta の管理範囲です。
 
 ![kirimasim シリーズの中の kirimasim-unr。kirima-meta は kurochan001 の slang のフォークを含む 11 リポジトリを管理し、上流の slang は対象外です。kirimasim-unr は kirimasim が書く結果ファイルとカバレッジを読みます。kirimasim-regress と kirimasim-bench は kirimasim を実行し、kirimasim は slang で設計を解析して適合テストや RTL の例を実行します。kirimasim-ams は kirimasim と kirimaspice をつなぎ、kirimasim-fmi との連携は計画中です。](docs/diagrams/related-repositories.ja.svg)
 

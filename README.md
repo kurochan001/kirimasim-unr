@@ -1,23 +1,71 @@
 # kirimasim-unr
 
-シミュレーションで未達だったカバレッジ点を、到達例を作れるもの、到達不能を証明できたもの、まだ判断できないものに分けるためのツールです。RTL の不具合、テスト不足、過剰な仮定を見分けることを目的とします。
+[日本語](README.ja.md)
 
-**開発状況**　仕様案 0.2 と、既存ツールで試せる小さな例を収録しています。`kirimasim-unr` コマンドは未実装です。現在の資料だけでカバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。
+[Development status](#development-status) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md)
 
-| 読む資料 | 内容 |
-|---|---|
-| [UNR を先に開発する理由と実装順](docs/development-priorities.ja.md) | 段階ごとの順序と開始条件、例題のはしご、他リポジトリへの要求、判断の時点、先に決めること |
-| [開発引き継ぎ](HANDOFF.md) | Claude Code の開始点、初回の実装範囲、完了条件 |
-| [要求・動作仕様](docs/spec.ja.md) | 入力、照合、到達判定、証明、レビュー、段階別の計画 |
-| [受け入れ試験](docs/acceptance.ja.md) | 正常系、誤除外を防ぐ試験、両エンジンの不一致 |
-| [FSM の再現手順](docs/example/README.md) | シミュレーション、2つの有界検査、上流 IC3 の参考実験 |
-| [検証計画の例](docs/example/plan.json) | 実装予定の入力契約を具体化した JSON |
-| [計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md) | 固定版のソースと実測で確かめた範囲、見つけた問題、仕様 0.2 への反映、未決定の点 |
+[![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
+[![Next stage: U0 scan](https://img.shields.io/badge/next-U0%20scan-40556B)](docs/development-priorities.ja.md#開発の順序と依存関係)
+[![Python 3.12+ (planned)](https://img.shields.io/badge/Python-3.12%2B%20planned-326487?logo=python&logoColor=white)](docs/spec.ja.md#2-開発段階)
+[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
-## 何を判断するか
+kirimasim-unr is a proposed tool that sorts the coverage points a simulation did not hit into three groups: points that a stimulus can reach, points proven unreachable, and points that cannot be decided yet. It aims to tell RTL bugs, missing tests and overly strong assumptions apart.
 
-例題では状態機械が `00 → 01 → 10 → 00` の順に進みます。入力を止めると `10` と `11` はどちらも未達です。入力を動かすと `10` に到達します。`11` が到達不能だと結論するには、どの入力列でも到達しないことを示す別の根拠が必要です。
+For each point that was not hit, it will give an input sequence that reaches the point, a proof that no input sequence can, or the reason it cannot decide. Proofs and reviews are kept separate, and a point without enough evidence stays in the coverage denominator. A point found unreachable only becomes a review candidate; the tool never applies an exclusion by itself. [kirimasim simulator](https://github.com/kurochan001/kirimasim) · [Specification (Japanese)](docs/spec.ja.md)
 
-最初は kirimasim が既に出力する名前付き `cover property` を使います。文、分岐、トグル、FSM などのコードカバレッジは、測定点の意味とシミュレータの出力契約を確認してから追加します。到達不能な箇所はレビュー候補として出力し、元のカバレッジを保持します。
+## Development status
 
-同じ分類を SBY と Verilator で行う教材が [lsi-verification-handbook の `local-coverage-unreachable`](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) にあります。UNR は分類の語彙をこの教材に合わせ、教材の回路を2つ目の例題に使います。承認済みの除外を適用するのは [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) です。
+The repository holds draft specification 0.2 and a small example that runs with existing tools. The `kirimasim-unr` command is not implemented yet, and nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
+
+| Stage | Scope | Status |
+| --- | --- | --- |
+| U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Next |
+| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | Not started |
+| U2a–U2c | Check unreachability proofs independently and emit review candidates | Not started |
+| U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |
+
+The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).
+
+## What it decides
+
+In the example, a state machine steps through `00 → 01 → 10 → 00`. With the input held, neither `10` nor `11` is reached. With the input driven, `10` is reached. Concluding that `11` is unreachable needs separate evidence that no input sequence reaches it.
+
+| Missed point | What existing tools showed | Next step UNR points to |
+| --- | --- | --- |
+| `cp_10` | Not reached at depth 2. At depth 3 both checkers reach it at sample 2, and the simulation hit it once with `+drive`. | Replay the witness on the original DUT and add it to the tests. |
+| `cp_11` | Not reached by either checker even at depth 20. IC3 on the upstream InFormal shell returned `unreachable`. | Leave it undecided in U1. In U2, check the initial values and the invariant, and review whether the specification also means the design never to reach it. |
+
+UNR starts with the named `cover property` points that kirimasim already writes. Code coverage such as statements, branches, toggles and FSMs comes after the meaning of each measurement point and the simulator's output contract are confirmed. Unreachable points are written out as review candidates, and the original coverage is kept.
+
+The [`local-coverage-unreachable` example in lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) does the same classification with SBY and Verilator. UNR follows its classification vocabulary and uses its circuit as the second example. Approved exclusions are applied by [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress).
+
+## Documents
+
+The design documents are in Japanese for now.
+
+| Document | Contents |
+| --- | --- |
+| [Why UNR comes first, and the implementation order](docs/development-priorities.ja.md) | Order and start conditions of each stage, the ladder of examples, requests to other repositories, decision points, open decisions |
+| [Development handoff](HANDOFF.md) | Starting point for Claude Code, scope of the first implementation, completion criteria |
+| [Requirements and behavior specification](docs/spec.ja.md) | Inputs, matching, reachability verdicts, proofs, reviews, plan for each stage |
+| [Acceptance tests](docs/acceptance.ja.md) | Normal cases, tests that guard against wrong exclusions, disagreement between the checkers |
+| [FSM walkthrough](docs/example/README.md) | Simulation, two bounded checks, a reference IC3 run on the upstream shell |
+| [Example verification plan](docs/example/plan.json) | JSON that makes the planned input contract concrete |
+| [Plan review record](docs/notes/plan-review-2026-12-13.ja.md) | What was confirmed against the pinned sources and by measurement, problems found, changes made in specification 0.2, open points |
+
+## The kirimasim series
+
+This repository is developed as part of the kirimasim series. How the repositories relate is described in [kirimasim's README](https://github.com/kurochan001/kirimasim/blob/main/README.md#related-repositories). The repository will be added to the series table in [kirima-meta](https://github.com/kurochan001/kirima-meta) after U0 is complete.
+
+| Repository | Relation to UNR |
+| --- | --- |
+| [kirimasim](https://github.com/kurochan001/kirimasim) | The SystemVerilog simulator. UNR reads its result file (`--result`) and coverage file (`--coverage`), and replays witnesses in four-state simulation |
+| [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | A fork of InFormal. Its added CLI runs bounded model checking and writes witnesses as VCD. Used from U1a |
+| kirimasim-formal-native (currently private) | A separate checker built on slang and Z3. Compared with kirimasim-formal in U1b |
+| kirimasim-formal-tests (currently private) | The shared specification and tests for the two checkers |
+| [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) | The regression tool. It applies approved exclusions; UNR never rewrites the original coverage |
+| [lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook) | A guide to LSI verification. UNR follows the vocabulary of its `local-coverage-unreachable` example and uses that circuit as its second example |
+
+## License
+
+kirimasim-unr is licensed under the Apache License 2.0 with LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`), the same license as kirimasim. See the [canonical LICENSE](LICENSE) and the [Japanese reference translation](LICENSE.ja.md). Files without a separate notice are under this license.

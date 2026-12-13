@@ -13,6 +13,7 @@
     "clock": "clk",
     "edge": "posedge",
     "initial": "declared_or_free",
+    "inputs": [{"name": "en", "width": 1}],
     "assumptions": [],
     "depth": 3,
     "backends": ["informal", "native"],

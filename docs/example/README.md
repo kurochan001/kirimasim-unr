@@ -109,3 +109,34 @@ PY
 ```
 
 2026年12月13日に [仕様書の固定版](../spec.ja.md) で確認した結果です。上流の IC3 が `cp_11` に `unreachable` を返しました。これは独自の不変条件と整合します。上流の生 JSON を直接、除外許可として扱うことはできません。証明器の採用条件とレビューは仕様書を参照してください。
+
+## 確認記録
+
+2026年12月13日の[計画レビュー](../notes/plan-review-2026-12-13.ja.md)で、手順1と、手順2の独自版の部分を別の環境で再現しました。フォークの追加 CLI と上流シェル（手順2のフォーク側と手順3）は再現していません。下の値は UNR の固定入力を作るときの照合に使えます。生の出力はコミットしていません。
+
+| 項目 | 内容 |
+|---|---|
+| 環境 | Ubuntu 24.04.5 LTS、x86-64、2コア、GCC 13.3.0、CMake 3.28.3、Ninja 1.11.1、Python 3.13.18 |
+| kirimasim | 2772e55f をソースからビルド。Debug 構成、最適化なし、`KIRIMASIM_WITH_Z3=OFF`、`KIRIMASIM_WITH_DPI=OFF`。版の表示は `kirimasim 0.6.1 (commit 2772e55f5980)` |
+| 独自版 | 550c7ce。slang 1340a98f、z3-solver 5.3.3.0。CTest の `native-smoke` に合格 |
+
+| 確認したこと | 結果 |
+|---|---|
+| 手順1 `idle` | 2点とも `attempts=4`、`successes=0`、`vacuous=0`。`exit_code=0`、`end.reason=finish`、終了時刻 40 ns |
+| 手順1 `drive` | `cp_10` は `successes=1`、`cp_11` は0。他は `idle` と同じ |
+| `source` | `tb.dut.cp_10` は `[0,12,3]`、`tb.dut.cp_11` は `[0,13,3]` |
+| `design` | 2つの実行とも `2ccfb185e4faa153e1f02e0459244db8c4994e512126fb9152716fd6eed558b4`。ソースの指定順を逆にしても同じ値 |
+| `args`、`files.coverage` | コマンドラインに与えたとおりの相対パス。実行ディレクトリの記録はない |
+| 手順2 独自版、深さ2 | 2点とも `NOT_REACHED`、全体 `INCONCLUSIVE`、終了値4 |
+| 手順2 独自版、深さ3・20 | `cp_10` は `COVERED`、`sample=2`。`trace` は `en`・`hi`・`lo` の3信号で、入力と状態の区別はない。`cp_11` は `NOT_REACHED`、終了値4 |
+
+仕様 0.2 の根拠にした追加の実測です。UNR の実装ではなく、確認用の手作業のスクリプトで行いました。
+
+| 操作 | 結果 | 仕様での扱い |
+|---|---|---|
+| 独自版の到達例（`en` は 1、1、0）を元の DUT で再生。立ち上がり3回と2回 | 3回では `attempts=3`、`successes=1`。2回では `attempts=2`、`successes=0`。全サンプルで `en`・`hi`・`lo` が到達例と一致し、警告0 | BMC-02 の再生と到達時点の確認 |
+| 2つの宣言初期値を外した DUT を独自版の深さ3で探索し、再生 | 2点とも時点0で `COVERED`、全体 `COVERED`、終了値0。再生では時点0の `hi`・`lo` が `x` で成功0 | `WITNESS_NEEDS_INITIAL_STATE` |
+| テストベンチの `clk` の宣言に初期値 `1'b0` を追加 | DUT は同じでも cover の `source` が `[1,12,3]`、`[1,13,3]` に変化。`design` も変化 | IN-04 のファイル番号の扱い |
+| 2つの宣言初期値を外した DUT と元のテストベンチ | cover のファイル番号が1 | 同上 |
+| DUT に `assume property (@(posedge clk) !en)` を足し、`en=1` で立ち上がり3回 | `--fail-on-error` なしでは `exit_code=0`、`end.reason=finish` のまま `assertion_failures=3`。付けると終了値1 | IN-02 の `reports` の検査 |
+| 再生用のテストベンチで `en` を未接続にする | 警告 `-Wunconnected-input-port` が出て `diagnostics.warnings=1` | BMC-02 の入力の書き漏れの検出 |

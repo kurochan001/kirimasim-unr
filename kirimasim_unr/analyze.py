@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backends, baseline, certificates, proof, replay, screen, simcheck, unreachable
+from . import __version__, backends, baseline, certificates, design, proof, replay, screen, simcheck, unreachable
 from .backends import Backend, BackendRun, Problem
 from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
@@ -196,6 +196,17 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             shell, check_tools = _proof_tools(executables)
             tools["proof"] = {"informal": sha256_hex(shell.read_bytes()), **check_tools.hashes()}
 
+    inspection = None
+    if targets:
+        # kirimasim inspect (P8 M1): the plan against the simulated instance and the DUT alone.
+        assert simulator is not None
+        inspection = design.inspect(simulator, plan, prep.run)
+        if inspection.unsupported is not None:
+            reason, message = inspection.unsupported
+            for point in targets:
+                outcomes[point.target.id] = _outcome("UNSUPPORTED", reason, EXIT_UNDECIDED, message)
+            targets = []
+
     if executables.rerun_baseline and simulator is None:
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（基準再実行用）")
     rerun = None
@@ -220,6 +231,12 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         baseline.move_into(rerun, out.path / "evidence" / "baseline")
         analysis["baseline"] = dict(rerun.record, evidence="evidence/baseline/",
                                     message="元の実行を同じ引数と種で再実行し、design とカバレッジが一致しました")
+    if inspection is not None:
+        directory = out.path / unreachable.INSPECT_EVIDENCE
+        directory.mkdir(parents=True)
+        for name, data in inspection.files.items():
+            write_file(directory / name, data)
+        analysis["inspect"] = dict(inspection.record, evidence=unreachable.INSPECT_EVIDENCE)
     if targets:
         assert simulator is not None
         for search in searches:
@@ -231,12 +248,13 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         assert shell is not None and check_tools is not None
         main = _prove(prep, out, shell, check_tools, tools["proof"], targets, covers, outcomes, analysis)
         required_ids = {p.target.id for p in prep.points if p.target.label in plan.required}
+        confirmed = inspection is not None and inspection.parameters_confirmed
         unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids, main,
                              {p.target.id: p.target.label for p in prep.points},
-                             "reset" in plan.assumption_roles.values())
+                             "reset" in plan.assumption_roles.values(), confirmed)
         review = unreachable.candidates(outcomes, rows, out.path,
                                         unreachable.scope(plan.assumptions, plan.assumption_roles),
-                                        plan.parameter_overrides)
+                                        plan.parameter_overrides, confirmed)
 
     exit_code = combine([o["exit_code"] for o in outcomes.values()])
     documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,

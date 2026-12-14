@@ -128,6 +128,32 @@ class RealProof(ScanCase):
         simulated = review["candidates"][0]["simulation_check"]
         self.assertEqual(simulated["state"], "CONSISTENT")
         self.assertTrue(all(w["checked"] == w["edges"] and "missing" not in w for w in simulated["waves"]))
+        # kirimasim inspect: WIDTH is the DUT's own, so the parameters are confirmed beside the declaration.
+        inspected = report["analysis"]["inspect"]
+        self.assertEqual((inspected["status"], inspected["parameters"]["differences"]), ("CHECKED", []))
+        self.assertIn("WIDTH", inspected["parameters"]["names"])
+        self.assertEqual(review["candidates"][0]["parameters"], {"overrides": {}, "source": "inspect"})
+
+    def test_i05_parameter_given_in_the_testbench(self) -> None:
+        # The same WIDTH by assignment is the same model; another WIDTH changes the ports (formal.inputs).
+        tb = self.tree.path("docs/example-l1/tb_guarded_unit.sv")
+        original = tb.read_text(encoding="utf-8")
+        tb.write_text(original.replace("guarded_unit dut(", "guarded_unit #(.WIDTH(4)) dut("), encoding="utf-8")
+        code, report, review = self.l1("plan-guarded-unit-proof.json")
+        self.assertEqual(code, 0)
+        self.assertEqual(report["analysis"]["inspect"]["parameters"]["overridden"], ["WIDTH"])
+        self.assertEqual(report["analysis"]["inspect"]["parameters"]["differences"], [])
+        self.assertEqual([c["id"] for c in review["candidates"]], ["gu-guard"])
+        tb.write_text(original.replace("guarded_unit dut(", "guarded_unit #(.WIDTH(5)) dut("), encoding="utf-8")
+        for name, sources in L1_RUNS:
+            if name == "guarded_unit":
+                self.simulate(f"runs/example-l1/{name}.json", f"runs/example-l1/{name}-result.json",
+                              f"docs/example-l1/{name}.sv", f"docs/example-l1/{sources}.sv")
+        run = self.run_unr("analyze", "docs/example-l1/plan-guarded-unit-proof.json", "--out", "out/width5",
+                           "--informal", FORK, "--kirimasim", KIRIMASIM, "--proof-tools", PROOF_TOOLS)
+        self.assertEqual(run.code, 2, run.stderr)
+        self.assertIn("a の幅が 4 で、DUT は 5", run.stderr)
+        self.assertFalse(self.out("width5").exists())
 
     def test_l04_functional_mode(self) -> None:
         code, report, review = self.l1("plan-guarded-unit-functional-proof.json")

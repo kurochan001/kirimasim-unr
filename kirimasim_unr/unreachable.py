@@ -55,6 +55,8 @@ CHECKED_SCOPE = (
 # The keyword, or a parameter port list or override without it (`module m #(int W = 1)`).
 # Comments count too: a false alarm only asks for the declaration.
 PARAMETER = re.compile(r"\bparameter\b|#\s*\(")
+# Where analyze keeps the two kirimasim inspect queries (kirimasim_unr.design).
+INSPECT_EVIDENCE = "evidence/inspect/"
 BLOCKING = ("ERROR", "DISAGREEMENT", "INCONSISTENT", "MAPPING_ERROR")
 FOUR_STATE = ("FOUR_STATE_DIFFERENCE", "WITNESS_NEEDS_INITIAL_STATE")
 EXIT_ORDER = (EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED, EXIT_OK)
@@ -284,8 +286,12 @@ def apply_simulation(outcomes: dict[str, dict[str, Any]], results: dict[str, dic
 
 def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
              overrides: dict[str, int] | None, required_ids: set[str], run: ProofRun,
-             labels: dict[str, str], reset_assumed: bool) -> None:
-    """Mark each UNREACHABLE point with ``candidate`` and the missing checks (spec PR-02, P07, P13)."""
+             labels: dict[str, str], reset_assumed: bool, parameters_confirmed: bool = False) -> None:
+    """Mark each UNREACHABLE point with ``candidate`` and the missing checks (spec PR-02, P07, P13).
+
+    ``parameters_confirmed``: kirimasim inspect found the simulated instance's parameters equal to
+    the DUT's own (requirement K2), so no declaration is needed.
+    """
     blocking = _problems(outcomes)
     four_state = _four_state(outcomes)
     for point_id, outcome in outcomes.items():
@@ -303,7 +309,7 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
         if not rerun:
             reasons.append({"code": "BASELINE_NOT_RERUN",
                             "message": "--rerun-baseline で元の実行を再現していません（IN-02.5）"})
-        if PARAMETER.search(dut_text) and overrides is None:
+        if PARAMETER.search(dut_text) and overrides is None and not parameters_confirmed:
             reasons.append({"code": "PARAMETERS_UNCONFIRMED",
                             "message": "DUT にパラメーター（parameter か #(...)）があり、シミュレーションのインスタンスが"
                                        "上書きしていないことを確かめられません。計画の formal.parameter_overrides に {} と"
@@ -336,7 +342,8 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
 
 
 def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], out_path: Any,
-               scope_record: dict[str, Any], overrides: dict[str, int] | None) -> list[dict[str, Any]]:
+               scope_record: dict[str, Any], overrides: dict[str, int] | None,
+               parameters_confirmed: bool = False) -> list[dict[str, Any]]:
     """The review candidates in plan order (spec PR-02)."""
     result = []
     for row in rows:
@@ -347,8 +354,10 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
         base = proof["evidence"]
         names = ["prove.tcl", "stdout.txt", "probe.json"] + ([proof["summary"]] if "summary" in proof else []) \
             + list(proof.get("files", [])) + ([proof["check_dir"] + "check.json"] if "check_dir" in proof else [])
-        evidence = [{"path": base + name, "sha256": sha256_hex((out_path / (base + name)).read_bytes())}
-                    for name in names]
+        paths = [base + name for name in names]
+        if parameters_confirmed:
+            paths += [f"{INSPECT_EVIDENCE}{name}.json" for name in ("simulation", "dut")]
+        evidence = [{"path": path, "sha256": sha256_hex((out_path / path).read_bytes())} for path in paths]
         result.append({
             "id": row["id"],
             "kind": row["kind"],
@@ -361,7 +370,9 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "checked_scope": CHECKED_SCOPE,
             "scope": scope_record,
             "helpers": [],
-            "parameters": {"overrides": overrides, "source": "plan" if overrides is not None else "none_in_dut"},
+            "parameters": {"overrides": overrides,
+                           "source": ("inspect" if parameters_confirmed else
+                                      "plan" if overrides is not None else "none_in_dut")},
             "engine": proof.get("engine"),
             "evidence_kind": proof.get("evidence_kind"),
             "without_environment": proof.get("without_environment"),

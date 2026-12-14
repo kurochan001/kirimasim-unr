@@ -105,13 +105,31 @@ class Proven(ProofCase):
         self.assertEqual(docs["review"]["candidates"], [])
 
     def test_p13_parameters_not_declared(self) -> None:
+        # Without kirimasim inspect (before P8 M1), only the plan's declaration confirms the parameters.
         self.change_dut("// a parameter would need a declaration\n")
+        self.sim_scenario(inspect_exit=2)
         docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
         self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["PARAMETERS_UNCONFIRMED"])
         self.set_formal(parameter_overrides={})
         docs = self.assert_proved(self.analyze("--rerun-baseline", out="declared"), 0, "declared")
         self.assertEqual([c["id"] for c in docs["review"]["candidates"]], ["state_11"])
         self.assertEqual(docs["review"]["candidates"][0]["parameters"], {"overrides": {}, "source": "plan"})
+
+    def test_p13_parameters_confirmed_by_inspect(self) -> None:
+        # kirimasim inspect finds the instance's parameters equal to the DUT's own (requirement K2).
+        self.change_dut("// a parameter would need a declaration\n")
+        width = [{"name": "W", "kind": "value", "local": False, "override": "none", "constType": "integral",
+                  "value": {"bin": "01", "dec": "1"}}]
+        self.sim_scenario(inspect_parameters={"simulation": width, "dut": width})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["parameters"], {"overrides": None, "source": "inspect"})
+        self.assertIn("evidence/inspect/simulation.json", [e["path"] for e in candidate["evidence"]])
+        # The same value given by assignment is still the DUT's own model.
+        assigned = [dict(width[0], override="assignment")]
+        self.sim_scenario(inspect_parameters={"simulation": assigned, "dut": width})
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="assigned"), 0, "assigned")
+        self.assertEqual([c["id"] for c in docs["review"]["candidates"]], ["state_11"])
 
 
 class NotProven(ProofCase):

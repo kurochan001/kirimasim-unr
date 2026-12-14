@@ -89,13 +89,15 @@ export NATIVE=/path/to/kirimasim-formal-native/build/kirimasim-formal-native
 python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
+検証器を起動する前に、再生用の kirimasim の `inspect`（P8 M1、7576f3bf 以降）で、`simulation.instance` の定義が `formal.top` であること、`formal.clock` と `formal.inputs` が DUT の入力ポートと名前・幅まで合うこと、パラメーターの値が DUT 単独で展開したときと同じことを確かめます。合わなければ終了2で何も書きません。照会の出力は `evidence/inspect/` に残ります。`inspect` のない kirimasim では照合を飛ばして続けます。
+
 `--rerun-baseline` を付けると、元のシミュレーションを記録した引数と種で再実行し、`design` とカバレッジが一致することを確かめてから解析します。一致しなければ終了2で何も書きません。例題の深さ3では、`state_10` が両方の到達例でサンプル2に `REACHABLE`、`state_11` が `INCONCLUSIVE`（独自版は深さ3まで探して未達、フォークは未決着）で、終了値は4です。
 
 多ビットの入力と状態、初回リセットの仮定を持つ回路は、フォーク単独で扱えます（U1c）。リセットのある回路では、再生の時点0のレジスターは X ですが、時点1以降の値と到達時点がすべて到達例と合えば `REACHABLE` にし、X だった信号を証拠に記録します。教材の2回路を使った手順と結果は[例題 L1](docs/example-l1/README.md) にあります。
 
 2つの検証器の答えは点ごとにまとめます。どちらかの到達例を再生できれば `REACHABLE` です。もう一方が同じ深さの探索を終えて「届かない」と報告していれば `DISAGREEMENT`（終了3）にします。もう一方の時間切れや壊れた出力は判定を変えず、`notices` に残して終了値を上げます。仮定の矛盾（`INCONSISTENT`）はどちらか一方でも優先します。
 
-出力先には `scan` と同じ4つの JSON に加えて、`evidence/` に証拠を残します。検証器の1回の実行は `evidence/<search_key>/`（検証器の出力一式、標準出力・標準エラー、`invocation.json`）、点ごとの検査は `evidence/<run_key>/<検証器>/`（`check.json` と、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形）、基準再実行は `evidence/baseline/` です。`manifest.json` はすべてのファイルのハッシュを持ちます。証拠には波形とログが含まれるので、コミットしないでください。
+出力先には `scan` と同じ4つの JSON に加えて、`evidence/` に証拠を残します。検証器の1回の実行は `evidence/<search_key>/`（検証器の出力一式、標準出力・標準エラー、`invocation.json`）、点ごとの検査は `evidence/<run_key>/<検証器>/`（`check.json` と、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形）、基準再実行は `evidence/baseline/`、`kirimasim inspect` の照会は `evidence/inspect/` です。`manifest.json` はすべてのファイルのハッシュを持ちます。証拠には波形とログが含まれるので、コミットしないでください。
 
 | 終了値 | `analyze` での意味 |
 | --- | --- |

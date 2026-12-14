@@ -70,6 +70,7 @@ class RealAnalyze(ScanCase):
         report = verdicts[""]
         self.assertEqual(report["results"][0]["backends"]["informal"]["sample"], 2)
         self.assertEqual(report["analysis"]["baseline"]["differences"], [])
+        self.assertEqual(report["analysis"]["inspect"]["status"], "CHECKED")
 
     def variant(self, name: str, edges: int, en: str, **formal) -> tuple[int, dict]:
         directory = Path("variants") / name

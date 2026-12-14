@@ -101,12 +101,16 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 
 偽のシェルは、実際の L0 と同じ形の AIGER も書きます。ビットレベルのモデルは入力 `clk`・`en`（と自由な入力）、保持するだけのラッチ `hi`・`lo`、制約 `!en` で、到達不能の証明書は `hi & lo` を bad に持ちます（`cert_bad` で `hi` か `lo` だけにできます）。偽の検査器は、ファイルの末尾のコメントの `label=<cover>` で答えを決めます。偽の kirimasim は、基準再実行で `--wave` を受けると、例題の4クロックの波形を書きます（`baseline_flip` で値を変えられます）。`test_invariant.py` は、手で書いた AIGER と VCD で、不変条件の表示（AND・OR・否定、多ビットの状態、証明書だけのラッチ、2進形式、壊れたファイル、大きな回路の切り詰め）と、波形への照らし合わせ（立ち上がりの数え方、上位ビットから並ぶ値、X、昇順の範囲・欠けた名前・幅の違い、仮定の外、波形やクロックがない場合）を確かめます。
 
-`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で7件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
+`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。テストベンチで `WIDTH` を与える I05 も、実際の `kirimasim inspect` で確かめます。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf と main の 93613a0b、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で8件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
 
 ```bash
 tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ
 FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/proof-tools ./check.sh
 ```
+
+## 計画と設計の照合の試験
+
+`test_inspect.py` は、偽の kirimasim の `inspect` で、受け入れ試験 I01〜I05（`analyze` が `kirimasim inspect` で計画をインスタンスと DUT 単独の展開に照らすこと）を確かめます。偽の kirimasim はソースの ANSI のポート宣言から照会の出力を作り、`FAKE_KIRIMASIM` の `inspect_exit`、`inspect_definition`、`inspect_file`、`inspect_ports`、`inspect_parameters` で1か所ずつ変えられます。照会は `FAKE_KIRIMASIM_LOG` に `-inspect` を付けたファイルに記録します。B13 と P13 の一部は、`inspect_exit` で照会を止めて、照会できない本体での振る舞いを確かめます。
 
 ## U3 の入口の試験
 
@@ -130,7 +134,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 |---|---|
 | [fakes/fake_fork.py](fakes/fake_fork.py) | 例題について実際のフォークと同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（到達例は[固定の VCD](fixtures/u1/fsm.cp_10.vcd)）、`cp_11` は `INCONCLUSIVE`、終了4です。環境変数 `FAKE_FORK` の JSON で、報告・到達例・終了値などを1か所ずつ壊せます |
 | [fakes/fake_native.py](fakes/fake_native.py) | 例題について実際の独自版と同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（`trace` の `en` は 1、1、0）、`cp_11` は `NOT_REACHED`、終了4です。深さ2では2点とも `NOT_REACHED` です。範囲外の入力は、実物と同じく出力先を作らずに終了2にできます。`FAKE_NATIVE` の JSON で報告などを壊せます |
-| [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`FAKE_KIRIMASIM` の JSON で成功数や警告などを変えられます |
+| [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`inspect` では、ソースの ANSI のポート宣言から `kirimasim.introspect/1` を書きます。`FAKE_KIRIMASIM` の JSON で成功数や警告、照会の答えなどを変えられます |
 
 どちらも起動のたびに引数を記録するので、試験は起動の回数と引数も確かめます。
 

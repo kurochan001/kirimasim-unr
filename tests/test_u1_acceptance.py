@@ -271,21 +271,29 @@ class B12FreeInitialState(AnalyzeCase):
 
 
 class B13FormalInputs(AnalyzeCase):
-    def test_input_left_out(self) -> None:
-        self.set_formal(depth=3, inputs=[])
-        docs = self.assert_analyzed(self.analyze(), 2)
+    """kirimasim inspect (P8 M1) finds a wrong formal.inputs before any search (exit 2, nothing written).
+
+    Without inspect (a kirimasim before P8 M1), the witness and the replay still find it, point by point.
+    """
+
+    def check(self, inputs: list[dict], needle: str) -> None:
+        self.set_formal(depth=3, inputs=inputs)
+        self.assert_rejected(self.analyze(), 2, "formal.inputs", needle, out="analyze")
+        self.assertEqual(self.launches(self.fork_log), [])
+        self.sim_scenario(inspect_exit=2)
+        docs = self.assert_analyzed(self.analyze(out="without-inspect"), 2, "without-inspect")
         self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+        self.assertEqual(docs["report"]["analysis"]["inspect"]["status"], "UNAVAILABLE")
+
+    def test_input_left_out(self) -> None:
+        self.check([], "en がない")
 
     def test_input_that_does_not_exist(self) -> None:
-        self.set_formal(depth=3, inputs=[{"name": "en", "width": 1}, {"name": "go", "width": 1}])
-        docs = self.assert_analyzed(self.analyze(), 2)
-        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+        self.check([{"name": "en", "width": 1}, {"name": "go", "width": 1}], "go は DUT の入力ではない")
 
     def test_width_two(self) -> None:
-        # Multi-bit inputs are allowed from U1c; a width that differs from the witness is a plan error.
-        self.set_formal(depth=3, inputs=[{"name": "en", "width": 2}])
-        docs = self.assert_analyzed(self.analyze(), 2)
-        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+        # Multi-bit inputs are allowed from U1c; a width that differs from the DUT is a plan error.
+        self.check([{"name": "en", "width": 2}], "en の幅が 2 で、DUT は 1")
 
     def test_width_zero(self) -> None:
         self.set_formal(depth=3, inputs=[{"name": "en", "width": 0}])
@@ -518,14 +526,11 @@ class BothCheckers(AnalyzeCase):
                          {"informal": "WITNESS_MISSING", "native": "REPLAY_MISMATCH"})
 
     def test_b13_input_left_out(self) -> None:
-        self.set_formal(depth=3, inputs=[])
-        docs = self.assert_analyzed(self.analyze(), 2)
-        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+        B13FormalInputs.check(self, [], "en がない")  # type: ignore[arg-type]
 
     def test_b13_input_that_does_not_exist(self) -> None:
-        self.set_formal(depth=3, inputs=[{"name": "en", "width": 1}, {"name": "go", "width": 1}])
-        docs = self.assert_analyzed(self.analyze(), 2)
-        self.assertEqual(self.verdicts(docs)["state_10"], ("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH"))
+        B13FormalInputs.check(self, [{"name": "en", "width": 1}, {"name": "go", "width": 1}],  # type: ignore[arg-type]
+                              "go は DUT の入力ではない")
 
     def test_b14_reach_time(self) -> None:
         self.set_formal(depth=3)

@@ -108,6 +108,7 @@ class SimulationRun:
     directory: Path | None = None
     code_kinds: tuple[str, ...] = ()  # --code-coverage, in the order given; empty without it.
     code_scopes: tuple[str, ...] = ()  # Every --coverage-scope; empty for the whole design.
+    sources: tuple[str, ...] = ()  # The source arguments as recorded, in order.
 
 
 def check_result(plan: Plan, result: InputFile) -> SimulationRun:
@@ -194,6 +195,7 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
         directory=cwd,
         code_kinds=tuple(options["code-coverage"].split(",")) if "code-coverage" in options else (),
         code_scopes=tuple(scopes),
+        sources=tuple(sources),
     )
 
 

@@ -57,13 +57,13 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.backends` | `informal`、`native` の重複のない非空リスト。選択した方式の未実行や欠落を成功扱いしない |
 | `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
 | `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
-| `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があれば候補を出さない（PR-02） |
+| `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があり、`kirimasim inspect` でも値の一致を確かめられなければ候補を出さない（PR-02、BMC-01 の照合）。`{}` と申告して `inspect` で値が違えば終了2 |
 | `proof` | U2b。省略可能な節。`routes`（U2b は `["certificate"]` だけ。`induction` は独自版の N2 まで拒否）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
 | `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。U3 のコードの点（`kind` が `line`、`branch`、`toggle`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
 
-`formal.inputs` を計画に書く理由は2つあります。検証器の到達例からは入力と状態を区別できません。独自版の `trace` は信号名と値の対応だけで、フォークの VCD は共通試験でも設計ごとに手書きした信号表で読んでいます。本体の設計照会（P8 の `kirimasim inspect`）は提案中で使えません。P8 M1 が使えるようになったら、計画の値を照会結果と照合します。DUT インスタンスのパラメーター上書きも同じ理由で現在は機械的に確認できません。確認方法（P8 M1 の照会、検証器の報告、計画での申告のいずれか）は U2a で決め、決まるまで除外候補を出しません（PR-02）。
+`formal.inputs` を計画に書く理由は2つあります。検証器の到達例からは入力と状態を区別できません。独自版の `trace` は信号名と値の対応だけで、フォークの VCD は共通試験でも設計ごとに手書きした信号表で読んでいます。本体の設計照会（P8 の `kirimasim inspect`）は計画を書いた時点では提案中でした。P8 M1 が入った本体（2026年12月13日に承認。7576f3bf 以降）では、`analyze` が計画の値を照会結果と照合します（BMC-01 の「計画と設計の照合」）。DUT インスタンスのパラメーター上書きも、照会で値を比べて確かめます。照会できない本体では、計画での申告（`formal.parameter_overrides`）だけを根拠にし、申告がなければ除外候補を出しません（PR-02）。
 
 ### IN-02　シミュレーションの成立確認
 
@@ -178,6 +178,19 @@ U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力�
 4. `kirimasim-formal/1` の `backend`、`top`、`depth`、`assumptions`、全体の状態と終了値の対応を[共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/606d314e9ff8b2c6c7efff9ff8da571b50715e07/docs/spec.ja.md)に従って検査します。`properties` は順序に依存せず、種類と ID で1対1に照合します。選択対象外も含めた DUT のプロパティ一覧と突き合わせて欠落・重複を検出します。
 5. 全体が `INCONCLUSIVE` でも、個別の `COVERED` を捨てません。assert の `FAILED` は独立した設計上の所見として記録します。一致する cover の証拠を別に検査し、assert による失敗を到達不能の根拠に使いません。
 
+#### 計画と設計の照合（P8 M1、2026年12月14日）
+
+`analyze` は、検証器にかける未達の点があるとき、起動の前に再生用の kirimasim の `inspect`（P8 M1、`kirimasim.introspect/1`）で2つの照会をします。1つは元の実行の `--top` とソース列で `simulation.instance` を、もう1つは `formal.source` だけを `formal.top` をトップにして展開した DUT（検証器と再生が見るもの）です。照会の出力は `evidence/inspect/` に、結果は `report.json` の `analysis.inspect` に残します。
+
+| 照らすこと | 合わないとき |
+|---|---|
+| インスタンスが `module` で、定義が `formal.top`、定義のファイルが `formal.source` | 計画の不備、終了2で何も書かない |
+| `formal.clock` が1ビットの入力ポート。他の入力ポートの名前と幅が `formal.inputs` と同じ（D1） | 同上 |
+| UNR が駆動できないポート（inout、ref、interface、名前のないポート）がない | 未達の点をすべて `UNSUPPORTED`（`PORT_NOT_SUPPORTED`）にし、検証器を起動しない |
+| すべてのパラメーターの種類・型・値が、インスタンスと DUT 単独で同じ（K2。代入で同じ値を与えた場合も同じとみなす） | `formal.parameter_overrides: {}` と申告していれば終了2。申告がなければ未達の点をすべて `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）。一致すれば申告がなくても `PARAMETERS_UNCONFIRMED` で候補を止めず、候補の `parameters.source` を `inspect` にして照会の出力を根拠に加える |
+
+`inspect` のない本体（P8 M1 より前）や、照会が失敗・時間切れ（120秒）・読めない出力のときは、状態を `UNAVAILABLE` にして照合せずに続けます。そのときは到達例の再生が入力の食い違いを `MAPPING_ERROR`（`FORMAL_INPUTS_MISMATCH`）で見つけ、パラメーターは計画の申告だけを根拠にします。照会できないことで判定が緩むことはありません。照会は根拠を足すか、合わない計画を止めるだけです。
+
 現行の2つの CLI には、UNR の計画からは変えられない制約があります。固定版のソースで確認した内容です。解消は検証器側への要求として[開発の優先順位](development-priorities.ja.md#他リポジトリへの要求)に載せます。
 
 | 制約 | フォーク（追加 CLI） | 独自版 | UNR の扱い |
@@ -270,7 +283,7 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 
 - シミュレーション時の設計、インスタンス、パラメーター、リセット、仮定、目標、観測時点の対応を確認します。フォーマルの2値モデルが対象の4値動作を取りこぼす場合、除外候補を出しません。過去のファイルと RTL の同一性が不明なら、記録付きで再実行します。
 - 証明が正しくても仕様上は到達すべき分岐なら RTL の不具合候補です。到達不能の理由を設計仕様、構成固定、環境制約、防御用の経路、RTL 不具合、検証条件不備、要調査に分類してレビューします。2値の証明は、故障や X の伝搬でだけ通る経路を対象にしません。防御用の経路は、除外の前に故障注入で確かめる必要がないかを判断します。
-- `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（同じ実行のどこかに `ERROR`・`DISAGREEMENT`・`INCONSISTENT`・`MAPPING_ERROR` の判定か、終了値を上げた通知がある `RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、DUT に `parameter` の語か `#(` があって上書きなしの申告がない `PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`、下の `FOUR_STATE_GAP` と `UNINITIALIZED_STATE`）、判定は `UNREACHABLE` のまま残します。
+- `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（同じ実行のどこかに `ERROR`・`DISAGREEMENT`・`INCONSISTENT`・`MAPPING_ERROR` の判定か、終了値を上げた通知がある `RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、DUT に `parameter` の語か `#(` があって、上書きなしの申告も `kirimasim inspect` による値の一致もない `PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`、下の `FOUR_STATE_GAP` と `UNINITIALIZED_STATE`）、判定は `UNREACHABLE` のまま残します。
 - U2b は、2値の証明が4値の動作を取りこぼすおそれを次の3つで機械的に見ます。点のモデル（Btor2）に DUT のポート（`formal.clock` と `formal.inputs`）でない自由な入力があるとき（InFormal は X・Z のリテラルを `informal_x_N`、未接続の信号を `<名前>_undriven` という自由な入力に置き換えます）と、同じ実行の他の点の再生が `FOUR_STATE_DIFFERENCE` か `WITNESS_NEEDS_INITIAL_STATE` を見つけたときは `FOUR_STATE_GAP`。モデルに初期値（`init`）のない状態があり、`reset` の役割の仮定がないときは `UNINITIALIZED_STATE`。初期値のない状態の一覧は、候補の `uninitialized_states` にも書き、レビューで確かめます。どれも、`idle` では未達で `+drive` では4値のシミュレーションが到達する cover を、シェルが到達不能と証明する例（`tests/fixtures/u2b`）で確かめました。リセットの仮定があっても、リセットされないレジスタを通る X の伝搬は機械的には見ていません。
 - U2b は、検査器が認めた不変条件を、シミュレーションがたどった状態に照らします。基準再実行（`--rerun-baseline`）に `--wave` と `--wave-scope=<simulation.instance>` を足して DUT の波形を取り、その波形と、到達例の再生の波形の、クロックの各立ち上がりの直前の値で、モデルの制約と証明書の bad を3値（0、1、X）で評価します。名前は Btor2 の名前と InFormal のビット展開の順序で当て、波形にない名前・幅の違う名前・昇順の範囲は X にします。制約がすべて1のまま bad が1になれば、4値のシミュレーションが証明の到達不能な状態を通ったので、InFormal のモデルと kirimasim の DUT の読み方か、ビットへの名前の当て方が違います。その点は `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`、終了値3）です。bad か制約が X なら `FOUR_STATE_GAP` で候補を出しません。制約が0になったクロックから後は、仮定の外なので照らしません。結果は点の `proof.simulation` と候補の `simulation_check` に残します。照らせるのは試験が実際に通った状態だけで、到達不能を示す根拠にはなりません（`idle` だけの試験は、X でだけ通る経路を通りません）。2026年12月14日に、L0・L1 の到達不能の点はすべての波形で破れず、ビットの順序をわざと逆にすると L1 の `gu_guard` は5つのクロックで破れました。
 - U2b の候補の `invariant` は、確かめた不変条件の証明書の bad（不変条件の否定）と制約を、RTL の名前で書いたレビュー用の表示です（例題 L0 の `cp_11` は `lo & hi`、L1 の `gu_guard` は IC3 が見つけた補助不変条件）。ビットレベルのモデルに記号表がないので、Btor2 の input・state の順で各ビットは下位から、という InFormal のビット展開の順序を信頼して名前を付けます。判定には使わず、読めない証明書では `null` です。フォークが記号表を書けば（要求 F7）、順序を信頼しなくて済みます。
@@ -326,6 +339,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | BMC-01 に「計画と設計の照合」を追加。`analyze` が `kirimasim inspect`（P8 M1）でインスタンスの定義、クロック、`formal.inputs` の名前と幅、パラメーターの値を照らす（D1、K2）。IN-01 と PR-02 のパラメーターの確認に照会の結果を加える |
 | 0.2 追記 | 2026年12月14日 | U3 の入口を実装。IN-01 のコードの点（`line`、`branch`、`toggle`、`ordinal`、`arm`）、IN-02 の `--code-coverage`・`--coverage-scope` と `code` の欄の検査、IN-03 の分類（`UNMEASURED`、`analyze` の `NO_FORMAL_TARGET`）、IN-04 の照合（`ARM_MISMATCH`）とキー、OUT-01 の計画外の件数 `code`・`code_unmeasured`。基準再実行は `code` も比べる。第7節に D6 の決定を記録 |
 | 0.2 追記 | 2026年12月14日 | U2b で、確かめた不変条件を基準再実行と再生の波形に照らす検査を追加（PR-02。破れたら `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）、X なら `FOUR_STATE_GAP`） |
 | 0.2 追記 | 2026年12月14日 | U2b の候補に、確かめた不変条件を RTL の名前で書いた `invariant` を追加（PR-02。判定には使わない） |

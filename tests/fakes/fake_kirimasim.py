@@ -10,6 +10,9 @@ Two uses, told apart by --top:
 - Baseline re-run (any other top): copies the fixed L0 coverage for +idle
   or +drive. The design value changes when the sources differ from the
   repository's example, as a real design hash would.
+- ``inspect`` (P8 M1): reads the ANSI port lists of the modules in the
+  sources and writes ``kirimasim.introspect/1`` for the selected instance:
+  the module that is not the top, or the top itself.
 
 The environment variable FAKE_KIRIMASIM names a JSON file of changes that
 the tests use to break one thing at a time (see ``SCENARIO``). Every call
@@ -41,6 +44,11 @@ SCENARIO = {
     "sleep": 0,
     "baseline_successes_delta": 0,  # baseline: added to the first directive's successes
     "baseline_flip": [],     # baseline with --wave: [{"sample": t, "signal": "hi", "value": "1"}]
+    "inspect_exit": 0,       # inspect: a non-zero exit, as a kirimasim without the subcommand
+    "inspect_definition": None,  # inspect of the simulated instance: another definition
+    "inspect_file": None,    # inspect of the simulated instance: another definition file
+    "inspect_ports": None,   # inspect of the simulated instance: these ports instead
+    "inspect_parameters": {},  # "simulation" or "dut" -> the parameters of that query
 }
 
 
@@ -232,15 +240,65 @@ def write_wave(path: str, top: str, samples: list[dict], after: dict, ports: lis
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+PORT = re.compile(r"(input|output|inout)?\s*(?:logic|wire|reg)?\s*(?:\[(\d+):(\d+)\])?\s*(\w+)\s*$")
+
+
+def ports_of(header: str) -> list[dict]:
+    ports, direction, width = [], "input", 1
+    for index, item in enumerate(part.strip() for part in header.split(",")):
+        match = PORT.match(item)
+        if not match:
+            raise SystemExit(f"fake inspect: cannot read the port {item!r}")
+        if match.group(1):
+            direction = match.group(1)
+            width = int(match.group(2)) - int(match.group(3)) + 1 if match.group(2) else 1
+        ports.append({"index": index, "kind": "data", "name": match.group(4), "direction": direction,
+                      "size": width, "vector": width > 1,
+                      "type": {"text": "logic", "size": width, "signed": False, "fourState": True,
+                               "packed": [], "unpacked": []}})
+    return ports
+
+
+def inspect(argv: list[str], data: dict) -> int:
+    if data["inspect_exit"]:
+        sys.stderr.write("kirimasim: error: no such file: inspect\n")
+        return data["inspect_exit"]
+    options, sources, _ = parse(argv[1:])
+    top, path = options["top"], options["instance"]
+    modules = {}
+    for source in sources:
+        text = Path(source).read_text(encoding="utf-8")
+        for match in re.finditer(r"module\s+(\w+)\s*(?:\((.*?)\))?\s*;", text, re.S):
+            modules[match.group(1)] = (source, ports_of(match.group(2)) if match.group(2) else [])
+    query = "dut" if path == top else "simulation"
+    name = top if query == "dut" else next(m for m in modules if m != top)
+    source, ports = modules[name]
+    instance = {"path": path, "definition": name, "kind": "module", "location": {"file": source, "line": 1},
+                "library": "work", "ports": ports, "parameters": data["inspect_parameters"].get(query, [])}
+    if query == "simulation":
+        instance["definition"] = data["inspect_definition"] or name
+        instance["location"]["file"] = data["inspect_file"] or source
+        if data["inspect_ports"] is not None:
+            instance["ports"] = data["inspect_ports"]
+    sys.stdout.write(json.dumps({"schema": "kirimasim.introspect/1",
+                                 "tool": {"name": "kirimasim", "version": "0.6.1", "slang": "1340a98f"},
+                                 "instances": [instance]}))
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     log = os.environ.get("FAKE_KIRIMASIM_LOG")
+    if log and argv[:1] == ["inspect"]:
+        log += "-inspect"  # Queries apart from the simulations, which the tests count.
     if log:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
     data = scenario()
     if data["sleep"]:
         time.sleep(data["sleep"])
+    if argv[:1] == ["inspect"]:
+        return inspect(argv, data)
     options, sources, plusargs = parse(argv)
     if options.get("top") in REPLAY_TOPS:
         return replay(argv, options, sources, data)

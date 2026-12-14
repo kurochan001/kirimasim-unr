@@ -89,13 +89,15 @@ export NATIVE=/path/to/kirimasim-formal-native/build/kirimasim-formal-native
 python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
+Before any checker starts, `inspect` of the replay kirimasim (P8 M1, 7576f3bf and later) checks that `simulation.instance` is an instance of `formal.top`, that `formal.clock` and `formal.inputs` match the DUT's input ports by name and width, and that the parameters have the values the DUT has when elaborated alone. If not, the command exits with code 2 and writes nothing. The queries are kept in `evidence/inspect/`. With a kirimasim that has no `inspect`, the check is skipped.
+
 With `--rerun-baseline`, the original simulation runs again with its recorded arguments and seed, and the analysis starts only if the design and the coverage match; otherwise the command exits with code 2 and writes nothing. For the example at depth 3, `state_10` is `REACHABLE` at sample 2 with both witnesses, and `state_11` is `INCONCLUSIVE` (the native checker searched to depth 3 without a hit; the fork is undecided), so the exit code is 4.
 
 Circuits with multi-bit inputs and state and an initial reset assumption work with the fork alone (U1c). In a circuit with a reset, the registers are X at sample 0 of the replay; if every later value and the reach time match the witness, the point is still `REACHABLE`, and the signals that were X are recorded in the evidence. [Example L1](docs/example-l1/README.md) runs the two circuits of the handbook.
 
 The answers of the two checkers are combined per point. A witness that replays makes the point `REACHABLE`. If the other checker finished the search at the same depth and reported no hit, the point is `DISAGREEMENT` (exit code 3). A timeout or broken output of the other checker does not change the verdict; it is listed in `notices` and raises the exit code. Contradicting assumptions (`INCONSISTENT`) from either checker come first.
 
-Besides the four JSON files of `scan`, the output directory keeps the evidence under `evidence/`: one checker run in `evidence/<search_key>/` (everything the checker wrote, its standard output and error, and `invocation.json`), the checks of one point by one checker in `evidence/<run_key>/<checker>/` (`check.json` and, for each replay, the DUT, testbench, result, coverage and waveform), and the baseline re-run in `evidence/baseline/`. `manifest.json` holds the hash of every file. The evidence includes waveforms and logs: do not commit it.
+Besides the four JSON files of `scan`, the output directory keeps the evidence under `evidence/`: one checker run in `evidence/<search_key>/` (everything the checker wrote, its standard output and error, and `invocation.json`), the checks of one point by one checker in `evidence/<run_key>/<checker>/` (`check.json` and, for each replay, the DUT, testbench, result, coverage and waveform), the baseline re-run in `evidence/baseline/`, and the `kirimasim inspect` queries in `evidence/inspect/`. `manifest.json` holds the hash of every file. The evidence includes waveforms and logs: do not commit it.
 
 | Exit code | Meaning for `analyze` |
 | --- | --- |

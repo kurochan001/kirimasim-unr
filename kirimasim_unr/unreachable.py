@@ -43,7 +43,7 @@ from .coverage import HIT, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
 from .jsonutil import sha256_hex
 from .proof import NONE, ProofRun
-from .simcheck import UNDETERMINED, VIOLATED
+from .simcheck import UNDETERMINED, VIOLATED, X_AT_END
 
 ROUTE = "certificate"
 CHECKED_SCOPE = (
@@ -349,6 +349,14 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
                             "message": f"初期値のない状態 {', '.join(uninitialized)} があり、reset の役割の仮定が"
                                        "ありません。4値のシミュレーションでは X から始まり、2値の証明が"
                                        "取りこぼす動作があり得ます（仕様 PR-02）"})
+        at_end = (outcome.get("proof") or {}).get("states_at_end") or {}
+        if uninitialized and reset_assumed and at_end.get("state") == X_AT_END:
+            names = [*at_end["x"], *(f"{n}（波形にない）" for n in at_end["missing"])]
+            reasons.append({"code": "UNINITIALIZED_STATE",
+                            "message": f"初期値のない状態 {', '.join(names)} が、基準再実行の最後のクロック"
+                                       f"（{at_end['wave']} の時刻 {at_end['edge']}）でも X・Z のままです。"
+                                       "リセットも試験もこの状態を決めていないので、X の伝搬を2値の証明が"
+                                       "取りこぼす動作があり得ます（仕様 PR-02）"})
         outcome["candidate"] = not reasons
         if reasons:
             outcome["withheld"] = reasons
@@ -392,6 +400,8 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "without_each": proof.get("without_each"),
             # For the review: these start as X in the four-valued simulation (spec PR-02).
             "uninitialized_states": proof.get("uninitialized_states", []),
+            # Those states just before the last clock of the baseline (none of them X, or no candidate).
+            "states_at_end": proof.get("states_at_end"),
             # The invariant read back to RTL names; trusts InFormal's bit order (request F7).
             "invariant": proof.get("invariant"),
             # The invariant at every clock of the simulated states (spec PR-02); NOT_RUN without waveforms.

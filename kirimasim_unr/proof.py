@@ -68,6 +68,7 @@ class ShellProperty:
     model: str | None = None          # prop_N.btor2, the name of the model in work/.
     free_inputs: list[str] = field(default_factory=list)     # Model inputs that are not DUT ports.
     uninitialized: list[str] = field(default_factory=list)   # Model states without an initial value.
+    widths: dict[str, int] = field(default_factory=dict)      # Width of each model state, by Btor2 name.
     invariant: dict[str, Any] | None = None  # The checked invariant over RTL names, for the review only.
     certificate: invariant.Certificate | None = field(default=None, repr=False)  # Read back, not recorded.
 
@@ -313,6 +314,7 @@ def _read_certificates(result: ProofRun, top: str, enabled: list[str], ports: se
         prop.model = model_name
         prop.free_inputs = sorted(name for name, _ in model.inputs if name not in ports)
         prop.uninitialized = sorted(model.uninitialized)
+        prop.widths = dict(model.states)
         prop.engine = prop.engine or (summary.get("engine") if type(summary.get("engine")) is str else None)
         prop.evidence_kind = summary.get("evidence") if type(summary.get("evidence")) is str else None
         if summary.get("file") is None:

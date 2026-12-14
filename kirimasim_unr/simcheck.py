@@ -33,6 +33,7 @@ CONSISTENT = "CONSISTENT"
 VIOLATED = "VIOLATED"
 UNDETERMINED = "UNDETERMINED"
 NOT_RUN = "NOT_RUN"
+X_AT_END = "X_AT_END"
 LISTED = 5  # Frames listed per wave and kind; the counts cover all of them.
 
 
@@ -221,6 +222,31 @@ def check(certificate: Certificate, waves: list[Wave], clock: str) -> dict[str, 
     return {"state": state, "waves": records}
 
 
+def states_at_end(wave: Wave | None, clock: str, states: list[str], widths: dict[str, int],
+                  top: str) -> dict[str, Any]:
+    """The model states without an initial value, just before the last rising edge of the test (spec PR-02).
+
+    With a reset assumption, the two-valued model leaves a state free until the reset assigns it, and
+    the four-valued simulation leaves it X. A state still X (or Z, or not in the waveform) when the
+    test ends was not set by the reset or the test, so X can travel through it where the proof
+    cannot follow (X_AT_END).
+    """
+    if wave is None:
+        return {"state": NOT_RUN, "detail": "基準再実行の波形がありません"}
+    clock_vars = [v for v in wave.dump.scope_vars(wave.scope) if v.name == clock and v.width == 1]
+    edges = _edges(wave.dump, clock_vars[0].code) if clock_vars else []
+    if not edges:
+        return {"state": NOT_RUN, "wave": wave.path, "detail": "クロックの立ち上がりがありません"}
+    short = {name: name[len(top) + 1:] if name.startswith(top + ".") else name for name in states}
+    reader = _Reader(wave, {short[n]: widths.get(n, 0) for n in states})
+    unknown = [n for n in states
+               if reader.var(short[n]) is not None
+               and any(reader.bit(short[n], bit, edges[-1]) == "x" for bit in range(widths.get(n, 0)))]
+    missing = sorted(n for n in states if short[n] in reader.missing)
+    return {"state": X_AT_END if unknown or missing else CONSISTENT, "wave": wave.path, "edge": edges[-1],
+            "x": unknown, "missing": missing}
+
+
 def load_wave(root: Path, relative: str, scope: tuple[str, ...]) -> Wave | None:
     """A waveform of the output, or None when it is missing or unreadable."""
     try:
@@ -230,4 +256,5 @@ def load_wave(root: Path, relative: str, scope: tuple[str, ...]) -> Wave | None:
     return Wave(relative, dump, scope)
 
 
-__all__ = ["CONSISTENT", "NOT_RUN", "UNDETERMINED", "VIOLATED", "Wave", "check", "check_wave", "load_wave"]
+__all__ = ["CONSISTENT", "NOT_RUN", "UNDETERMINED", "VIOLATED", "X_AT_END", "Wave", "check", "check_wave",
+           "load_wave", "states_at_end"]

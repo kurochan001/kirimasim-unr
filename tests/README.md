@@ -93,7 +93,7 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 | `ModelIdentity`（7件） | P10 | 別の cover・DUT にない名前の `bad`、別の制約、数の合わないビットレベルのモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違いは `ERROR` |
 | `ShellFailures`（4件） | — | シェルの終了値、報告の欠落、一覧の欠落、時間切れ |
 | `Soundness`（7件）、`SoundnessBothCheckers` | — | 2026年12月14日の独立レビューの指摘。別の cover の証明書やビットレベルのモデルを借りた要約は `CERTIFICATE_MODEL_MISMATCH`。`reset` の仮定でも `formal.required` がなければ終了2。対象外の既達の cover を到達不能と答えた実行は、所見と全点への通知で終了3、候補0。`ERROR` の通知がある実行と、`#(int W = 1)` のパラメーターは候補にしない。`certs/` のない実行、決着していない cover の要約は異常終了しない |
-| `FourStateGap`（5件） | P14 | モデルの自由な入力（`informal_x_0`）と、他の点の再生の `FOUR_STATE_DIFFERENCE` は `FOUR_STATE_GAP`。初期値のない状態は、`reset` の仮定がなければ `UNINITIALIZED_STATE`、あれば候補の `uninitialized_states`。仮定があるときの既達の cover の未確認は `REQUIRED_NOT_CONFIRMED` |
+| `FourStateGap`（6件） | P14 | モデルの自由な入力（`informal_x_0`）と、他の点の再生の `FOUR_STATE_DIFFERENCE` は `FOUR_STATE_GAP`。初期値のない状態は、`reset` の仮定がなければ `UNINITIALIZED_STATE`、あれば候補の `uninitialized_states`。`reset` の仮定があっても、基準再実行の最後のクロックで X のままなら `UNINITIALIZED_STATE`（`states_at_end`。途中だけの X は止めない）。仮定があるときの既達の cover の未確認は `REQUIRED_NOT_CONFIRMED` |
 | `InvariantAgainstSimulation`（5件） | P15 | 証明書の不変条件 `hi & lo` を基準再実行と再生の波形に照らす。どこでも破れなければ `CONSISTENT`（基準再実行は `--wave-scope=tb.dut` で波形を書く）。基準の波形で `hi` と `lo` を1にすると `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）、X にすると `FOUR_STATE_GAP`。仮定 `!en` の外に出たクロックから後は照らさない。基準再実行がなければ再生の波形だけ |
 | `PlanChecks`（8件） | — | 役割の欠落、経路 `induction`、cover でない必須の動作、空でない `parameter_overrides`、`proof` の未知の欄、検査器の欠落は終了2で何も書かない。`proof` のない計画では証明しない |
 

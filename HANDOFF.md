@@ -257,7 +257,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 11. `formal.parameter_overrides` は `{}` だけを受理する。DUT の文字列に `parameter` の語か `#(` があり（`localparam` は含まない、コメントでも当たる）、申告がなければ候補にしない（`#(` は指摘5。`module m #(int W = 1)` はキーワードがない）。
 12. 候補は、証明の実行の Tcl、標準出力、報告、要約、証明書、ビットレベルのモデル、Btor2、検査の記録の相対パスと SHA-256 を持つ。`manifest.json` のハッシュは候補に書けない（`manifest.json` が候補のハッシュを持つため）ので、人が写す。
 13. 証拠の配置は `evidence/<proof_key>/` に `dut.sv`、`prove.tcl`、`stdout.txt`、`stderr.txt`、`probe.json`、`work/`、`certs/`、`check/prop_N/`（各手順の出力と `check.json`）、`proof.json`。
-14. 4値と2値の差（PR-02）は点のモデルで見る。DUT のポートでない自由な入力（`informal_x_N` の X・Z リテラル、`<名前>_undriven` の未接続の信号）があるか、他の点の再生が `FOUR_STATE_DIFFERENCE`・`WITNESS_NEEDS_INITIAL_STATE` なら `FOUR_STATE_GAP`。`init` のない状態があって `reset` の役割の仮定がなければ `UNINITIALIZED_STATE`。`init` のない状態は候補の `uninitialized_states` にも並べる（L1 はリセットで与えるので全状態が並ぶ）。どちらも判定は変えず、候補を止めるだけ。
+14. 4値と2値の差（PR-02）は点のモデルで見る。DUT のポートでない自由な入力（`informal_x_N` の X・Z リテラル、`<名前>_undriven` の未接続の信号）があるか、他の点の再生が `FOUR_STATE_DIFFERENCE`・`WITNESS_NEEDS_INITIAL_STATE` なら `FOUR_STATE_GAP`。`init` のない状態があって `reset` の役割の仮定がなければ `UNINITIALIZED_STATE`。`init` のない状態は候補の `uninitialized_states` にも並べる（L1 はリセットで与えるので全状態が並ぶ）。`reset` の仮定があれば、それらを基準再実行の波形の最後のクロックの直前に読み、X・Z のまま（または波形にない）なら `UNINITIALIZED_STATE`（`states_at_end`、2026年12月14日に追加）。どれも判定は変えず、候補を止めるだけ。
 15. 候補の `invariant` は、Certifaiger と Kissat が認めた不変条件の証明書だけから作る。ビットレベルのモデルの入力・ラッチを、Btor2 の input・state の順（各ビットは下位から）の名前に当て、証明書の記号表（`i0 = 4` など）でその名前を引く。AND の木は平らにし、否定どうしの AND は OR で書く。600字か200節点で切って `…` を付ける。読めない証明書（偽のシェルの証明書を含む）は `null` で、判定や候補には影響しない。
 16. 基準再実行は、計画に `proof` があり未達の点があるとき、元の引数の前に `--wave=<基準再実行>/wave.vcd` と `--wave-scope=<simulation.instance>` を足す（波形を足してもカバレッジは同じことを L0 で確かめた）。証明の後、検査器が認めた不変条件ごとに、その波形と、到達例を再生できた点の `replay/replay-*/wave.vcd` に照らす。各立ち上がり（0→1・X・Z、X・Z→1）の直前の値で、モデルの制約（ビットレベルのモデルの AND で評価）と証明書の bad を3値で評価する。制約が0になったらその波形はそこで打ち切り（`left_scope`）、X の制約の後は破れを `undetermined` に数える。どのクロックも照らせなかった波形は `NOT_RUN`。全体は `VIOLATED`、`UNDETERMINED`、`CONSISTENT`、`NOT_RUN` の順で最も重いもの。`VIOLATED` は `UNREACHABLE` の点だけを `DISAGREEMENT` にし、同じ実行の候補はすべて止まる（`RUN_HAS_PROBLEMS`）。`UNDETERMINED` は `FOUR_STATE_GAP`（自由な入力などと1つの理由にまとめる）。
 
@@ -270,7 +270,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 | P01、P05、P09、P10、P13 | 偽のツールで合格。証明書のない到達不能、充足可能な条件・Certifaiger の拒否・トレースの不一致・検査の時間切れ、到達例との食い違い、別のモデルの証明書（別の cover、DUT にない bad、別の制約、数の合わないモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違い）、基準再実行なし、パラメーターの申告なし |
 | 独立レビュー | 2026年12月14日、実装を見ていないエージェントに、誤った `UNREACHABLE` と候補に至る経路を探させた。誤った候補に至る5つの経路と、読んで見つけた1つ、異常終了3つの指摘をすべて直し、`test_u2b.py` の `Soundness`・`SoundnessBothCheckers`・`FourStateGap` の13件にした。13件とも修正前のコードで落ちることを確かめた |
 | P15 | 偽のツールで合格（`InvariantAgainstSimulation` の5件、`test_invariant.py` の `Simulation` の6件）。実ツールでは、L0・L1 の到達不能の点の不変条件が、基準再実行と再生のすべての波形のすべてのクロックで破れなかった（名前の欠けなし）。ビットの順序をわざと逆にすると、L1 の `gu_guard` は5つのクロックで破れた（L0 の `cp_11` と `default` の2項目は、入れ替えても同じ意味の式なので変わらない）。P14 の3つの DUT の不変条件は `!flag` で、`idle` の波形では破れない（X の経路を通らないため。この差は自由な入力・初期値のない状態・`+drive` の既達で見つける） |
-| P14 | 実ツールで合格。`tests/fixtures/u2b` の3つの DUT で、シェルは `c_flag` を到達不能と証明し（`+drive` の kirimasim は到達する）、UNR は `UNREACHABLE` で候補0、`FOUR_STATE_GAP` か `UNINITIALIZED_STATE` |
+| P14 | 実ツールで合格。`tests/fixtures/u2b` の3つの DUT（後にリセットの仮定のある4つ目 `xgap_reset.sv` を追加）で、シェルは `c_flag` を到達不能と証明し（`+drive` の kirimasim は到達する）、UNR は `UNREACHABLE` で候補0、`FOUR_STATE_GAP` か `UNINITIALIZED_STATE` |
 | P02、P03 | 実ツールで合格。L0 の `state_11` が `UNREACHABLE`、候補1、`PENDING`、入力は不変。宣言初期値を外すと、シェルが `cp_11` を到達と答え、`model_key` が変わり、候補0 |
 | P06、P07、P08、P11 | 偽のツールで合格。既達の点の到達不能は `DISAGREEMENT`、仮定なしで必須の cover が到達不能なら所見と `REQUIRED_BEHAVIOUR`、`en=0` の仮定で必須の `cp_10` が到達不能なら `OVERCONSTRAINED`（2回目の実行で `cp_10` は到達）、経路 A だけの候補に `checked_scope` |
 | L04 | 実ツールで合格。`command_unit` の `default` の2項目（`reset` の範囲）、`guarded_unit` の `gu-guard`、機能モードの `gu-guard` と `gu-test`（`environment` の範囲。`gu-test` は契約を外すと到達）が `UNREACHABLE`。教材が人手で与えた補助不変条件 `held<LIMIT` は要らなかった（IC3 が見つけた） |
@@ -280,7 +280,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 
 - 経路 B（独自版の帰納的検査、要求 N2）と、人が RTL の名前で書く補助不変条件（P12）。独自版は1ビットだけなので、L1 には多ビット対応も要る。
 - 不変条件を RTL の名前に戻した表示（U2a の3節）は、候補の `invariant` にレビュー用として入れた（`kirimasim_unr/invariant.py`）。モデルに記号表がないので、ビット展開の順序を信頼している。判定には使わない。フォークの要求 F7 が入れば、記号表で名前を付け、順序の信頼をやめる。
-- 4値の再生と2値の証明の差（PR-02）は、モデルの自由な入力、初期値のない状態、他の点の再生と、不変条件を試験の波形に照らす検査（P15）でだけ機械的に見ている。照らし合わせは試験が通った状態しか見ない。`reset` の仮定があるときに、リセットされないレジスタを通る X の伝搬（L1 は全状態が `init` なし）は、候補の `uninitialized_states` を見てレビューで判断する。
+- 4値の再生と2値の証明の差（PR-02）は、モデルの自由な入力、初期値のない状態、他の点の再生と、不変条件を試験の波形に照らす検査（P15）でだけ機械的に見ている。照らし合わせは試験が通った状態しか見ない。`reset` の仮定があるときのリセットされないレジスタは、基準再実行の最後のクロックで X のままなら候補を止める（`states_at_end`）。試験がたまたまその状態に値を入れていれば止まらないので、リセットで必ず決まるかは、候補の `uninitialized_states` を見てレビューで判断する。
 - `without_environment` と `without_each` は証明書を検査していない参考の結果。`without_each` は1つずつ外すだけなので、2つの仮定のどちらか一方があれば到達不能になる場合（どちらを外しても到達しない）は `leans_on` に出ない。その組み合わせは `without_environment` との差で見る。
 - パラメーターは上書きなし（`{}`）の申告だけ。本体の K2（`kirimasim inspect`）が入れば照合に切り替える。（2026年12月14日に照合を実装。下の「計画と設計の照合」）
 - 候補の `exclude_draft` の書式と、回帰の除外の行から UNR の証拠を指す方法は、回帰側の G1・G2 と合わせて U5 で決める。
@@ -359,6 +359,8 @@ U3 の入口と照合の2つのコミット（a50325f、a8df088）を、実装�
 その後、U2b の残課題だった仮定を1つずつ外す実行（`without_each`、U2b の決めごと10）を加え、単体試験は265件（ツールなしでは31件が skip）になりました。Python 3.14.7 と、Python 3.12.14 の実ツール（同上）で通りました。同じ日の各 main の最新（本体 b88a32a6、フォーク c283ada7）に替えても265件すべてが通りました（どちらも作業用ディレクトリでビルド。固定版の一覧は変えていません）。
 
 続けて U4 の入口（トグルの分類。U3 の実装記録の決めごと4）を加え、単体試験は266件になりました。Python 3.14.7（31件が skip）と Python 3.12.14 の実ツール（`KIRIMASIM` に 93613a0b の後の作業用ビルド b88a32a6）で通りました。実ツールでは、例題の `idle` で DUT の `hi` の `rise@0` が `MISS`、`clk` の `fall@0` が `HIT` です。
+
+さらに PR-02 の残課題だった、リセットの仮定があるときのリセットされないレジスタを、基準再実行の最後のクロックで X のままなら候補にしない規則（`states_at_end`、U2b の決めごと14）を加えました。実ツールの例 `tests/fixtures/u2b/xgap_reset.sv` は、この規則がなければ候補になっていました。単体試験は268件（ツールなしでは32件が skip）で、Python 3.14.7 と Python 3.12.14 の実ツールで通りました。
 
 ## U1 以降で注意すること
 

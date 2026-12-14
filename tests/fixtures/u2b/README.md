@@ -8,5 +8,9 @@
 | `xgap_undriven.sv` | 代入のない `s` | 同じ。`s` が自由な入力 `xgap.s_undriven` | 同じ | `FOUR_STATE_GAP`（`free_inputs`） |
 | `xgap_uninit.sv` | 初期値もリセットもなく、自分を保持するだけの `s` | 同じ。`s` は `init` のない状態 | 同じ | `UNINITIALIZED_STATE`（`uninitialized_states`） |
 | `tb_xgap.sv` | — | — | `+drive` のときだけ最初のクロックで `en=1` | — |
+| `xgap_reset.sv` | リセットの仮定（`as_reset`）があり、`t` と `flag` はリセットするが、`s` はリセットせず保持するだけ | `c_flag` は IC3 で到達不能、証明書あり（フォーク 2e6dd928）。`s` は `init` のない状態 | main 93613a0b の後のビルド（b88a32a6）で、`idle` は未達、`+drive` は6回中3回成功 | `UNINITIALIZED_STATE`（`states_at_end` で `s` が最後のクロックでも X） |
+| `tb_xgap_reset.sv` | — | — | 最初のクロックでリセットし、`+drive` のときだけ次のクロックで `en=1` | — |
+
+`xgap_reset.sv` は `test_register_the_reset_leaves_x` が確かめます。リセットの仮定があるので初期値のない状態だけでは候補を止めず、不変条件の照合（P15）も `CONSISTENT`、自由な入力もありません。2026年12月14日に加えた、基準再実行の最後のクロックで X のままの状態を見る規則がなければ、除外の候補になっていました。
 
 `tests/test_example_proof.py` の `test_four_state_gap` が、`idle` の結果を入力にして、3つとも `UNREACHABLE`（`CERTIFICATE_CHECKED`）で候補0になることを確かめます。2026年12月14日に、上の版と固定版の検査器で合格しました。仕様のこの規則がなければ、3つとも除外の候補になっていました。証明の不変条件は3つとも `!flag` で、不変条件を `idle` の基準再実行の波形に照らす検査（P15）では破れません。`idle` は X の経路を通らないからです。この差は、モデルの自由な入力、初期値のない状態、`+drive` の結果を入力にしたときの既達の検査で見つけます。

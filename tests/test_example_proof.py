@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from typing import Any
 
 from support import REPO, ScanCase
 
@@ -112,6 +113,9 @@ class RealProof(ScanCase):
         self.assertEqual({c["scope"]["kind"] for c in review["candidates"]}, {"reset"})
         # The states have no initial value; the reset assumption sets them, and the review sees the list.
         self.assertIn("command_unit.state", review["candidates"][0]["uninitialized_states"])
+        # The reset sets every one of them: none is X at the last clock of the baseline.
+        at_end = review["candidates"][0]["states_at_end"]
+        self.assertEqual((at_end["state"], at_end["x"], at_end["missing"]), ("CONSISTENT", [], []))
 
     def test_l04_guarded_unit(self) -> None:
         # GU_GUARD needs the helper held<LIMIT in the handbook; IC3 finds it on its own.
@@ -197,21 +201,21 @@ class RealProof(ScanCase):
         self.assertEqual(review["candidates"], [])
 
 
-    def xgap(self, dut: str) -> tuple[int, dict, dict]:
+    def xgap(self, dut: str, tb: str = "tb_xgap", **formal: Any) -> tuple[int, dict, dict]:
         """A DUT of tests/fixtures/u2b whose cover the two-valued proof misses (spec PR-02), with the idle test."""
         shutil.copytree(REPO / "tests" / "fixtures" / "u2b", self.tree.root / "docs" / "xgap")
         (self.tree.root / "runs" / "xgap").mkdir(parents=True)
         self.simulate(f"runs/xgap/{dut}.json", f"runs/xgap/{dut}-result.json", f"docs/xgap/{dut}.sv",
-                      "docs/xgap/tb_xgap.sv")
+                      f"docs/xgap/{tb}.sv")
         text = (self.tree.root / "docs" / "xgap" / f"{dut}.sv").read_text(encoding="utf-8").splitlines()
         line = next(n for n, row in enumerate(text, 1) if "c_flag:" in row)
         plan = {
             "schema": "kirimasim-unr.plan/1",
             "simulation": {"result": f"../../runs/xgap/{dut}-result.json", "coverage": f"../../runs/xgap/{dut}.json",
-                           "top": "tb", "instance": "tb.dut", "sources": [f"{dut}.sv", "tb_xgap.sv"]},
+                           "top": "tb", "instance": "tb.dut", "sources": [f"{dut}.sv", f"{tb}.sv"]},
             "formal": {"top": "xgap", "source": f"{dut}.sv", "clock": "clk", "edge": "posedge",
                        "initial": "declared_or_free", "inputs": [{"name": "en", "width": 1}], "assumptions": [],
-                       "depth": 3, "backends": ["informal"], "timeout_s": 60, "assumption_roles": {}},
+                       "depth": 3, "backends": ["informal"], "timeout_s": 60, "assumption_roles": {}, **formal},
             "proof": {"routes": ["certificate"], "timeout_s": 60},
             "targets": [{"id": "flag", "kind": "cover-property", "name": "tb.dut.c_flag", "source": [1, line, 3],
                          "label": "c_flag"}],
@@ -236,6 +240,24 @@ class RealProof(ScanCase):
                 self.assertEqual(review["candidates"], [])
                 shutil.rmtree(self.tree.root / "docs" / "xgap")
                 shutil.rmtree(self.tree.root / "runs" / "xgap")
+
+    def test_register_the_reset_leaves_x(self) -> None:
+        # With the reset assumption, s is free in the model and X in the simulation: the reset never sets it.
+        # The idle test misses c_flag, the shell proves it, and kirimasim reaches it with +drive (2026-12-14).
+        code, report, review = self.xgap(
+            "xgap_reset", "tb_xgap_reset", inputs=[{"name": "rst_n", "width": 1}, {"name": "en", "width": 1}],
+            assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["c_run"], depth=4)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.verdicts(report), {"flag": CHECKED})
+        row = report["results"][0]
+        self.assertEqual(row["proof"]["uninitialized_states"], ["xgap.flag", "xgap.s", "xgap.t"])
+        self.assertEqual((row["proof"]["states_at_end"]["state"], row["proof"]["states_at_end"]["x"]),
+                         ("X_AT_END", ["xgap.s"]))
+        # Nothing else holds it back: the invariant holds on every clock, and the model has no free input.
+        self.assertEqual(row["proof"]["simulation"]["state"], "CONSISTENT")
+        self.assertEqual(row["proof"]["free_inputs"], [])
+        self.assertEqual([w["code"] for w in row["withheld"]], ["UNINITIALIZED_STATE"])
+        self.assertEqual(review["candidates"], [])
 
 
 if __name__ == "__main__":

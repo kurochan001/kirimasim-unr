@@ -473,6 +473,30 @@ class FourStateGap(ProofCase):
         self.assertEqual(candidate["id"], "state_11")
         self.assertEqual(candidate["uninitialized_states"], ["fsm.hi", "fsm.lo"])
         self.assertEqual(candidate["scope"]["kind"], "reset")
+        self.assertEqual(candidate["states_at_end"], {"state": "CONSISTENT", "wave": "evidence/baseline/wave.vcd",
+                                                      "edge": candidate["states_at_end"]["edge"], "x": [],
+                                                      "missing": []})
+
+    def test_uninitialized_state_still_x_at_the_end(self) -> None:
+        # The reset assumption does not set hi: it is still X at the last clock of the test (PR-02).
+        self.change_dut("as_reset: assume property (@(posedge clk) 1'b1);\n")
+        self.set_formal(assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["cp_10"])
+        self.fork_scenario(report_patch={"assumptions": ["as_reset"]})
+        self.shell_scenario(uninitialized=True, cert_bad={"cp_11": "lo"})
+        self.sim_scenario(baseline_flip=[{"sample": 3, "signal": "hi", "value": "x"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["UNINITIALIZED_STATE"])
+        self.assertIn("fsm.hi", state_11["withheld"][0]["message"])
+        at_end = state_11["proof"]["states_at_end"]
+        self.assertEqual((at_end["state"], at_end["x"], at_end["missing"]), ("X_AT_END", ["fsm.hi"], []))
+        self.assertEqual(docs["review"]["candidates"], [])
+        # X only before the last clock: the reset or the test set it in the end.
+        self.sim_scenario(baseline_flip=[{"sample": 1, "signal": "hi", "value": "x"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="early"), 0, "early")
+        self.assertEqual(self.rows(docs)["state_11"]["proof"]["states_at_end"]["state"], "CONSISTENT")
+        self.assertEqual([c["id"] for c in docs["review"]["candidates"]], ["state_11"])
 
     def test_hit_not_confirmed_under_assumptions(self) -> None:
         # Every cover the simulation hit must be reached again under the assumptions.

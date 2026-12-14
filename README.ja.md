@@ -110,11 +110,12 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 計画に `proof` の節を書くと、`analyze` は U1 の探索の後で、フォークに同梱の上流シェル（`informal shell --certificate`）に DUT のすべての cover を証明させます。シェルが到達不能と答えた点は、その証明書を InFormal とコードを共有しない検査器（[Certifaiger](https://github.com/Froleyks/certifaiger)、[AIGER ツール](https://github.com/arminbiere/aiger)、SAT ソルバー [Kissat](https://github.com/arminbiere/kissat)）で確かめられたときだけ `UNREACHABLE` にします。シェルの生の答えだけでは判定しません。確かめた範囲は InFormal が SystemVerilog から作ったビットレベルのモデルで、SystemVerilog の展開とビット展開は InFormal を信頼しています。この範囲は候補ごとに `checked_scope` に書きます。
 
 ```bash
-export PROOF_TOOLS=/path/to/tools   # certifaiger/bin/certifaiger、aiger/aigsim・aigsplit・aigtocnf、kissat/build/kissat
+tools/build-proof-tools.sh ../proof-tools   # 検査器を固定版で取得してビルドする（初回だけ）
+export PROOF_TOOLS=$PWD/../proof-tools
 python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-01 --rerun-baseline
 ```
 
-検査器は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56、いずれも MIT 系）をビルドして1つのディレクトリに置きます。macOS で Certifaiger を作るときの注意は [U2a の調査記録](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版)にあります。
+[tools/build-proof-tools.sh](tools/build-proof-tools.sh) は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56、いずれも MIT ライセンス）を GitHub から取得し、指定したまだないディレクトリでビルドします。git、make、C コンパイラと C++23 のコンパイラが要ります。フォークの1行の手順が macOS で通らない2つの問題（[U2a の調査記録](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版)）を回避しています。このリポジトリには何も加えません。`analyze` は検査器のハッシュを `manifest.json` とキーに記録します。
 
 計画の `formal` には、仮定ごとの役割（`assumption_roles` の `reset` か `environment`）と、必須の動作の cover（`required`）を書きます。仮定があるときは、必須の cover が同じ仮定の下で到達することも確かめ、1つでも到達不能なら仮定が強すぎるとして `INCONSISTENT`（`OVERCONSTRAINED`）にします。`environment` の仮定は、外した実行の結果も点ごとに並べます。DUT に `parameter` があるときは、シミュレーションのインスタンスが上書きしていないことを `parameter_overrides: {}` で申告します。
 

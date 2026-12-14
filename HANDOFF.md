@@ -192,7 +192,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 
 調査の全体は [docs/notes/u2a-investigation-2026-12-14.ja.md](docs/notes/u2a-investigation-2026-12-14.ja.md) にあります。U2b を始めるときに必要なことだけを書きます。
 
-- 検査器は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）。macOS で Certifaiger を作るときは、`aiger.c` を `cc` で別にコンパイルし、`aiger.h` だけを置いたディレクトリを `-I` にする（AIGER の `version` が C++ の `<version>` を隠すため）。どのリポジトリにも加えていない。UNR の手順に組み込むかは U2b の提案の承認と一緒に決める。
+- 検査器は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）。macOS で Certifaiger を作るときは、`aiger.c` を `cc` で別にコンパイルし、`aiger.h` だけを置いたディレクトリを `-I` にする（AIGER の `version` が C++ の `<version>` を隠すため）。どのリポジトリにも加えていない。U2b の後、この手順を [tools/build-proof-tools.sh](tools/build-proof-tools.sh) にした（固定版の取得とビルドだけで、ソースもバイナリもリポジトリに入れない）。
 - 上流シェルの Tcl は、L0 の [probe.tcl](docs/example/probe.tcl) と同じ形で、`reset -none` にして初回リセットは DUT の `as_initial_reset` で与えた。`--certificate DIR` で、到達不能の cover には `prop_N.btor2.cert.aig`（不変条件）と `prop_N.btor2.model.aig`、到達した cover には `prop_N.btor2.trace` が出る。要約は `prop_N.btor2.cert.json`。
 - 証明書の制約には DUT の仮定が入る（`as_initial_reset` は `!(at_start & rst_n)`）。計画の仮定の数と照らせる。
 - 不変条件は、証明書の記号表 → モデルのラッチの順 → Btor2 の `state` の順（各状態は下位ビットから）で RTL の名前に戻せた。モデルに記号表がないので、ビット展開の順序を信頼している（要求 F7）。
@@ -214,6 +214,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 | `kirimasim_unr/keys.py` | `proof_key`（証明の実行の証拠 `evidence/<proof_key>/`） |
 | `tests/fakes/fake_shell.py`、`tests/fakes/fake_checker.py` | 偽の上流シェルと偽の検査器。証明書に `label=<cover>` を書き、検査器が cover ごとに答えを変えられる |
 | `tests/test_u2b.py`、`tests/test_example_proof.py` | P 試験（偽のツール）と、L0・L1 の実ツール試験（`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したとき） |
+| `tools/build-proof-tools.sh` | 検査器の固定版（AIGER、Certifaiger、Kissat）を GitHub から取得し、コミットを確かめてビルドする。macOS の回避策を含む |
 | `docs/example/plan-proof.json`、`docs/example-l1/plan-*-proof.json`、`plan-guarded-unit-overconstrained.json`、`guarded_unit_overconstrained.sv` | 例題の証明用の計画と、教材の強すぎる仮定の負例 |
 
 ### 判定と理由（U2b で加えたもの）
@@ -250,7 +251,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 
 ### 試験結果
 
-`./check.sh` が Python 3.14.7（ツールなし）と 3.12.14（`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` を指定）の両方で通りました。単体試験は198件で、ツールを指定しないときは実ツールの25件（U1 までの19件と U2b の6件）が skip になります。`PROOF_TOOLS` は U2a で作業用のディレクトリに作った固定版の検査器です（リポジトリには入れていません）。
+`./check.sh` が Python 3.14.7（ツールなし）と 3.12.14（`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` を指定）の両方で通りました。単体試験は198件で、ツールを指定しないときは実ツールの25件（U1 までの19件と U2b の6件）が skip になります。`PROOF_TOOLS` は U2a で作業用のディレクトリに作った固定版の検査器です（リポジトリには入れていません）。その後、[tools/build-proof-tools.sh](tools/build-proof-tools.sh) で新しく作った検査器でも `test_example_proof.py` の6件が通りました。
 
 | ID | 結果 |
 |---|---|
@@ -268,7 +269,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 - `without_environment` は仮定をまとめて外した1回の結果で、証明書を検査していない。どの仮定に頼るかを1つずつ示すなら、仮定ごとの実行を足す。
 - パラメーターは上書きなし（`{}`）の申告だけ。本体の K2（`kirimasim inspect`）が入れば照合に切り替える。
 - 候補の `exclude_draft` の書式と、回帰の除外の行から UNR の証拠を指す方法は、回帰側の G1・G2 と合わせて U5 で決める。
-- 検査器を UNR の手順に組み込む方法（ビルド手順の文書化、版の固定の確認）は、保守者の承認を待つ。いまは利用者が `PROOF_TOOLS` で渡す。
+- 検査器の導入は、推奨案（固定版を利用者の手元でビルドし、`PROOF_TOOLS` で渡す）で [tools/build-proof-tools.sh](tools/build-proof-tools.sh) にした。スクリプトは固定版のコミットを確かめてからビルドする。フォークの third-party.md の固定版が変わったら、スクリプトの3つのコミットも合わせて更新し、`test_example_proof.py` を流し直す。保守者が別の導入方法（パッケージ、コンテナなど）を選んだら差し替える。
 
 ## U1 以降で注意すること
 

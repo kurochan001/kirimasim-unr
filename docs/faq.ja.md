@@ -168,7 +168,7 @@ U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形�
 
 ### 証明に何が要りますか？
 
-計画の `proof` の節（`{"routes": ["certificate"], "timeout_s": 60}`）、仮定ごとの役割（`formal.assumption_roles`）、フォークに同梱の上流シェル（`informal`。`kirimasim-formal` と同じディレクトリ）、証明書の検査器です。検査器は Certifaiger、AIGER ツール、Kissat を固定版でビルドし、1つのディレクトリにまとめて `PROOF_TOOLS` か `--proof-tools` で指定します（[README](../README.ja.md#u2b-の証明を動かす)）。検査器がなければ、`analyze` は何も起動せずに終了値2で止まります。証明書を検査できない答えは使わないからです。
+計画の `proof` の節（`{"routes": ["certificate"], "timeout_s": 60}`）、仮定ごとの役割（`formal.assumption_roles`）、フォークに同梱の上流シェル（`informal`。`kirimasim-formal` と同じディレクトリ）、証明書の検査器です。検査器は Certifaiger、AIGER ツール、Kissat の固定版で、`tools/build-proof-tools.sh DIR` が GitHub から取得して DIR にビルドします。その DIR を `PROOF_TOOLS` か `--proof-tools` で指定します（[README](../README.ja.md#u2b-の証明を動かす)）。検査器がなければ、`analyze` は何も起動せずに終了値2で止まります。証明書を検査できない答えは使わないからです。
 
 ### OVERCONSTRAINED と出ました
 

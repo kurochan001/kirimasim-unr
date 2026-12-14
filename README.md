@@ -110,11 +110,12 @@ The verdicts and reasons, and the choices the implementation made within the spe
 With a `proof` section in the plan, `analyze` follows the U1 search by having the upstream shell bundled with the fork (`informal shell --certificate`) prove every cover of the DUT. A point the shell calls unreachable becomes `UNREACHABLE` only when its certificate passes checkers that share no code with InFormal ([Certifaiger](https://github.com/Froleyks/certifaiger), the [AIGER tools](https://github.com/arminbiere/aiger) and the SAT solver [Kissat](https://github.com/arminbiere/kissat)); the shell's own answer is never enough. The checkers confirm the bit-level model that InFormal built from the SystemVerilog, so the elaboration and the bit-blasting stay trusted; each candidate says so in `checked_scope`.
 
 ```bash
-export PROOF_TOOLS=/path/to/tools   # certifaiger/bin/certifaiger, aiger/aigsim, aigsplit, aigtocnf, kissat/build/kissat
+tools/build-proof-tools.sh ../proof-tools   # fetch and build the pinned checkers (once)
+export PROOF_TOOLS=$PWD/../proof-tools
 python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-01 --rerun-baseline
 ```
 
-Build the checkers at the versions pinned in the fork's [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) (AIGER 039ec1a, Certifaiger b540f0c, Kissat 8af8e56, all MIT-style) and put them in one directory. Notes on building Certifaiger on macOS are in the [U2a record (Japanese)](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版).
+[tools/build-proof-tools.sh](tools/build-proof-tools.sh) fetches the versions pinned in the fork's [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) (AIGER 039ec1a, Certifaiger b540f0c, Kissat 8af8e56, all MIT-licensed) from GitHub and builds them in a directory that must not exist yet. It needs git, make, a C compiler and a C++23 compiler, and works around the two problems that stop the fork's one-line recipe on macOS ([U2a record, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版)). Nothing is added to this repository. `analyze` records the checkers' hashes in `manifest.json` and in the keys.
 
 In `formal`, the plan gives each assumption a role (`assumption_roles`: `reset` or `environment`) and lists the covers of required behaviour (`required`). With assumptions, every required cover must also be reached under them; if one is unreachable, the assumptions are too strong and the proofs become `INCONSISTENT` (`OVERCONSTRAINED`). For `environment` assumptions, the results of a run without them are shown next to each point. When the DUT has a `parameter`, the plan declares with `parameter_overrides: {}` that the simulation instance overrides none.
 

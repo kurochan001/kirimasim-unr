@@ -99,7 +99,8 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 `test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 を実際の上流シェルと固定版の検査器で確かめます（P02、P03、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で6件とも合格しました。
 
 ```bash
-FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/tools ./check.sh
+tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ
+FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/proof-tools ./check.sh
 ```
 
 ## 偽の検証器とシミュレータ

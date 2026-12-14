@@ -22,7 +22,7 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 
 ### いま使えるのは何ですか？
 
-U0 の `scan`、U1a〜U1c の `analyze`、U2b の証明（経路 A）です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。計画に `proof` の節があれば、見つからない点の証明も試し、上流シェルの証明書を独立の検査器で確かめた点だけを到達不能（`UNREACHABLE`）にして、レビュー候補を出します。
+U0 の `scan`、U1a〜U1c の `analyze`、U2b の証明（経路 A）、行・分岐・トグルの分類です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の名前付き `cover property` の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。計画に `proof` の節があれば、見つからない点の証明も試し、上流シェルの証明書を独立の検査器で確かめた点だけを到達不能（`UNREACHABLE`）にして、レビュー候補を出します。
 
 ### 何を用意すれば動きますか？
 
@@ -32,7 +32,7 @@ Python 3.12 以降だけです。標準ライブラリ以外の依存はあり�
 
 U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。両方式で比べられるのは入出力と状態が1ビットの回路だけです。多ビットの信号と初回リセットの仮定は、U1c からフォーク単独で扱えます（[例題 L1](example-l1/README.md)）。
 
-コードカバレッジは、U3 の入口として、kirimasim の `--code-coverage=line,branch` が出す行と分岐を `scan` で読めます（2026年12月14日）。計画には、点の種類、インスタンスの完全階層名、位置、番号（`ordinal`）、方向（`arm`。`if` なら `true` か `false`）を書きます（[plan-code.json](example/plan-code.json)）。`--code-coverage=line,branch,toggle` を付けた本体（main 93613a0b 以降）のトグルも、U4 の入口として同じように読めます。`arm` は `rise@3`（ビット3の0から1）のように書きます。`analyze` は、未達の行・分岐・トグルに対応する探索の目標をまだ作れないので、それらを `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします。FSM と式はその後です。
+コードカバレッジは、U3 の入口として、kirimasim の `--code-coverage=line,branch` が出す行と分岐を `scan` で読めます（2026年12月14日）。計画には、点の種類、インスタンスの完全階層名、位置、番号（`ordinal`）、方向（`arm`。`if` なら `true` か `false`）を書きます（[plan-code.json](example/plan-code.json)）。`--code-coverage=line,branch,toggle` を付けた本体（main 93613a0b 以降）のトグルも、U4 の入口として同じように読めます。`arm` は `rise@3`（ビット3の0から1）のように書きます。`analyze` は、未達の行・分岐・トグルに対応する探索の目標をまだ作れないので、それらを `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします。次に[行と分岐の目標生成・再生・証明](development-priorities.ja.md#コードカバレッジの解析手順)を優先し、トグル、式・条件、FSM の順に広げます。
 
 ## 判定について
 

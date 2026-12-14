@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
+[開発の状況](#開発の状況) · [カバレッジ別の対応状況](#カバレッジ別の対応状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
@@ -19,14 +19,33 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 
 ## 開発の状況
 
-仕様案 0.2、既存ツールで試せる小さな例、U0 の `scan`、U1a〜U1c の `analyze`、U2b の証明（経路 A）を収録しています。`scan` はシミュレーション結果を読んで計画の点を分類するだけで、検証器は起動しません。`analyze` は未達の点の到達例をフォークと独自版の検証器で探し、元の DUT のまま kirimasim で再生して確かめます。計画に `proof` があれば、上流シェルの証明書を独立の検査器で確かめた点だけを `UNREACHABLE` にし、レビュー候補を出します。カバレッジの除外設定を変更することはありません。2026年12月13日に計画をレビューし、段階の分割、例題、他リポジトリへの要求を加えました。[計画レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)
+**コードカバレッジは、行・分岐・トグルの未達抽出まで対応しています。** 現在、到達例を探して再生し、到達不能の証明を検査できるのは、対応範囲内の名前付き `cover property` です。
+
+### カバレッジ別の対応状況
+
+| 対象 | 既達・未達の分類 | 到達例の探索・再生 | 到達不能の証明・検査 | 段階 |
+|---|---|---|---|---|
+| 名前付き `cover property` | 対応 | 対応 | 対応（経路 A） | U0〜U2b |
+| 行（手続き文）・分岐 | 対応 | 計画中 | 計画中 | U3a〜U3c |
+| トグル（ビット別・方向別） | 対応 | 計画中 | 計画中 | U4a |
+| 式・条件 | 計画中 | 計画中 | 計画中 | U4b |
+| FSM の状態・遷移 | 計画中 | 計画中 | 計画中 | U4c |
+| 機能カバレッジの bin・cross | 計画中 | 計画中 | 計画中 | U5 |
+
+`scan` は計画に書いた点を照合します。`MISS` はそのシミュレーションで一度もヒットしなかったという意味です。未達の行・分岐・トグルを `analyze` に渡すと、今は検証目標を生成できないため `UNSUPPORTED`（`NO_FORMAL_TARGET`）になります。探索したものの結論が出ない場合は `INCONCLUSIVE`（undetermined、未決着）です。いずれも除外候補にはなりません。
+
+### 開発計画と進捗
+
+次に、手書きの cover がない RTL で行・分岐の到達性を調べられるようにします。[コードカバレッジの解析手順](docs/development-priorities.ja.md#コードカバレッジの解析手順)と[受け入れ試験](docs/acceptance.ja.md#コードカバレッジの解析試験)に目標と完了条件をまとめています。
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
 | U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d は回帰側の M8 の実装待ち |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。人が書く補助不変条件と独自版の帰納的検査（経路 B）、U2c は未着手 |
-| U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | U3 の入口を実装。`scan` が kirimasim の `--code-coverage` の行と分岐を読んで分類する（例題 [plan-code.json](docs/example/plan-code.json)）。目標の生成は未着手で、`analyze` は未達の行と分岐を `UNSUPPORTED` にする |
+| U3a〜U3c | 行・分岐の目標生成、元の DUT での再生、証明の独立検査 | [行と分岐の分類](docs/example/plan-code.json)まで実装済み。次は U3a の目標生成 |
+| U4a〜U4c | トグル、式・条件、FSM の順で解析を拡張 | トグルの分類まで実装済み |
+| U5 | 機能カバレッジと承認済み除外の受け渡し | 計画中。除外を適用するのは kirimasim-regress |
 
 段階ごとの開始条件と順序は[開発の優先順位](docs/development-priorities.ja.md)にあります。
 
@@ -64,13 +83,15 @@ python3 -m venv .venv
 | 4 | 試行が0回の点（NO_ATTEMPT）か、U0 の対象外の点（UNSUPPORTED）がある |
 | 130 | 割り込み |
 
-コードカバレッジ（kirimasim の CLI 2.10 の `--code-coverage=line,branch`）も読めます。計画の対象に `kind` が `line` か `branch` の点を、インスタンスの完全階層名、位置、`ordinal`、`arm` で書きます（U3 の入口。[plan-code.json](docs/example/plan-code.json)）。カバレッジの行と同じく `HIT` と `MISS` に分け、未計測の点は `UNSUPPORTED` にします。`--code-coverage` を付けると `design` の値が変わるので、付けない実行の計画とは別にします。
+コードカバレッジを調べるには、kirimasim で `--code-coverage=line,branch`、トグルも測る場合は `--code-coverage=line,branch,toggle`（P12 M3 対応版）を指定します。[行と分岐の実行例](docs/example/README.md#6-行と分岐を分類するu3-の入口)と [plan-code.json](docs/example/plan-code.json) を参照してください。計画には `kind`、インスタンスの完全階層名、位置、`ordinal`、`arm` を書きます。トグルの `arm` は最下位ビットの立ち上がりなら `rise@0`、立ち下がりなら `fall@0` です。
+
+`count` が1以上なら `HIT`、0なら `MISS`、未計測なら `UNSUPPORTED`（`UNMEASURED`）です。`--code-coverage` を付けると `design` が変わるため、計測なしの実行とは計画を分けます。
 
 `runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
 
 ## U1 の analyze を動かす
 
-`analyze` は `scan` と同じ照合をしてから、未達（`MISS`）の点の到達例を検証器で探します。見つかった到達例は、元の DUT のまま kirimasim で再生し、全サンプルの値が一致して、到達例が示すサンプルで初めて cover が成り立つことを確かめてから `REACHABLE` にします。見つからない点は `INCONCLUSIVE` です。既達の点では検証器を起動しません。
+`analyze` は `scan` と同じ照合をしてから、未達（`MISS`）の名前付き `cover property` の到達例を検証器で探します。見つかった到達例は、元の DUT のまま kirimasim で再生し、全サンプルの値が一致して、到達例が示すサンプルで初めて cover が成り立つことを確かめてから `REACHABLE` にします。見つからない点は `INCONCLUSIVE` です。既達の点では検証器を起動しません。
 
 検証器は計画の `formal.backends` で選びます。`informal` は [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) のフォークの追加 CLI（U1a）、`native` は [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) の独自版（U1b）です。例題の [plan.json](docs/example/plan.json) は両方、[plan-informal.json](docs/example/plan-informal.json) はフォークだけを使います。
 
@@ -136,7 +157,7 @@ python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-0
 | `cp_10` | 深さ2では未達です。深さ3では両方式がサンプル2で到達し、シミュレーションでも `+drive` で1回成功しました。 | 到達例を元の DUT で再生し、テストに追加します。 |
 | `cp_11` | 深さ20でも両方式は未達です。上流の InFormal シェルでは IC3 が `unreachable` を返し、その証明書（不変条件 `!(hi && lo)`）を独立の検査器で確かめられました。 | U1 では未決着です。U2b で `UNREACHABLE` にしてレビュー候補を出します。仕様上も到達しない設計かは人がレビューします。 |
 
-最初は kirimasim が既に出力する名前付き `cover property` を使います。文、分岐、トグル、FSM などのコードカバレッジは、測定点の意味とシミュレータの出力契約を確認してから追加します。到達不能な箇所はレビュー候補として出力し、元のカバレッジを保持します。
+この例で証明したのは、状態 `11` を指定した `cp_11` です。FSM の状態や遷移を自動で抽出して解析する機能は U4c の計画です。
 
 同じ分類を SBY と Verilator で行う教材が [lsi-verification-handbook の `local-coverage-unreachable`](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) にあります。UNR は分類の語彙をこの教材に合わせ、教材の回路を2つ目の例題（[例題 L1](docs/example-l1/README.md)）に使います。承認済みの除外を適用するのは [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) です。
 
@@ -171,7 +192,7 @@ python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-0
 kirimasim-unr は、シミュレーションの後、カバレッジの完了判定の前で働きます。kirimasim-regress は検証計画を実行して、カバレッジがどこまで達したかを報告します。UNR はそこで未達のまま残った点を受け取り、未達の理由を調べます。UNR 自身はシミュレーションも証明もせず、除外を適用することもありません。
 
 1. **読む（U0、実装済み）。** kirimasim が書いた結果ファイルとカバレッジを読み、その実行を根拠に使えるかを確かめ、計画に書いた点と照合します。図の kirimasim-unr から kirimasim への矢印がこれです。
-2. **探して再生する（U1、U1a〜U1c は実装済み）。** 未達の点ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
+2. **探して再生する（U1、U1a〜U1c は実装済み）。** 未達の名前付き cover ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
 3. **証明とレビュー（U2、U2b の経路 A は実装済み）。** 到達不能とするのは、証明を出した検証器とは独立に、その証明を検査できた点だけです。そうした点はレビュー候補になります。除外するかどうかは人が決め、kirimasim-regress の計画に書きます。UNR はカバレッジも計画も書き換えません。
 
 つまり UNR は、シミュレータと検証器の間に立ち、結論をカバレッジのデータベースではなく人に渡します。

@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [Running U2b proofs](#running-u2b-proofs) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
+[Development status](#development-status) · [Coverage support](#coverage-support) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [Running U2b proofs](#running-u2b-proofs) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
 
 [![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
@@ -19,14 +19,33 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 ## Development status
 
-The repository holds draft specification 0.2, a small example that runs with existing tools, the U0 `scan` command, the U1a–U1c `analyze` command and the U2b proofs (the certificate route). `scan` only reads simulation results and classifies the planned points; it starts no checker. `analyze` searches for witnesses of the missed points with the fork and the native checker and replays them on the unchanged DUT in kirimasim. With a `proof` section in the plan, it calls a point `UNREACHABLE` only when independent checkers confirm the upstream shell's certificate, and writes review candidates. Nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
+**UNR can identify missed lines, branches and toggles in a simulation.** Witness search, replay and checked proofs currently work for supported named `cover property` points.
+
+### Coverage support
+
+| Coverage point | Classify hits and misses | Find and replay witnesses | Prove unreachability and check the proof | Stage |
+|---|---|---|---|---|
+| Named `cover property` | Available | Available | Available (route A) | U0–U2b |
+| Lines (procedural statements) and branches | Available | Planned | Planned | U3a–U3c |
+| Toggles by bit and direction | Available | Planned | Planned | U4a |
+| Expressions and conditions | Planned | Planned | Planned | U4b |
+| FSM states and transitions | Planned | Planned | Planned | U4c |
+| Functional bins and crosses | Planned | Planned | Planned | U5 |
+
+`scan` matches the points selected in the plan. A `MISS` means that this simulation never hit the point. For missed lines, branches and toggles, `analyze` currently reports `UNSUPPORTED` (`NO_FORMAL_TARGET`) because it cannot generate the formal target yet. A search that leaves reachability undetermined yields `INCONCLUSIVE`. Neither outcome qualifies for exclusion review.
+
+### Roadmap and progress
+
+The next priority is to analyze lines and branches without hand-written covers in the RTL. The [development plan](docs/development-priorities.ja.md#コードカバレッジの解析手順) and [acceptance tests](docs/acceptance.ja.md#コードカバレッジの解析試験) describe the steps and completion criteria in Japanese.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
 | U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
 | U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d waits for M8 in kirimasim-regress |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a ([investigation, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)) done. U2b implements the certificate route (the upstream shell's certificates checked by the pinned checkers), tested on L0 and L1. Hand-written helper invariants, the native induction check (route B) and U2c are not started |
-| U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | The U3 entry is implemented: `scan` reads and classifies the lines and branches of kirimasim's `--code-coverage` (example [plan-code.json](docs/example/plan-code.json)). Target generation has not started, so `analyze` leaves missed lines and branches `UNSUPPORTED` |
+| U3a–U3c | Generate targets for lines and branches, replay witnesses on the original DUT and check proofs independently | [Line and branch classification](docs/example/plan-code.json) is available. Target generation comes next in U3a |
+| U4a–U4c | Extend analysis to toggles, expressions and conditions, then FSMs | Toggle classification is available |
+| U5 | Functional coverage and handoff of approved exclusions | Planned. kirimasim-regress applies exclusions |
 
 The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).
 
@@ -64,13 +83,15 @@ python3 -m venv .venv
 | 4 | A point had no attempts (NO_ATTEMPT) or is outside U0 (UNSUPPORTED) |
 | 130 | Interrupted |
 
-`scan` also reads code coverage (kirimasim CLI 2.10, `--code-coverage=line,branch`). A plan selects a point of kind `line` or `branch` by its instance's full hierarchical name, its source, `ordinal` and `arm` (the U3 entry; see [plan-code.json](docs/example/plan-code.json)). Such points are `HIT` or `MISS` like covers; an unmeasured point is `UNSUPPORTED`. `--code-coverage` changes the `design` value, so keep plans for runs with and without it apart.
+Run kirimasim with `--code-coverage=line,branch` or, on builds with P12 M3, `--code-coverage=line,branch,toggle`. See the [line and branch walkthrough (Japanese)](docs/example/README.md#6-行と分岐を分類するu3-の入口) and [plan-code.json](docs/example/plan-code.json). Select each point by `kind`, full instance path, source position, `ordinal` and `arm`. For a toggle on the least significant bit, use `rise@0` or `fall@0` for `arm`.
+
+A positive `count` gives `HIT` and zero gives `MISS`. An unmeasured point is `UNSUPPORTED` (`UNMEASURED`). The `--code-coverage` option changes `design`, so keep separate plans for runs with and without it.
 
 Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
 
 ## Running U1 analyze
 
-`analyze` does the same matching as `scan`, then searches for a witness of each missed (`MISS`) point with checkers. It replays every witness on the unchanged DUT in kirimasim, and calls a point `REACHABLE` only when every sample matches and the cover first holds at the witness's sample. A point without a witness is `INCONCLUSIVE`. No checker starts for points that were already hit.
+`analyze` does the same matching as `scan`, then searches for a witness of each missed (`MISS`) named `cover property` with checkers. It replays every witness on the unchanged DUT in kirimasim, and calls a point `REACHABLE` only when every sample matches and the cover first holds at the witness's sample. A point without a witness is `INCONCLUSIVE`. No checker starts for points that were already hit.
 
 The plan's `formal.backends` selects the checkers: `informal` is the added CLI of the [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) fork (U1a), and `native` is [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) (U1b). The example's [plan.json](docs/example/plan.json) uses both; [plan-informal.json](docs/example/plan-informal.json) uses the fork alone.
 
@@ -136,7 +157,7 @@ In the example, a state machine steps through `00 → 01 → 10 → 00`. With th
 | `cp_10` | Not reached at depth 2. At depth 3 both checkers reach it at sample 2, and the simulation hit it once with `+drive`. | Replay the witness on the original DUT and add it to the tests. |
 | `cp_11` | Not reached by either checker even at depth 20. IC3 on the upstream InFormal shell returned `unreachable`, and independent checkers confirmed its certificate (the invariant `!(hi && lo)`). | Undecided in U1. U2b calls it `UNREACHABLE` and writes a review candidate; a person reviews whether the specification also means the design never to reach it. |
 
-UNR starts with the named `cover property` points that kirimasim already writes. Code coverage such as statements, branches, toggles and FSMs comes after the meaning of each measurement point and the simulator's output contract are confirmed. Unreachable points are written out as review candidates, and the original coverage is kept.
+This example proves that `cp_11`, the named cover for state `11`, is unreachable. Automatic extraction and analysis of FSM states and transitions are planned for U4c.
 
 The [`local-coverage-unreachable` example in lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) does the same classification with SBY and Verilator. UNR follows its classification vocabulary and uses its circuit as the second example. Approved exclusions are applied by [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress).
 
@@ -171,7 +192,7 @@ This repository is developed as part of the kirimasim series. The diagram is bas
 kirimasim-unr works after simulation and before coverage sign-off. kirimasim-regress runs a verification plan and reports how much coverage was hit; UNR takes the points that were still missed and finds out why. It does not simulate, it does not prove anything itself, and it never applies an exclusion.
 
 1. **Read (U0, available now).** UNR reads the result file and coverage file that kirimasim wrote, checks that the run is usable as evidence, and matches the points named in a plan. This is the arrow from kirimasim-unr to kirimasim in the diagram.
-2. **Search and replay (U1; U1a–U1c are available now).** For each missed point, UNR asks the checkers kirimasim-formal and kirimasim-formal-native for an input sequence that reaches it, and replays that sequence on the original design in kirimasim's four-state simulation. A point that replays is a missing test. The checkers are not in the diagram because kirima-meta does not manage them.
+2. **Search and replay (U1; U1a–U1c are available now).** For each missed named cover, UNR asks the checkers kirimasim-formal and kirimasim-formal-native for an input sequence that reaches it, and replays that sequence on the original design in kirimasim's four-state simulation. A point that replays is a missing test. The checkers are not in the diagram because kirima-meta does not manage them.
 3. **Prove and review (U2; the U2b certificate route is implemented).** A point is called unreachable only when a proof is checked independently of the checker that produced it. Such points become review candidates. A person decides whether to exclude each one and writes the exclusion into the kirimasim-regress plan; UNR does not edit the coverage or the plan.
 
 So UNR sits between the simulator and the checkers, and it hands its conclusions to people rather than to the coverage database.

@@ -1,4 +1,4 @@
-# U0〜U3 の試験
+# U0〜U4 の試験
 
 標準ライブラリの `unittest` だけを使います。リポジトリのルートで実行します。
 
@@ -114,15 +114,15 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 ## U3 の入口の試験
 
-`test_u3.py` は、例題を `--code-coverage=line,branch` で実行した[固定入力](fixtures/README.md)と [plan-code.json](../docs/example/plan-code.json) で、`scan` がコードカバレッジの行と分岐を読んで分類することを確かめます（受け入れ試験 E01〜E05）。
+`test_u3.py` は、例題を `--code-coverage=line,branch` で実行した[固定入力](fixtures/README.md)と [plan-code.json](../docs/example/plan-code.json) で、`scan` がコードカバレッジの行と分岐を読んで分類することを確かめます（受け入れ試験 E01〜E05）。トグルの読み取り試験（U4 の入口）は E06 です。
 
 | クラス | 確かめること |
 |---|---|
-| `Scan` | E01、E03。`idle` と `drive` の分類、カウンター `{"count": n}`、計画外の件数、`--coverage-scope` の実行、未計測の点（`UNMEASURED`）、`toggle` を含む `code-2` の実行（U4 の入口。`toggle` の点も回数で分類し、計画とカバレッジの `arm` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言は空）、cover の点のキーが U0 と同じこと |
+| `Scan` | E01、E03、E06。`idle` と `drive` の分類、カウンター `{"count": n}`、計画外の件数、`--coverage-scope` の実行、未計測の点（`UNMEASURED`）、`toggle` を含む `code-2` の実行（U4 の入口。`toggle` の点も回数で分類し、計画とカバレッジの `arm` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言は空）、cover の点のキーが U0 と同じこと |
 | `Mapping` | E02。番号・列・インスタンス・種類・`arm` の違い、`code` のない実行、ファイル番号だけの違い |
 | `Rejected` | E04。計画と入力の不備（11種）、範囲と種類の食い違い |
 | `Analyze`、`MixedAnalyze` | E05。コードの点だけの計画は検証器を起動せず、未達の行と分岐は `NO_FORMAL_TARGET`。cover と混ぜた計画では、偽の検証器が cover だけを1回ずつ探す |
-| `RealKirimasim` | `KIRIMASIM` を指定したときだけ。例題をコードカバレッジ付きで実行して固定入力と照合し、`scan` と基準再実行（`code` の比較）を確かめる。`toggle` を計測できる本体（main 93613a0b 以降）では `toggle` の点も確かめる |
+| `RealKirimasim` | `KIRIMASIM` を指定したときだけ。例題をコードカバレッジ付きで実行して固定入力と照合し、`scan` と基準再実行（`code` の比較）を確かめる。`toggle` を計測できる本体（main 93613a0b 以降）では `toggle` の点も確かめる（E06） |
 
 2026年12月14日に、kirimasim 0.6.1 の 7576f3bf（P12 M2 まで。`toggle` の試験は skip）と main の 93613a0b（P12 M3 まで）で合格しました。どちらの実出力も固定入力と `tool` と `timing` 以外が同じでした。
 

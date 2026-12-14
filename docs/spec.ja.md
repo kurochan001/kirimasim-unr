@@ -130,7 +130,7 @@ kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 | `manifest.json` | `schema=kirimasim-unr.manifest/1`、`complete=true`、コマンド、版、計画・入力・生成物の SHA-256 一覧、実行条件、終了値。自己ハッシュは含めない |
 | `points.json` | `schema=kirimasim-unr.points/1`、計画順の `points` 配列。ID、点識別、カウンター、`scan`、警告、各キー。照合不能なら理由と未確定値を明示 |
 | `report.json` | `schema=kirimasim-unr.report/1`、`mode`、`exit_code`、`selected`、`unselected`、`scan_counts`、`verdict_counts`、`results` 配列。各 ID に判定、理由、証拠の相対パス、検証器別の生ステータスを記録 |
-| `review-candidates.json` | `schema=kirimasim-unr.review/1` と `candidates` 配列。U0、U1 と `proof` のない計画は常に空。U2b 以降は第6節を満たす候補だけ。各候補は ID、種類、完全階層名、3つのキー、`verdict=UNREACHABLE`、経路、確かめた範囲（`checked_scope`）、適用範囲（`scope`、仮定と役割）、補助不変条件、パラメーターの申告、証明エンジンと証拠の種類、環境の仮定を外した結果、根拠ファイルの相対パスと SHA-256、回帰の除外の行の下書き（`exclude_draft`、理由の分類は空）、`review=PENDING` を持つ |
+| `review-candidates.json` | `schema=kirimasim-unr.review/1` と `candidates` 配列。U0、U1 と `proof` のない計画は常に空。U2b 以降は第6節を満たす候補だけ。各候補は ID、種類、完全階層名、3つのキー、`verdict=UNREACHABLE`、経路、確かめた範囲（`checked_scope`）、適用範囲（`scope`、仮定と役割）、補助不変条件、パラメーターの申告、証明エンジンと証拠の種類、環境の仮定を外した結果（まとめて外した `without_environment` と、1つずつ外した `without_each`）、根拠ファイルの相対パスと SHA-256、回帰の除外の行の下書き（`exclude_draft`、理由の分類は空）、`review=PENDING` を持つ |
 | `evidence/<run_key>/` | U1 以降。検証器ごとの実行引数、版、標準出力・エラー、終了値、生 JSON、トレース、検算・再生結果。U2 ではモデルと証明の検査記録も保持 |
 | `formal.json` | U1d 以降、指定したときだけ。`schema=kirimasim-regress.formal/1`。計画の対象ごとに種類 `cover` のチェックを1件。`REACHABLE` は `reached` とトレースの相対パス、探索を完了した有界の未達は深さ付きの `unreached`、時間切れは `timeout`、その他の未決着は `unknown`、エラーは `error`。`UNREACHABLE` の表し方は回帰側の形式に無いので、決まるまで出力しない |
 
@@ -276,7 +276,7 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 3. 到達不能の証明書は Certifaiger、`aigsplit`、`aigtocnf`、Kissat ですべての条件が充足不能（終了値20）、到達の証明書は `aigsim` で bad に届くことを確かめます。1つでも認められなければ、その実行の結論をすべて使わず `ERROR`（`CERTIFICATE_INVALID`）、時間切れは `INCONCLUSIVE`（`CERTIFICATE_CHECK_TIMEOUT`）、証明書がなければ `INCONCLUSIVE`（`NO_CERTIFICATE`）です。
 4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。既達の cover は、計画の対象かどうかによらず、インスタンス直下のすべてを調べます。対象外の cover なら、所見（`findings` の `kind=disagreement`）に残し、同じ実行の点すべてに通知を付けて終了値3にします。
 5. 仮定があるときは、`formal.required` のすべての cover と、シミュレーションで既達のすべての cover が、同じ実行で到達し、その到達の証明書を `aigsim` で確かめられなければなりません。必須の cover が1つでも到達不能なら、その実行で到達不能にした点はすべて `INCONSISTENT`（`OVERCONSTRAINED`、終了値2）、確かめられなければ `INCONCLUSIVE`（`REQUIRED_NOT_CONFIRMED`）です（既達の cover の到達不能は4の `DISAGREEMENT`）。仮定がないときに必須の cover が到達不能なら、RTL の不具合の候補として所見に残します。
-6. `environment` の仮定があるときは、それらを `assume -disable` で外した2回目の実行の結果を、点ごとに `without_environment` に記録します（証明書は検査しない参考情報）。
+6. `environment` の仮定があるときは、それらを `assume -disable` で外した2回目の実行の結果を、点ごとに `without_environment` に記録します（証明書は検査しない参考情報）。`environment` の仮定が2つ以上あれば、1つずつ外した実行も仮定の数だけ加え、点ごとの `without_each` に、仮定ごとの状態と、外すと到達する仮定の一覧 `leans_on`（その仮定に頼った到達不能）を記録します。1つだけなら2回目の実行がそのまま `without_each` になります。どちらも判定と候補の可否には使いません（2026年12月14日に追加）。
 
 経路 A だけの結果の候補には、`checked_scope` に「InFormal の証明エンジンと SAT ソルバーを独立に確認。SV の展開、Btor2 への変換、ビット展開は InFormal を信頼」と書きます。
 

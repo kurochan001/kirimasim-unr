@@ -88,7 +88,7 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 | `NotProven`（3件） | P01 | 証明書のない到達不能は `NO_CERTIFICATE`。シェルが到達と答えた点は `SHELL_COVERED`、決着しない点は `NOT_PROVEN`。U1 の答えは `search` に残る |
 | `WrongProofs`（4件） | P05 | 条件が充足可能、Certifaiger の拒否、到達のトレースの不一致は `CERTIFICATE_INVALID`（終了3、既達の `state_10` には `notices`）。検査の時間切れは `CERTIFICATE_CHECK_TIMEOUT` |
 | `Contradictions`（3件） | P06、P09 | 再生できた到達例、再生に失敗した検証器の到達例、シミュレーションの既達と、シェルの到達不能は `DISAGREEMENT`。同じ実行の他の点は `RUN_HAS_PROBLEMS` で候補にしない |
-| `Assumptions`（4件） | P04、P08 | DUT に `en=0` の仮定（`environment`）を足し、必須の `cp_10` が到達不能なら `OVERCONSTRAINED`、終了2。仮定を外した2回目の実行（`assume -disable`）で `cp_10` は到達。確かめられなければ `REQUIRED_NOT_CONFIRMED`。条件付きの候補の適用範囲。`environment` の仮定で `formal.required` が空なら終了2 |
+| `Assumptions`（6件） | P04、P08 | DUT に `en=0` の仮定（`environment`）を足し、必須の `cp_10` が到達不能なら `OVERCONSTRAINED`、終了2。仮定を外した2回目の実行（`assume -disable`）で `cp_10` は到達。環境の仮定が2つなら1つずつ外した実行が2回加わり（シェルの起動4回）、`without_each` の `leans_on` は外すと到達する仮定だけ。1つなら2回目の実行がそのまま `without_each`。確かめられなければ `REQUIRED_NOT_CONFIRMED`。条件付きの候補の適用範囲。`environment` の仮定で `formal.required` が空なら終了2 |
 | `RequiredWithoutAssumptions` | P07 | 仮定なしで必須の cover が到達不能なら所見に残し、その点は `REQUIRED_BEHAVIOUR` で候補にしない |
 | `ModelIdentity`（7件） | P10 | 別の cover・DUT にない名前の `bad`、別の制約、数の合わないビットレベルのモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違いは `ERROR` |
 | `ShellFailures`（4件） | — | シェルの終了値、報告の欠落、一覧の欠落、時間切れ |
@@ -101,7 +101,7 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 
 偽のシェルは、実際の L0 と同じ形の AIGER も書きます。ビットレベルのモデルは入力 `clk`・`en`（と自由な入力）、保持するだけのラッチ `hi`・`lo`、制約 `!en` で、到達不能の証明書は `hi & lo` を bad に持ちます（`cert_bad` で `hi` か `lo` だけにできます）。偽の検査器は、ファイルの末尾のコメントの `label=<cover>` で答えを決めます。偽の kirimasim は、基準再実行で `--wave` を受けると、例題の4クロックの波形を書きます（`baseline_flip` で値を変えられます）。`test_invariant.py` は、手で書いた AIGER と VCD で、不変条件の表示（AND・OR・否定、多ビットの状態、証明書だけのラッチ、2進形式、壊れたファイル、大きな回路の切り詰め）と、波形への照らし合わせ（立ち上がりの数え方、上位ビットから並ぶ値、X、昇順の範囲・欠けた名前・幅の違い、仮定の外、波形やクロックがない場合）を確かめます。
 
-`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。テストベンチで `WIDTH` を与える I05 も、実際の `kirimasim inspect` で確かめます。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf と main の 93613a0b、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で8件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
+`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。テストベンチで `WIDTH` を与える I05 も、実際の `kirimasim inspect` で確かめます。機能モードに2つ目の環境の仮定 `b != 15` を足した例で、`gu-test` が `as_functional_mode` だけに頼り、`gu-guard` はどちらにも頼らないこと（`without_each`）も確かめます。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf と main の 93613a0b、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で9件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
 
 ```bash
 tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ

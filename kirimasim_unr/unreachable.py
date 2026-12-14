@@ -91,7 +91,18 @@ def answer(run: ProofRun, label: str) -> dict[str, Any]:
                     f"上流シェルは決着しませんでした（{prop.status}）", proven=False)
 
 
-def _record(run: ProofRun, relaxed: ProofRun | None, label: str) -> dict[str, Any]:
+def _relaxed(run: ProofRun, label: str) -> dict[str, Any]:
+    other = run.properties.get(label)
+    return {
+        "evidence": run.evidence,
+        "disabled_assumptions": list(run.disabled),
+        "status": other.status if other and run.problem is None else None,
+        **({"problem": run.problem.reason} if run.problem else {}),
+    }
+
+
+def _record(run: ProofRun, relaxed: ProofRun | None, label: str,
+            each: dict[str, ProofRun] | None = None) -> dict[str, Any]:
     record: dict[str, Any] = {"route": ROUTE, "evidence": run.evidence}
     if run.problem is not None:
         record["problem"] = run.problem.reason
@@ -99,21 +110,23 @@ def _record(run: ProofRun, relaxed: ProofRun | None, label: str) -> dict[str, An
     if prop is not None:
         record.update(prop.record())
     if relaxed is not None:
-        other = relaxed.properties.get(label)
-        record["without_environment"] = {
-            "evidence": relaxed.evidence,
-            "disabled_assumptions": list(relaxed.disabled),
-            "status": other.status if other and relaxed.problem is None else None,
-            **({"problem": relaxed.problem.reason} if relaxed.problem else {}),
-            "note": "証明書を検査していない参考の結果です",
+        record["without_environment"] = dict(_relaxed(relaxed, label), note="証明書を検査していない参考の結果です")
+    if each:
+        runs = {assumption: _relaxed(item, label) for assumption, item in each.items()}
+        record["without_each"] = {
+            "runs": runs,
+            # Removing one of these alone makes the cover reachable: the proof leans on each of them.
+            "leans_on": [a for a, r in runs.items() if r["status"] == "covered"],
+            "note": "環境の仮定を1つずつ外した、証明書を検査していない参考の結果です",
         }
     return record
 
 
-def combine(u1: dict[str, Any], run: ProofRun, relaxed: ProofRun | None, label: str) -> dict[str, Any]:
+def combine(u1: dict[str, Any], run: ProofRun, relaxed: ProofRun | None, label: str,
+            each: dict[str, ProofRun] | None = None) -> dict[str, Any]:
     """The point's outcome from U1's answer and the proof (rules 1 and 2 of the module)."""
     proof = answer(run, label)
-    record = _record(run, relaxed, label)
+    record = _record(run, relaxed, label, each)
     evidence = sorted(set(u1.get("evidence", [])) | {run.evidence} | ({relaxed.evidence} if relaxed else set()))
     base = {k: v for k, v in u1.items() if k not in ("verdict", "reason", "exit_code", "message", "evidence")}
     base.update(evidence=evidence, proof=record)
@@ -376,6 +389,7 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "engine": proof.get("engine"),
             "evidence_kind": proof.get("evidence_kind"),
             "without_environment": proof.get("without_environment"),
+            "without_each": proof.get("without_each"),
             # For the review: these start as X in the four-valued simulation (spec PR-02).
             "uninitialized_states": proof.get("uninitialized_states", []),
             # The invariant read back to RTL names; trusts InFormal's bit order (request F7).

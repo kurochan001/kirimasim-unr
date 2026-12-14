@@ -288,7 +288,12 @@ def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTool
 def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certificates.CheckTools,
            tool_hashes: dict[str, Any], targets: list[PointResult], covers: set[str],
            outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any]) -> proof.ProofRun:
-    """Run the proof (and the run without the environment assumptions) and fold it into ``outcomes``."""
+    """Run the proof (and the runs without the environment assumptions) and fold it into ``outcomes``.
+
+    With environment assumptions, one run disables them all (``without_environment``). With two or
+    more, one more run per assumption disables only that one (``without_each``), so the review sees
+    which assumption a proof leans on (spec PR-01). None of them is checked: reference only.
+    """
     plan = prep.plan
     assert plan.proof is not None
     labels = [p.target.label for p in targets]
@@ -304,9 +309,12 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
     main = run((), check_tools)
     environment = plan.environment()
     relaxed = run(environment, None) if environment else None
+    each = {label: run((label,), None) for label in environment} if len(environment) > 1 else {}
+    if relaxed is not None and not each:
+        each = {environment[0]: relaxed}  # One environment assumption: the same run.
     for point in targets:
         outcomes[point.target.id] = unreachable.combine(outcomes[point.target.id], main, relaxed,
-                                                        point.target.label)
+                                                        point.target.label, each)
     waves = _waves(prep, out, outcomes)
     simulated = {}
     for point in targets:
@@ -337,10 +345,10 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
     }
     if relaxed is not None:
         record["without_environment"] = relaxed.summary()
+        record["without_each"] = {label: item.summary() for label, item in each.items()}
     analysis["proof"] = record
-    for item in (main, relaxed):
-        if item is not None:
-            _write_json(item.directory / "proof.json", item.summary())
+    for item in {id(i): i for i in (main, relaxed, *each.values()) if i is not None}.values():
+        _write_json(item.directory / "proof.json", item.summary())
     return main
 
 

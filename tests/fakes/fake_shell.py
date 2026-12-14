@@ -28,6 +28,7 @@ SCENARIO = {
     "exit_code": 0,
     "statuses": {},          # label -> shell status (covered, unreachable, undetermined, ...).
     "disabled_statuses": {},  # label -> status when any assumption is disabled.
+    "disabled_by": {},       # assumption -> {label -> status} when that assumption is disabled (after the above).
     "no_certificate": [],    # Labels whose summary has file null (k-induction with k >= 2).
     "no_summary": [],        # Labels without a summary.
     "bad_name": {},          # label -> the name of the bad property in its Btor2 model.
@@ -93,6 +94,8 @@ def main() -> int:
         status = s["statuses"].get(label, DEFAULT.get(label, "covered"))
         if disabled:
             status = s["disabled_statuses"].get(label, status)
+        for assumption in disabled:
+            status = s["disabled_by"].get(assumption.rpartition(".")[2], {}).get(label, status)
         prop = {"name": f"{top}.{label}", "kind": "cover", "status": status, "engine": "informal-ic3", "ms": 1}
         if status == "covered":
             prop["depth"] = 2

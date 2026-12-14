@@ -168,6 +168,24 @@ class RealProof(ScanCase):
         # GU_TEST depends on the contract: without it the shell covers it.
         self.assertEqual(candidates["gu-test"]["without_environment"]["status"], "covered")
         self.assertEqual(candidates["gu-guard"]["without_environment"]["status"], "unreachable")
+        self.assertEqual(candidates["gu-test"]["without_each"]["leans_on"], ["as_functional_mode"])
+
+    def test_each_environment_assumption(self) -> None:
+        # A second environment assumption the proofs do not need: GU_TEST leans on the functional mode only.
+        self.tree.edit_text("docs/example-l1/guarded_unit_functional.sv", " g_stall: cover",
+                            " as_b_small: assume property (@(posedge clk) b != 4'd15);\n g_stall: cover")
+        self.tree.edit("docs/example-l1/plan-guarded-unit-functional-proof.json", lambda doc: (
+            doc["formal"]["assumptions"].append("as_b_small"),
+            doc["formal"]["assumption_roles"].update(as_b_small="environment")))
+        code, report, review = self.l1("plan-guarded-unit-functional-proof.json")
+        self.assertEqual(code, 0)
+        candidates = {c["id"]: c for c in review["candidates"]}
+        self.assertEqual(set(candidates), {"gu-guard", "gu-test"})
+        self.assertEqual(candidates["gu-test"]["without_each"]["leans_on"], ["as_functional_mode"])
+        self.assertEqual({a: r["status"] for a, r in candidates["gu-test"]["without_each"]["runs"].items()},
+                         {"as_functional_mode": "covered", "as_b_small": "unreachable"})
+        self.assertEqual(candidates["gu-guard"]["without_each"]["leans_on"], [])
+        self.assertEqual(set(report["analysis"]["proof"]["without_each"]), {"as_functional_mode", "as_b_small"})
 
     def test_l05_overconstrained(self) -> None:
         code, report, review = self.l1("plan-guarded-unit-overconstrained.json")

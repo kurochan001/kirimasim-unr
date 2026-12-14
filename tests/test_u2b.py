@@ -245,6 +245,36 @@ class Assumptions(ProofCase):
         self.assertEqual(candidate["scope"]["assumptions"], [{"label": "as_en_low", "role": "environment"}])
         self.assertEqual(candidate["without_environment"]["status"], "unreachable")
 
+    def test_each_environment_assumption(self) -> None:
+        # Two environment assumptions: one run without both, and one run without each (spec PR-01).
+        self.change_dut("as_any: assume property (@(posedge clk) 1);\n")
+        self.set_formal(assumptions=["as_en_low", "as_any"],
+                        assumption_roles={"as_en_low": "environment", "as_any": "environment"})
+        self.fork_scenario(report_patch={"assumptions": ["as_en_low", "as_any"]},
+                           property_patch={"cp_10": {"status": "INCONCLUSIVE", "sample": None, "vcd": None}})
+        self.shell_scenario(disabled_by={"as_en_low": {"cp_11": "covered"}})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(len(self.launches(self.shell_log)), 4)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["without_environment"]["status"], "covered")
+        each = candidate["without_each"]
+        self.assertEqual(each["leans_on"], ["as_en_low"])
+        self.assertEqual({a: r["status"] for a, r in each["runs"].items()},
+                         {"as_en_low": "covered", "as_any": "unreachable"})
+        self.assertEqual(each["runs"]["as_any"]["disabled_assumptions"], ["as_any"])
+        tcl = (self.out() / each["runs"]["as_any"]["evidence"] / "prove.tcl").read_text(encoding="utf-8")
+        self.assertIn("assume -disable fsm.as_any\n", tcl)
+        self.assertNotIn("as_en_low", tcl.replace("UNR", ""))
+        self.assertEqual(set(docs["report"]["analysis"]["proof"]["without_each"]), {"as_en_low", "as_any"})
+
+    def test_one_environment_assumption_is_its_own_run(self) -> None:
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(len(self.launches(self.shell_log)), 2)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["without_each"]["runs"]["as_en_low"]["evidence"],
+                         candidate["without_environment"]["evidence"])
+        self.assertEqual(candidate["without_each"]["leans_on"], [])
+
     def test_required_not_confirmed(self) -> None:
         self.shell_scenario(statuses={"cp_10": "undetermined"})
         docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)

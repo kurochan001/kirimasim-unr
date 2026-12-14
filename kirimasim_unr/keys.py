@@ -15,16 +15,23 @@ from .plan import Plan, Target
 KEY_VERSION = "kirimasim-unr.keys/1"
 
 
-def point_key(design: str, kind: str, name: str, source: tuple[int, int, int]) -> str:
-    """The simulation design, kind, full hierarchy and source of a point."""
-    return digest({
+def point_key(design: str, kind: str, name: str, source: tuple[int, int, int],
+              ordinal: int | None = None, arm: str | None = None) -> str:
+    """The simulation design, kind, full hierarchy and source of a point.
+
+    A code point (U3) adds its ordinal and arm; the key of a cover is as before.
+    """
+    content: dict[str, Any] = {
         "key": "point",
         "version": KEY_VERSION,
         "design": design,
         "kind": kind,
         "name": name,
         "source": list(source),
-    })
+    }
+    if ordinal is not None:
+        content.update(ordinal=ordinal, arm=arm)
+    return digest(content)
 
 
 def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
@@ -45,7 +52,9 @@ def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
         "initial": plan.initial,
         "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
         "assumptions": list(plan.assumptions),
-        "target": {"kind": target.kind, "label": target.label},
+        "target": ({"kind": target.kind, "label": target.label} if target.ordinal is None else
+                   {"kind": target.kind, "name": target.name, "source": list(target.source[1:]),
+                    "ordinal": target.ordinal, "arm": target.arm}),
     })
 
 

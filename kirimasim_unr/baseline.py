@@ -20,7 +20,8 @@ from .errors import InputError, UnrError
 from .jsonutil import JsonError, load_json_strict
 
 BASELINE_TIMEOUT_S = 600
-COMPARED = ("design", "instances", "points", "unmeasured", "directives")
+# U3: the code part as well; a run without --code-coverage has none on either side.
+COMPARED = ("design", "instances", "points", "unmeasured", "directives", "code")
 
 
 @dataclass

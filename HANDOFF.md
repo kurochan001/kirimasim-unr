@@ -2,6 +2,8 @@
 
 2026年12月14日 · Claude Code 向け
 
+**U3 の入口を実装しました（2026年12月14日）。** 本体の main（93613a0b）に P8 M1 と P12 M1〜M3 が入ったので、`scan` が kirimasim の `--code-coverage` の行と分岐の点を読み、本体の測定点の識別（種類、インスタンス、位置、番号）で照合して分類するようにしました。目標の生成器（D6、推奨案で C++ 側に置くと決定）はまだないので、`analyze` は未達の行と分岐を `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします（[U3 の入口の実装記録](#u3-の入口の実装記録2026年12月14日)）。
+
 **U2b の経路 A（証明書）を実装しました（2026年12月14日）。** 計画に `proof` の節があれば、`analyze` は U1 の探索の後に上流シェルで DUT のすべての cover を証明にかけ、証明書を InFormal と独立の固定版の検査器（Certifaiger、AIGER ツール、Kissat）で確かめて、確かめた点だけを `UNREACHABLE` にし、レビュー候補を出します。例題 L0 の `cp_11`、L1 の `default` の2項目と `gu-guard`、機能モードの `gu-test` が `UNREACHABLE` になり、教材の強すぎる仮定の負例は `OVERCONSTRAINED` になりました（[U2b の実装記録](#u2b-の実装記録2026年12月14日)）。
 
 **U1a〜U1c の `analyze` は完了しました（2026年12月14日）。** フォークの追加 CLI と独自版で未達の点の到達例を探し、元の DUT のまま kirimasim で再生して確かめ、2つの答えを点ごとにまとめます。受け入れ試験の B01〜B16 は偽の検証器と偽のシミュレータで通り、例題と4つの変種では実際のフォーク（2e6dd928）、独自版（78069b3 のソース）、kirimasim 0.6.1（7576f3bf）でも通っています。U1c の例題 L1（[docs/example-l1](docs/example-l1/README.md)、教材の2回路）では、教材が到達可能とした項目がすべてフォーク単独で再生に成功し、L01〜L03 が通りました（[U1 の実装記録](#u1-の実装記録2026年12月14日)）。U0 の `scan` は2026年12月13日に完了しています（[U0 の実装記録](#u0-の実装記録2026年12月13日)）。検証器やシミュレータ本体には手を入れていません。
@@ -10,10 +12,10 @@
 
 ## 現在地
 
-- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A を実装した Python パッケージ `kirimasim_unr` です。回帰への出力（U1d）、経路 B、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
+- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3 の入口（コードカバレッジの読み取りと分類）を実装した Python パッケージ `kirimasim_unr` です。回帰への出力（U1d）、経路 B、コードの点の目標の生成、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
 - 2026年12月13日に計画をレビューし、仕様を 0.2 にしました。変更の理由と確認した範囲は[レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)にあります。計画の例には `formal.inputs` が加わっています。
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
-- 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。文や分岐などは本体 P12 の計画段階です。既存の `points` は機能カバレッジの bin です。
+- 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。既存の `points` は機能カバレッジの bin です。2026年12月14日の main（93613a0b）には P12 M1〜M3 の `--code-coverage=line,branch,toggle` があり、カバレッジに `code` の欄が加わります（U3 の入口で対応）。
 - kirima-meta の管理対象です（[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6)）。スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) には 45876d9 が記録されています。
 - はじめての人向けに、[UNR とは何か](docs/what-is-unr.ja.md)、[用語集](docs/glossary.ja.md)、[FAQ](docs/faq.ja.md)、[Z3 の解説](docs/z3.ja.md) があります。説明の図は `docs/diagrams/` の SVG（`fsm-example`、`unr-flow`、`scan-order`、`bmc-unrolling`、`induction`、`certificate-check`）で、`fsm-example` は [FSM の再現手順](docs/example/README.md) でも使っています。仕様や `scan` の判定順を変えたときは、この4つの記述と図も合わせて直してください。
 - 共通の2つの CLI は有界探索です。非有界の証明は、フォークに同梱の上流シェル（`informal shell --certificate`）を UNR が直接呼んで得ています（U2b）。
@@ -91,7 +93,7 @@ python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
 
 - 選択した bin の照合の規則を U5 で決めます。それまでは計画外の件数に残り、警告 `UNSELECTED_MAY_INCLUDE_TARGET` が出ます。
 - U1 の基準再実行（IN-02.5）では、記録した `--seed` と `--fail-on-error` を引き継ぎます。それ以外のオプションをどこまで受理するかは、そのときに決めます。
-- U3 でコードカバレッジを扱うときは、新しい本体（7576f3bf 以降）がカバレッジに加える `code` の欄（`definitions=code-1`）の契約を確認します。U0 は `--code-coverage` を含む結果を終了2で拒否します。
+- U3 でコードカバレッジを扱うときは、新しい本体（7576f3bf 以降）がカバレッジに加える `code` の欄（`definitions=code-1`）の契約を確認します。U0 は `--code-coverage` を含む結果を終了2で拒否します。（U3 の入口で対応済み。main 93613a0b のカバレッジ仕様に合わせて `code-1` と `code-2` を受理する）
 
 ## U1 の実装記録（2026年12月14日）
 
@@ -281,6 +283,48 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 - パラメーターは上書きなし（`{}`）の申告だけ。本体の K2（`kirimasim inspect`）が入れば照合に切り替える。
 - 候補の `exclude_draft` の書式と、回帰の除外の行から UNR の証拠を指す方法は、回帰側の G1・G2 と合わせて U5 で決める。
 - 検査器の導入は、推奨案（固定版を利用者の手元でビルドし、`PROOF_TOOLS` で渡す）で [tools/build-proof-tools.sh](tools/build-proof-tools.sh) にした。スクリプトは固定版のコミットを確かめてからビルドする。フォークの third-party.md の固定版が変わったら、スクリプトの3つのコミットも合わせて更新し、`test_example_proof.py` を流し直す。保守者が別の導入方法（パッケージ、コンテナなど）を選んだら差し替える。
+
+## U3 の入口の実装記録（2026年12月14日）
+
+本体の main（93613a0b）で P8 M1（`kirimasim inspect`）と P12 M1〜M3（CLI 2.10 の `--code-coverage=line,branch,toggle` と `--coverage-scope`、カバレッジ仕様の `code` の欄）が入ったので、U3 のうち本体の測定定義だけで作れる入口を実装しました。目標の生成は D6 の生成器を待ちます。仕様は IN-01〜IN-04、OUT-01 と[第7節の「U3 の入口」](docs/spec.ja.md#u3-の入口2026年12月14日)にあります。
+
+### 構成
+
+| ファイル | 変更 |
+|---|---|
+| `kirimasim_unr/plan.py` | `CODE_KINDS`（`line`、`branch`、`toggle`）。コードの点は `label` の代わりに `ordinal` と `arm` を持ち、`name` は `simulation.instance` かその下のインスタンス。`Target.label` は `None` になりうる |
+| `kirimasim_unr/coverage.py` | 結果の `args` の `--code-coverage`（種類の検査）と `--coverage-scope`（複数可）。`code` の欄の検査（`CodePoint`、`_check_code`）、実行との対応（`check_code_selection`）、コードの点の照合と分類（`_classify_code`）、計画外の件数 `code`・`code_unmeasured` |
+| `kirimasim_unr/keys.py` | コードの点の `point_key` に `ordinal` と `arm`、`model_key` の対象に名前・行・列・番号・方向。cover の点のキーは変えない（版は `keys/1` のまま） |
+| `kirimasim_unr/scan.py`、`report.py` | 点の行の `ordinal`、`arm`、カウンター `{"count": n}`。計画外の件数の2つの配列 |
+| `kirimasim_unr/analyze.py`、`unreachable.py` | 未達のコードの点は `UNSUPPORTED`（`NO_FORMAL_TARGET`、終了値4）で検証器を起動しない。証明の通知はラベルのある点だけに付ける |
+| `kirimasim_unr/baseline.py` | 基準再実行で `code` も比べる |
+| `docs/example/plan-code.json`、`tests/fixtures/u3/`、`tests/test_u3.py` | 例題の計画（cover 2点、`if (en)` の2方向、2行）、7576f3bf の実出力の固定入力、受け入れ試験 E01〜E05 |
+
+### 仕様に書かれていない点で実装が決めたこと
+
+1. 照合は種類、インスタンス、行、列、`ordinal` の一致で行い、ファイル番号は cover と同じく警告だけにする。同じ4項目でファイル番号だけが違う行が複数あれば、計画のファイル番号で選び、それでも1つに決まらなければ `DUPLICATE_NAME`。`arm` は識別には使わず、違えば `ARM_MISMATCH`（番号がずれて別の方向を指すことを見つけるため）。
+2. `code` のない実行や、計測していない種類の点は `NOT_FOUND`。`--code-coverage` と `code` の有無・種類が合わない入力、`--coverage-scope` と `scopes` が合わない入力は、点ごとの問題ではなく入力不備（終了2）。`--coverage-scope` を省くと本体は設計のすべてのルートを `scopes` に書くが、`args` からはルートが分からないので照合しない。
+3. `definitions` は `toggle` を選べば `code-2`、選ばなければ `code-1` だけを受理する。`kinds` の並びは本体が決める（`--code-coverage=branch,line` でも `["line","branch"]`）ので集合で比べる。
+4. `toggle` の点は計測されていても `UNSUPPORTED`（`UNSUPPORTED_KIND`、U4）。未計測の点は `UNSUPPORTED`（`UNMEASURED`）で、理由を `message` に入れる。
+5. `--code-coverage` を付けた実行の `design` は付けない実行と違う（例題では `5fc59297…` と `2ccfb185…`）。cover の点の `point_key` も変わるので、2つの実行の結果を混ぜない。
+6. 計画のコードの点の二重選択は、種類・名前・位置・番号の組で判定する。
+7. 混ぜた計画（cover とコードの点）では、cover だけを U1・U2b と同じく探し、証明する。既達の cover の検査や通知の対象もラベルのある点だけ。
+
+### 試験結果
+
+`./check.sh` が Python 3.14.7（ツールなし）で通りました。単体試験は249件で、ツールを指定しないときは実ツールの29件（U2b までの26件と U3 の3件）が skip になります。Python 3.12.14 で、`FORK`（2e6dd928）、`NATIVE`（78069b3）、`PROOF_TOOLS` と、`KIRIMASIM` に作業用ディレクトリでビルドした kirimasim main の 93613a0b（Release、Z3 と DPI なし）を指定して、249件すべてが通りました。U1・U2b の実ツール試験も新しい本体で変わりませんでした。`test_u3.py` の実ツールの3件は 7576f3bf でも通り（`toggle` の1件は skip）、どちらの本体の行と分岐の出力も固定入力と `tool`・`timing` 以外が同じでした。
+
+| ID | 結果 |
+|---|---|
+| E01〜E05 | 固定入力と偽の検証器で合格（`test_u3.py`。内容は [tests/README.md](tests/README.md#u3-の入口の試験)） |
+| 実ツール | 7576f3bf と 93613a0b で、例題をコードカバレッジ付きで実行して固定入力と一致、`scan` と基準再実行（`code` の比較を含む）が合格。93613a0b では `code-2` の `toggle` の点を読み、選んだ点は `UNSUPPORTED` |
+
+### 残課題
+
+- 目標の生成器（D6）。推奨案で本体と同じ固定版の slang を使う C++ 側に置くと決めたが、置く先（独自版の N3 か本体の付属ツール）はそれぞれの保守者の判断を待つ。入ったら、仕様第7節の網羅と排他（C06）、カウントの一致（C07）を合格条件にして、`NO_FORMAL_TARGET` を探索と証明に置き換える。
+- 行と分岐の到達例を再生で確かめるには、再生のカバレッジにも `--code-coverage` を付けて、点の `count` で到達時点を確かめる必要がある。U1 の到達時点の確認（立ち上がりを1回減らした再生との差）は cover の成功数に依存しているので、そのときに拡張する。
+- `toggle`、FSM、式（U4）。
+- フォークの F3（下位階層のプロパティ）と F5・F6（対象の選択、目標の外付け）は、生成した目標を検証器に渡すときに必要になる。
 
 ## U1 以降で注意すること
 

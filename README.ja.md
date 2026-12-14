@@ -26,7 +26,7 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 | U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
 | U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d は回帰側の M8 の実装待ち |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。人が書く補助不変条件と独自版の帰納的検査（経路 B）、U2c は未着手 |
-| U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | 未着手 |
+| U3〜U5 | 文・分岐・トグル・FSM などのコードカバレッジ、機能カバレッジ、承認済み除外の受け渡し | U3 の入口を実装。`scan` が kirimasim の `--code-coverage` の行と分岐を読んで分類する（例題 [plan-code.json](docs/example/plan-code.json)）。目標の生成は未着手で、`analyze` は未達の行と分岐を `UNSUPPORTED` にする |
 
 段階ごとの開始条件と順序は[開発の優先順位](docs/development-priorities.ja.md)にあります。
 
@@ -63,6 +63,8 @@ python3 -m venv .venv
 | 3 | 内部の失敗 |
 | 4 | 試行が0回の点（NO_ATTEMPT）か、U0 の対象外の点（UNSUPPORTED）がある |
 | 130 | 割り込み |
+
+コードカバレッジ（kirimasim の CLI 2.10 の `--code-coverage=line,branch`）も読めます。計画の対象に `kind` が `line` か `branch` の点を、インスタンスの完全階層名、位置、`ordinal`、`arm` で書きます（U3 の入口。[plan-code.json](docs/example/plan-code.json)）。カバレッジの行と同じく `HIT` と `MISS` に分け、未計測の点は `UNSUPPORTED` にします。`--code-coverage` を付けると `design` の値が変わるので、付けない実行の計画とは別にします。
 
 `runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
 

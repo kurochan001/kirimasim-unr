@@ -202,7 +202,8 @@ def apply_hits(outcomes: dict[str, dict[str, Any]], points: list[PointResult], h
         return []
     message = ("シミュレーションで到達した cover を、上流シェルは到達不能と答えました。"
                "シミュレーションは DUT の仮定を検査して通っているので、どちらかのモデルが違います")
-    targets = {p.target.label: p for p in points}
+    # Code points (U3) have no label and are not proved by this run.
+    targets = {p.target.label: p for p in points if p.target.label is not None}
     findings = []
     for label in sorted(hits):
         prop = run.properties.get(label)
@@ -219,7 +220,8 @@ def apply_hits(outcomes: dict[str, dict[str, Any]], points: list[PointResult], h
                          "evidence": run.evidence, "message": message + "（計画の対象外の cover）"})
     if findings:
         labels = [f["id"] for f in findings]
-        for outcome in outcomes.values():
+        for point in targets.values():
+            outcome = outcomes[point.target.id]
             if outcome["verdict"] == "DISAGREEMENT":
                 continue
             outcome["notices"] = list(outcome.get("notices", [])) + [

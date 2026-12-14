@@ -20,6 +20,7 @@ from .coverage import (
     InputFile,
     PointResult,
     SimulationRun,
+    check_code_selection,
     check_coverage,
     check_result,
     classify,
@@ -76,6 +77,7 @@ def prepare(plan_text: str) -> Prepared:
     dut = read_input("formal-source", "DUT ソース", plan.formal_source)
     run = check_result(plan, result)
     coverage = check_coverage(coverage_file)
+    check_code_selection(run, coverage, f"カバレッジ {coverage_file.text}")
     points, unselected = classify(plan, coverage)
     return Prepared(plan_text, plan, result, coverage_file, sources, dut, run, coverage, points, unselected)
 
@@ -84,8 +86,9 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
     rows = []
     for point in prep.points:
         target = point.target
-        row = point.directive
-        p_key = point_key(prep.coverage.design, target.kind, target.name, row.source) if row else None
+        row = point.directive or point.code
+        p_key = (point_key(prep.coverage.design, target.kind, target.name, row.source, target.ordinal, target.arm)
+                 if row else None)
         m_key = model_key(prep.plan, target, [prep.dut.sha256])
         r_key = (run_key(p_key, m_key, command, prep.input_hashes, prep.plan.canonical_sha256, tools,
                          prep.plan) if p_key else None)
@@ -95,7 +98,9 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
             "name": target.name,
             "label": target.label,
             "source": {"plan": list(target.source), "coverage": list(row.source) if row else None},
-            "counters": dict(row.counts) if row else None,
+            **({"ordinal": target.ordinal, "arm": target.arm} if target.ordinal is not None else {}),
+            "counters": (dict(point.directive.counts) if point.directive else
+                         {"count": point.code.count} if point.code and point.code.count is not None else None),
             "scan": point.scan,
             "reason": point.reason,
             "message": point.detail,

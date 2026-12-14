@@ -29,7 +29,10 @@ PLAN_SCHEMA = "kirimasim-unr.plan/1"
 # UNSUPPORTED instead of an unknown item (acceptance test S06).
 DIRECTIVE_KINDS = ("cover-property", "cover-sequence")
 BIN_KINDS = ("coverpoint-bin", "cross-bin", "coverpoint-default-bin")
-TARGET_KINDS = DIRECTIVE_KINDS + BIN_KINDS
+# U3: code coverage points (kirimasim P12, the `code` part of the coverage file). scan classifies
+# line and branch; analyze has no formal target for them yet (spec section 7, decision D6).
+CODE_KINDS = ("line", "branch", "toggle")
+TARGET_KINDS = DIRECTIVE_KINDS + BIN_KINDS + CODE_KINDS
 SUPPORTED_KIND = "cover-property"
 
 BACKENDS = ("informal", "native")
@@ -51,7 +54,9 @@ class Target:
     kind: str
     name: str
     source: tuple[int, int, int]
-    label: str
+    label: str | None             # The cover's label; None for a code point, which has none.
+    ordinal: int | None = None    # Code points: the number within kind, instance and source.
+    arm: str | None = None        # Code points: "" for a line, true/false, a case item, rise@0 ...
 
 
 @dataclass(frozen=True)
@@ -366,10 +371,14 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
         raise InputError(display, "targets", "対象が空です")
     targets: list[Target] = []
     ids: set[str] = set()
-    points: set[tuple[str, str]] = set()
+    points: set[tuple[Any, ...]] = set()
     for i, item in enumerate(items):
         field = f"targets[{i}]"
-        require_object(item, display, field, ("id", "kind", "name", "source", "label"))
+        if type(item) is dict and item.get("kind") in CODE_KINDS:
+            required: tuple[str, ...] = ("id", "kind", "name", "source", "ordinal", "arm")
+        else:
+            required = ("id", "kind", "name", "source", "label")
+        require_object(item, display, field, required)
         target_id = require_text(item["id"], display, join(field, "id"))
         if not TARGET_ID.fullmatch(target_id):
             raise InputError(display, join(field, "id"), f"{target_id!r} は ID に使えません")
@@ -380,20 +389,34 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
         if kind not in TARGET_KINDS:
             raise InputError(display, join(field, "kind"), f"未知の種類 {kind!r} です")
         name = _hierarchy(item["name"], display, join(field, "name"))
-        label = _identifier(item["label"], display, join(field, "label"))
-        if name != f"{instance}.{label}":
-            raise InputError(
-                display, join(field, "name"),
-                f"simulation.instance {instance!r} とラベル {label!r} から作る名前と一致しません",
-            )
+        label = ordinal = arm = None
+        if kind in CODE_KINDS:
+            # A code point names its instance: the DUT instance or one below it (IN-04).
+            if name != instance and not name.startswith(instance + "."):
+                raise InputError(display, join(field, "name"),
+                                 f"simulation.instance {instance!r} か、その下のインスタンスではありません")
+            ordinal = require_uint(item["ordinal"], display, join(field, "ordinal"), limit=U32)
+            arm = item["arm"]
+            if type(arm) is not str:
+                raise InputError(display, join(field, "arm"), "文字列ではありません")
+            if kind == "line" and arm:
+                raise InputError(display, join(field, "arm"), "line の arm は空文字列です")
+        else:
+            label = _identifier(item["label"], display, join(field, "label"))
+            if name != f"{instance}.{label}":
+                raise InputError(
+                    display, join(field, "name"),
+                    f"simulation.instance {instance!r} とラベル {label!r} から作る名前と一致しません",
+                )
         source_items = require_list(item["source"], display, join(field, "source"))
         if len(source_items) != 3:
             raise InputError(display, join(field, "source"), "ファイル番号・行・列の3整数ではありません")
         source = tuple(
             require_uint(n, display, f"{field}.source[{k}]", limit=U32) for k, n in enumerate(source_items)
         )
-        if (kind, name) in points:
+        point = (kind, name) if ordinal is None else (kind, name, source, ordinal)
+        if point in points:
             raise InputError(display, field, f"同じ測定点 {kind} {name} を二重に選択しています")
-        points.add((kind, name))
-        targets.append(Target(i, target_id, kind, name, source, label))  # type: ignore[arg-type]
+        points.add(point)
+        targets.append(Target(i, target_id, kind, name, source, label, ordinal, arm))  # type: ignore[arg-type]
     return tuple(targets)

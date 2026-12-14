@@ -4,6 +4,8 @@
 
 `u1/` は U1a の試験で使う到達例と、手書きの DUT の変種です。説明は [u1/README.md](u1/README.md) にあります。
 
+`u3/` は U3 の入口の試験で使う、例題の手順1を `--code-coverage=line,branch` 付きで実行した出力です（`idle-code.json`、`drive-code.json` とその結果ファイル）。kirimasim 0.6.1 の 7576f3bf でリポジトリのルートから実行し、`timing` だけを0にしました。`tool.commit` は実行した版のままです。main の 93613a0b の出力とも `tool` と `timing` 以外が同じです。`--code-coverage` を付けると `design` は計測情報を含むので、`l0/` の値と違います。
+
 | ファイル | 内容 |
 |---|---|
 | `idle.json`、`drive.json` | `kirimasim.coverage/1` のカバレッジ。`+idle` と `+drive` の実行 |

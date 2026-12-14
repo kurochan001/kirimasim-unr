@@ -1,4 +1,4 @@
-# U0〜U2b の試験
+# U0〜U3 の試験
 
 標準ライブラリの `unittest` だけを使います。リポジトリのルートで実行します。
 
@@ -25,7 +25,7 @@ python3 -m unittest discover -s tests -v   # 単体試験
 | S06 | `test_s06_*`（3件） | bin、cross、cover sequence、未計測は計画外の件数だけが変わる。選んだら UNSUPPORTED、終了4。選んだ bin は計画外の件数に残り、警告が出る |
 | S07 | `test_s07_*`（5件） | 別インスタンスの同名点では対応が変わらない。行の削除、行・列のずれ、種類の違いは MAPPING_ERROR、終了2 |
 | S08 | `test_s08_*`（5件） | 計画の不備（13種）、重複キー、カウンターの範囲外・負・真偽値は終了2。入力と欄を示し、出力先を作らない |
-| S09 | `test_s09_*`（5件） | 終了理由、失敗、中断、別トップ、終了0のままのアサーション失敗、受理しないオプション（`-D`、`--code-coverage` など）、`--seed` と `seed` の不一致、別ディレクトリの同名ファイル、別の DUT は終了2。`--seed` と `--fail-on-error` は受理して記録する |
+| S09 | `test_s09_*`（5件） | 終了理由、失敗、中断、別トップ、終了0のままのアサーション失敗、受理しないオプション（`-D`、未知の種類や重複のある `--code-coverage`、`--code-coverage` のない `--coverage-scope` など）、`--seed` と `seed` の不一致、別ディレクトリの同名ファイル、別の DUT は終了2。`--seed` と `--fail-on-error` は受理して記録する |
 | S10 | `test_s10_*`（7件） | 別の場所から実行、絶対パスの計画、空白を含むパス、`./` を含む `--result`、すべて絶対パスの引数。`--result` が絶対パスで他が相対、`..` を含む `--result` は終了2 |
 | S11 | `test_s11_*`（3件） | 既存の出力先（ディレクトリ・ファイル）は変えずに終了2。書き込み中の SIGINT は終了130で manifest.json なし |
 | S12 | `test_s12_keys_follow_their_parts` | 出力先だけではキーが変わらない。depth・timeout_s・backends は run_key だけ、RTL・仮定・入力は model_key も変わる |
@@ -107,6 +107,20 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ
 FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/proof-tools ./check.sh
 ```
+
+## U3 の入口の試験
+
+`test_u3.py` は、例題を `--code-coverage=line,branch` で実行した[固定入力](fixtures/README.md)と [plan-code.json](../docs/example/plan-code.json) で、`scan` がコードカバレッジの行と分岐を読んで分類することを確かめます（受け入れ試験 E01〜E05）。
+
+| クラス | 確かめること |
+|---|---|
+| `Scan` | E01、E03。`idle` と `drive` の分類、カウンター `{"count": n}`、計画外の件数、`--coverage-scope` の実行、未計測の点（`UNMEASURED`）、`toggle` を含む `code-2` の実行（`toggle` の点は U4 まで `UNSUPPORTED`）、cover の点のキーが U0 と同じこと |
+| `Mapping` | E02。番号・列・インスタンス・種類・`arm` の違い、`code` のない実行、ファイル番号だけの違い |
+| `Rejected` | E04。計画と入力の不備（11種）、範囲と種類の食い違い |
+| `Analyze`、`MixedAnalyze` | E05。コードの点だけの計画は検証器を起動せず、未達の行と分岐は `NO_FORMAL_TARGET`。cover と混ぜた計画では、偽の検証器が cover だけを1回ずつ探す |
+| `RealKirimasim` | `KIRIMASIM` を指定したときだけ。例題をコードカバレッジ付きで実行して固定入力と照合し、`scan` と基準再実行（`code` の比較）を確かめる。`toggle` を計測できる本体（main 93613a0b 以降）では `toggle` の点も確かめる |
+
+2026年12月14日に、kirimasim 0.6.1 の 7576f3bf（P12 M2 まで。`toggle` の試験は skip）と main の 93613a0b（P12 M3 まで）で合格しました。どちらの実出力も固定入力と `tool` と `timing` 以外が同じでした。
 
 ## 偽の検証器とシミュレータ
 

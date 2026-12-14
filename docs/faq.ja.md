@@ -30,7 +30,9 @@ Python 3.12 以降だけです。標準ライブラリ以外の依存はあり�
 
 ### どんなカバレッジに対応していますか？
 
-U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。両方式で比べられるのは入出力と状態が1ビットの回路だけです。多ビットの信号と初回リセットの仮定は、U1c からフォーク単独で扱えます（[例題 L1](example-l1/README.md)）。文や分岐などのコードカバレッジは U3 以降です。
+U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。両方式で比べられるのは入出力と状態が1ビットの回路だけです。多ビットの信号と初回リセットの仮定は、U1c からフォーク単独で扱えます（[例題 L1](example-l1/README.md)）。
+
+コードカバレッジは、U3 の入口として、kirimasim の `--code-coverage=line,branch` が出す行と分岐を `scan` で読めます（2026年12月14日）。計画には、点の種類、インスタンスの完全階層名、位置、番号（`ordinal`）、方向（`arm`。`if` なら `true` か `false`）を書きます（[plan-code.json](example/plan-code.json)）。`analyze` は、未達の行や分岐に対応する探索の目標をまだ作れないので、それらを `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします。トグル、FSM、式は U4 以降です。
 
 ## 判定について
 
@@ -79,7 +81,7 @@ U2 で2つの確認をします（U2b で実装済み）。1つは、仮定を�
 
 そのうえで点を `HIT`、`MISS`、`NO_ATTEMPT`、`UNSUPPORTED`、`MAPPING_ERROR` に分け、出力先に `points.json`、`report.json`、`review-candidates.json`、`manifest.json` を書きます。
 
-![scan が調べる順序。まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめ、どれかに不備があれば終了値2で出力先を作りません。次に計画の点を1つずつ上から順に調べます。bin や cross の点は UNSUPPORTED。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。](diagrams/scan-order.ja.svg)
+![scan が調べる順序。まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめ、どれかに不備があれば終了値2で出力先を作りません。次に計画の点を1つずつ上から順に調べます。bin や cross の点は UNSUPPORTED。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）。U3 のコードの点（line、branch、toggle）は、この流れの代わりに種類・インスタンス・行・列・番号で照合し、見つからないか方向（arm）が違えば MAPPING_ERROR、未計測の点と toggle は UNSUPPORTED、count が1以上なら HIT、0なら MISS。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。](diagrams/scan-order.ja.svg)
 
 ### 終了値が4になりました。失敗ですか？
 

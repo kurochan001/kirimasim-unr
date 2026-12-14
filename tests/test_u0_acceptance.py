@@ -162,6 +162,8 @@ class S06OutOfScope(ScanCase):
             "directives": {"cover-property": 0, "cover-sequence": 1},
             "points": {"coverpoint-bin": 2, "cross-bin": 1, "coverpoint-default-bin": 0},
             "unmeasured": {"coverpoint-bin": 0, "cross-bin": 1},
+            "code": {"line": 0, "branch": 0, "toggle": 0},
+            "code_unmeasured": {"line": 0, "branch": 0, "toggle": 0},
         })
 
     def test_s06_selecting_a_cover_sequence_is_unsupported_with_exit_4(self) -> None:
@@ -309,7 +311,13 @@ class S09RejectedRuns(ScanCase):
         ("unknown assertion count", lambda d: d["reports"].update(assertion_failures=None),
          "reports.assertion_failures"),
         ("option outside the base form", lambda d: d["args"].insert(0, "-DWIDE"), "-DWIDE"),
-        ("code coverage", lambda d: d["args"].insert(0, "--code-coverage=line"), "--code-coverage=line"),
+        # U3 accepts --code-coverage; its kinds must be known and distinct, and a scope needs it.
+        ("unknown code coverage kind", lambda d: d["args"].insert(0, "--code-coverage=line,fsm"),
+         "--code-coverage=line,fsm"),
+        ("code coverage kind twice", lambda d: d["args"].insert(0, "--code-coverage=line,line"),
+         "--code-coverage=line,line"),
+        ("coverage scope without code coverage", lambda d: d["args"].insert(0, "--coverage-scope=tb.dut"),
+         "--coverage-scope"),
         ("flag with a value", lambda d: d["args"].insert(0, "--fail-on-error=1"), "--fail-on-error=1"),
         ("value option without a value", lambda d: d["args"].insert(0, "--seed"), "--seed"),
         ("seed not decimal", lambda d: (d["args"].insert(0, "--seed=0x5"), d.update(seed=5)), "--seed=0x5"),

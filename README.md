@@ -26,7 +26,7 @@ The repository holds draft specification 0.2, a small example that runs with exi
 | U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
 | U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d waits for M8 in kirimasim-regress |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a ([investigation, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)) done. U2b implements the certificate route (the upstream shell's certificates checked by the pinned checkers), tested on L0 and L1. Hand-written helper invariants, the native induction check (route B) and U2c are not started |
-| U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |
+| U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | The U3 entry is implemented: `scan` reads and classifies the lines and branches of kirimasim's `--code-coverage` (example [plan-code.json](docs/example/plan-code.json)). Target generation has not started, so `analyze` leaves missed lines and branches `UNSUPPORTED` |
 
 The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).
 
@@ -63,6 +63,8 @@ python3 -m venv .venv
 | 3 | Internal failure |
 | 4 | A point had no attempts (NO_ATTEMPT) or is outside U0 (UNSUPPORTED) |
 | 130 | Interrupted |
+
+`scan` also reads code coverage (kirimasim CLI 2.10, `--code-coverage=line,branch`). A plan selects a point of kind `line` or `branch` by its instance's full hierarchical name, its source, `ordinal` and `arm` (the U3 entry; see [plan-code.json](docs/example/plan-code.json)). Such points are `HIT` or `MISS` like covers; an unmeasured point is `UNSUPPORTED`. `--code-coverage` changes the `design` value, so keep plans for runs with and without it apart.
 
 Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
 

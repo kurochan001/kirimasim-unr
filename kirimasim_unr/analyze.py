@@ -154,6 +154,14 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             outcomes[point.target.id] = _scan_outcome(point)
             continue
         target = point.target
+        if point.code is not None:
+            # U3 classifies lines and branches but has no formal target for them yet: the generator belongs
+            # beside the simulator's slang (spec section 7, decision D6), and its checks are not in place.
+            outcomes[target.id] = _outcome(
+                "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
+                f"{target.kind} の点に対応するフォーマルの目標を作る生成器がまだありません（仕様 7 節、D6）。"
+                "未達のまま残します")
+            continue
         assert point.directive is not None
         if clocks:
             outcomes[target.id] = _outcome("UNSUPPORTED", "CLOCK_NOT_SUPPORTED", EXIT_UNDECIDED, clocks)

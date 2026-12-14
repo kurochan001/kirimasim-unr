@@ -136,6 +136,21 @@ python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-0
 
 宣言初期値を外した DUT（`logic hi;`）では、2値のモデルが `11` から始まれるので、シェルは `cp_11` を到達と答え、`state_11` は `UNREACHABLE` になりません（受け入れ試験 P03）。
 
+### 6. 行と分岐を分類する（U3 の入口）
+
+`--code-coverage` のある kirimasim（P12 M2 までの 7576f3bf や、トグルも入った main の 93613a0b）では、手順1に `--code-coverage=line,branch` を足すと、カバレッジに行と分岐の点（`code` の欄）が加わります。
+
+```bash
+for mode in idle drive; do
+  "$KIRIMASIM" --state=4 --top=tb --code-coverage=line,branch \
+    --coverage=runs/example/$mode-code.json --result=runs/example/$mode-code-result.json \
+    docs/example/fsm.sv docs/example/tb.sv +$mode
+done
+python3 -m kirimasim_unr scan docs/example/plan-code.json --out runs/scan-code-01
+```
+
+[plan-code.json](plan-code.json) は、cover の2点に、`if (en)`（6行5列）の `true` 側（番号0）と `false` 側（番号1）、その中の2つの代入（7行と8行）を加えた計画です。`idle` では `false` 側だけが `HIT` で、`true` 側と2行は `MISS` です。`drive` では逆になります。`--code-coverage` を付けると `design` は `5fc592976079b1779d5e1dada68e11ff4da2ca1b3178452d22b6f03a8d05b73d` に変わります（計測情報を含むため）。宣言の初期化（2行と3行）は数えない点で、`unmeasured` に理由 `initializer` で並びます。`analyze` では、未達の行と分岐は探索の目標がまだないので `UNSUPPORTED`（`NO_FORMAL_TARGET`）です。
+
 ## 確認記録
 
 2026年12月13日の[計画レビュー](../notes/plan-review-2026-12-13.ja.md)で、手順1と、手順2の独自版の部分を別の環境で再現しました。フォークの追加 CLI と上流シェル（手順2のフォーク側と手順3）は再現していません。下の値は UNR の固定入力を作るときの照合に使えます。生の出力はコミットしていません。

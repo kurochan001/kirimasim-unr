@@ -24,7 +24,7 @@ from .jsonutil import (
     require_uint,
     sha256_hex,
 )
-from .plan import DIRECTIVE_KINDS, SUPPORTED_KIND, Plan, PlanFile, Target
+from .plan import CODE_KINDS, DIRECTIVE_KINDS, SUPPORTED_KIND, Plan, PlanFile, Target
 
 RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
@@ -32,7 +32,9 @@ COVERAGE_DEFINITIONS = "functional-1"
 
 # The simulator options that U0 accepts (spec IN-02.2): the base form, plus
 # --seed and --fail-on-error, which change neither the design nor the files.
-VALUE_OPTIONS = ("state", "top", "coverage", "result", "seed")
+VALUE_OPTIONS = ("state", "top", "coverage", "result", "seed", "code-coverage", "coverage-scope")
+# --coverage-scope may be given more than once (the union of the instances).
+REPEATED_OPTIONS = ("coverage-scope",)
 FLAG_OPTIONS = ("fail-on-error",)
 REQUIRED_OPTIONS = ("top", "coverage", "result")
 # Checked against the plan instead of being recorded as run options.
@@ -54,6 +56,10 @@ DUPLICATE_NAME = "DUPLICATE_NAME"
 SOURCE_MISMATCH = "SOURCE_MISMATCH"
 UNSUPPORTED_KIND = "UNSUPPORTED_KIND"
 SOURCE_FILE_NUMBER_CHANGED = "SOURCE_FILE_NUMBER_CHANGED"
+ARM_MISMATCH = "ARM_MISMATCH"
+UNMEASURED = "UNMEASURED"
+# The measurement definitions of the code part: code-2 adds toggle to code-1's line and branch.
+CODE_DEFINITIONS = ("code-1", "code-2")
 VACUOUS_SUCCESSES_ONLY = "VACUOUS_SUCCESSES_ONLY"
 UNSELECTED_MAY_INCLUDE_TARGET = "UNSELECTED_MAY_INCLUDE_TARGET"
 
@@ -100,6 +106,8 @@ class SimulationRun:
     report_warnings: int
     # Where the simulator ran, restored from --result; None when it was absolute.
     directory: Path | None = None
+    code_kinds: tuple[str, ...] = ()  # --code-coverage, in the order given; empty without it.
+    code_scopes: tuple[str, ...] = ()  # Every --coverage-scope; empty for the whole design.
 
 
 def check_result(plan: Plan, result: InputFile) -> SimulationRun:
@@ -153,7 +161,7 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
     for i, arg in enumerate(args):
         if type(arg) is not str:
             raise InputError(src, f"args[{i}]", "文字列ではありません")
-    options, recorded, sources, plusargs = _parse_args(args, src)
+    options, recorded, sources, plusargs, scopes = _parse_args(args, src)
     expected_seed = int(options.get("seed", "0"))
     if seed != expected_seed:
         given = f"--seed={options['seed']}" if "seed" in options else "--seed がない"
@@ -184,15 +192,18 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
         diagnostics_warnings=diagnostics_warnings,
         report_warnings=reports["warning"],
         directory=cwd,
+        code_kinds=tuple(options["code-coverage"].split(",")) if "code-coverage" in options else (),
+        code_scopes=tuple(scopes),
     )
 
 
-def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], list[str], list[str]]:
-    """Split the recorded command line into options, recorded options, sources and plusargs."""
+def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], list[str], list[str], list[str]]:
+    """Split the recorded command line into options, recorded options, sources, plusargs and coverage scopes."""
     options: dict[str, str] = {}
     recorded: list[str] = []
     sources: list[str] = []
     plusargs: list[str] = []
+    scopes: list[str] = []
     for arg in args:
         if arg.startswith("+"):
             plusargs.append(arg)  # Stimulus of this run: recorded only (IN-02.2).
@@ -204,13 +215,15 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
         accepted = name in VALUE_OPTIONS if equals else name in FLAG_OPTIONS
         if not accepted:
             raise InputError(src, "args",
-                             f"U0 が受理するオプションではありません: {arg}"
-                             "（基準形と --seed、--fail-on-error だけを受理します）")
-        if name in options:
+                             f"受理するオプションではありません: {arg}（基準形と --seed、--fail-on-error、"
+                             "--code-coverage、--coverage-scope だけを受理します）")
+        if name in options and name not in REPEATED_OPTIONS:
             raise InputError(src, "args", f"--{name} が2回あります")
         if equals and not value:
             raise InputError(src, "args", f"--{name} の値が空です")
         options[name] = value
+        if name in REPEATED_OPTIONS:
+            scopes.append(value)
         if name not in PATH_OPTIONS:
             recorded.append(arg)
     seed = options.get("seed")
@@ -221,9 +234,18 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
     for name in REQUIRED_OPTIONS:
         if name not in options:
             raise InputError(src, "args", f"--{name} がありません")
+    if "code-coverage" in options:
+        kinds = options["code-coverage"].split(",")
+        if any(k not in CODE_KINDS for k in kinds) or len(set(kinds)) != len(kinds):
+            raise InputError(src, "args", f"--code-coverage={options['code-coverage']} の種類が正しくありません"
+                                          f"（{', '.join(CODE_KINDS)} を重複なくカンマで区切ります）")
+    elif "coverage-scope" in options:
+        raise InputError(src, "args", "--coverage-scope が --code-coverage なしで指定されています")
+    if len(set(scopes)) != len(scopes):
+        raise InputError(src, "args", "同じ --coverage-scope が2回あります")
     if not sources:
         raise InputError(src, "args", "ソースの指定がありません")
-    return options, recorded, sources, plusargs
+    return options, recorded, sources, plusargs, scopes
 
 
 def _simulation_directory(result_path: Path, result_arg: str, src: str) -> Path | None:
@@ -274,11 +296,28 @@ class Directive:
 
 
 @dataclass(frozen=True)
+class CodePoint:
+    """A row of the code part (kirimasim P12): a measured point, or an unmeasured one with a reason."""
+
+    index: int
+    kind: str
+    instance: str
+    source: tuple[int, int, int]
+    ordinal: int
+    arm: str
+    count: int | None   # None for an unmeasured row.
+    reason: str | None  # The unmeasured reason (loop, constant-folded, initializer, ...).
+
+
+@dataclass(frozen=True)
 class Coverage:
     design: str
     directives: tuple[Directive, ...]
     point_kinds: Counter
     unmeasured_kinds: Counter
+    code: tuple[CodePoint, ...] | None = None  # None without the code part.
+    code_kinds: tuple[str, ...] = ()
+    code_scopes: tuple[str, ...] = ()
 
 
 def check_coverage(coverage: InputFile) -> Coverage:
@@ -286,7 +325,8 @@ def check_coverage(coverage: InputFile) -> Coverage:
     src = f"カバレッジ {coverage.text}"
     doc = load_json(coverage.data, src)
     require_object(doc, src, None,
-                   ("schema", "definitions", "design", "instances", "points", "unmeasured", "directives"))
+                   ("schema", "definitions", "design", "instances", "points", "unmeasured", "directives"),
+                   ("code",))
     if doc["schema"] != COVERAGE_SCHEMA:
         raise InputError(src, "schema", f"未知の版 {doc['schema']!r} です（{COVERAGE_SCHEMA} だけを受理します）")
     if doc["definitions"] != COVERAGE_DEFINITIONS:
@@ -353,7 +393,55 @@ def check_coverage(coverage: InputFile) -> Coverage:
         seen.add(key)
         directives.append(Directive(i, kind, name, source, counts))
 
-    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds)
+    code, code_kinds, code_scopes = _check_code(doc["code"], src) if "code" in doc else (None, (), ())
+    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds, code, code_kinds, code_scopes)
+
+
+def _check_code(value: Any, src: str) -> tuple[tuple[CodePoint, ...], tuple[str, ...], tuple[str, ...]]:
+    """The code part of a --code-coverage run (kirimasim ASSERTION_COVERAGE_SPEC, P12 M1 to M3)."""
+    code = require_object(value, src, "code", ("definitions", "kinds", "scopes", "points", "unmeasured"))
+    kinds = tuple(require_text(k, src, f"code.kinds[{i}]") for i, k in enumerate(require_list(code["kinds"], src,
+                                                                                               "code.kinds")))
+    if not kinds or len(set(kinds)) != len(kinds) or any(k not in CODE_KINDS for k in kinds):
+        raise InputError(src, "code.kinds", f"種類の並び {list(kinds)!r} が正しくありません")
+    definitions = code["definitions"]
+    expected = "code-2" if "toggle" in kinds else "code-1"
+    if definitions not in CODE_DEFINITIONS:
+        raise InputError(src, "code.definitions", f"未知の定義 {definitions!r} です（code-1、code-2 を受理します）")
+    if definitions != expected:
+        raise InputError(src, "code.definitions", f"{definitions} は種類 {', '.join(kinds)} と合いません"
+                                                  f"（{expected} のはずです）")
+    scopes = tuple(require_text(s, src, f"code.scopes[{i}]")
+                   for i, s in enumerate(require_list(code["scopes"], src, "code.scopes")))
+    rows: list[CodePoint] = []
+    seen: set[tuple[str, str, tuple[int, int, int], int]] = set()
+    for part, counted in (("points", True), ("unmeasured", False)):
+        for i, row in enumerate(require_list(code[part], src, f"code.{part}")):
+            field_name = f"code.{part}[{i}]"
+            last = "count" if counted else "reason"
+            require_object(row, src, field_name, ("kind", "instance", "source", "ordinal", "arm", last))
+            kind = row["kind"]
+            if kind not in kinds:
+                raise InputError(src, join(field_name, "kind"), f"選択されていない種類 {kind!r} です")
+            instance = row["instance"]
+            if type(instance) is not str:
+                raise InputError(src, join(field_name, "instance"), "文字列ではありません")
+            if not instance and (counted or row["reason"] != "no-instance"):
+                raise InputError(src, join(field_name, "instance"), "空のパスは理由 no-instance の未計測の行だけです")
+            if instance and scopes and not any(instance == s or instance.startswith(s + ".") for s in scopes):
+                raise InputError(src, join(field_name, "instance"), f"{instance} は code.scopes の外です")
+            source = _source(row["source"], src, join(field_name, "source"))
+            ordinal = require_uint(row["ordinal"], src, join(field_name, "ordinal"), limit=U32)
+            if type(row["arm"]) is not str:
+                raise InputError(src, join(field_name, "arm"), "文字列ではありません")
+            key = (kind, instance, source, ordinal)
+            if key in seen:
+                raise InputError(src, field_name, f"同じ種類・インスタンス・位置・番号の行が重複しています（{instance}）")
+            seen.add(key)
+            count = require_uint(row["count"], src, join(field_name, "count")) if counted else None
+            reason = None if counted else require_text(row["reason"], src, join(field_name, "reason"))
+            rows.append(CodePoint(len(rows), kind, instance, source, ordinal, row["arm"], count, reason))
+    return tuple(rows), kinds, scopes
 
 
 def _instance_id(value: Any, src: str, field_name: str) -> tuple[int, ...]:
@@ -415,23 +503,83 @@ class PointResult:
     directive: Directive | None = None
     warnings: list[dict[str, Any]] = field(default_factory=list)
     detail: str | None = None
+    code: CodePoint | None = None  # The matched row of a code target.
 
 
 def classify(plan: Plan, coverage: Coverage) -> tuple[list[PointResult], dict[str, Counter]]:
     """Classify each planned target and count the measurement items outside the plan."""
     results: list[PointResult] = []
     matched: set[int] = set()
+    matched_code: set[int] = set()
     for target in plan.targets:
-        result = _classify_target(target, coverage)
+        result = _classify_code(target, coverage) if target.kind in CODE_KINDS else _classify_target(target, coverage)
         if result.directive is not None:
             matched.add(result.directive.index)
+        if result.code is not None:
+            matched_code.add(result.code.index)
         results.append(result)
+    code = [r for r in coverage.code or () if r.index not in matched_code]
     unselected = {
         "directives": Counter(d.kind for d in coverage.directives if d.index not in matched),
         "points": Counter(coverage.point_kinds),
         "unmeasured": Counter(coverage.unmeasured_kinds),
+        "code": Counter(r.kind for r in code if r.count is not None),
+        "code_unmeasured": Counter(r.kind for r in code if r.count is None),
     }
     return results, unselected
+
+
+def check_code_selection(run: SimulationRun, coverage: Coverage, src: str) -> None:
+    """The code part is there exactly when the run asked for it, with the same kinds (IN-02.3)."""
+    if not run.code_kinds and coverage.code is not None:
+        raise InputError(src, "code", "--code-coverage のない実行のカバレッジに code があります")
+    if run.code_kinds and coverage.code is None:
+        raise InputError(src, "code", f"--code-coverage={','.join(run.code_kinds)} の実行なのに code がありません")
+    if set(run.code_kinds) != set(coverage.code_kinds):
+        raise InputError(src, "code.kinds", f"{', '.join(coverage.code_kinds)} で、実行の --code-coverage="
+                                            f"{','.join(run.code_kinds)} と違います")
+    # Without --coverage-scope kirimasim lists every root of the design, which the args do not name.
+    if run.code_scopes and set(run.code_scopes) != set(coverage.code_scopes):
+        raise InputError(src, "code.scopes", f"{list(coverage.code_scopes)!r} で、実行の --coverage-scope "
+                                             f"{list(run.code_scopes)!r} と違います")
+
+
+def _classify_code(target: Target, coverage: Coverage) -> PointResult:
+    """A line, branch or toggle point: kind, instance, line, column and ordinal must match (IN-04)."""
+    where = f"{target.kind} {target.name} の行 {target.source[1]} 列 {target.source[2]} 番号 {target.ordinal}"
+    if coverage.code is None:
+        return PointResult(target, MAPPING_ERROR, NOT_FOUND,
+                           detail="カバレッジに code がありません（--code-coverage のない実行です）")
+    if target.kind not in coverage.code_kinds:
+        return PointResult(target, MAPPING_ERROR, NOT_FOUND,
+                           detail=f"この実行は {target.kind} を計測していません（{', '.join(coverage.code_kinds)}）")
+    same = [r for r in coverage.code if (r.kind, r.instance, r.source[1:], r.ordinal)
+            == (target.kind, target.name, target.source[1:], target.ordinal)]
+    if len(same) > 1:
+        # Two files with the same line and column: only the file number tells them apart.
+        same = [r for r in same if r.source[0] == target.source[0]]
+        if len(same) != 1:
+            return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME,
+                               detail=f"{where} の行が複数のファイルにあり、ファイル番号で決まりません")
+    if not same:
+        return PointResult(target, MAPPING_ERROR, NOT_FOUND, detail=f"カバレッジに {where} の点がありません")
+    row = same[0]
+    if row.arm != target.arm:
+        return PointResult(target, MAPPING_ERROR, ARM_MISMATCH,
+                           detail=f"{where} の arm が {row.arm!r} で、計画の {target.arm!r} と違います")
+    result = PointResult(target, "", code=row)
+    if row.source[0] != target.source[0]:
+        result.warnings.append({"code": SOURCE_FILE_NUMBER_CHANGED,
+                                "plan": target.source[0], "coverage": row.source[0]})
+    if row.count is None:
+        result.scan, result.reason = UNSUPPORTED, UNMEASURED
+        result.detail = f"kirimasim はこの点を計測していません（理由 {row.reason}）。未達には数えません"
+    elif target.kind == "toggle":
+        result.scan, result.reason = UNSUPPORTED, UNSUPPORTED_KIND
+        result.detail = "toggle は U4 の対象です"
+    else:
+        result.scan = HIT if row.count > 0 else MISS
+    return result
 
 
 def _classify_target(target: Target, coverage: Coverage) -> PointResult:

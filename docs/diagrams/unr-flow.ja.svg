@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 816" role="img" aria-labelledby="title description" xml:lang="ja">
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
   <title id="title">UNR の全体の流れ</title>
-  <desc id="description">kirimasim のシミュレーションが結果ファイルとカバレッジを書き、UNR の scan（U0、実装済み）が計画の点を照合して既達と未達などに分けます。既達の点は探索しません。未達の点は、analyze がフォークと独自版の2つの検証器で決めた深さまで到達例を探します（U1a・U1b、実装済み）。見つかった到達例は kirimasim で元の設計のまま再生して確かめ（実装済み）、REACHABLE としてテストを足す材料にします。見つからない点は、計画に proof があれば、上流シェルの証明書を InFormal と独立の検査器で確かめ（U2b、実装済み）、通れば UNREACHABLE としてレビュー候補に、通らなければ INCONCLUSIVE として未決着のまま残します。proof のない計画では、見つからない点はすべて INCONCLUSIVE です。レビュー候補は人がレビューし、除外するなら kirimasim-regress の計画に書きます。UNR は除外を適用しません。回帰の除外への受け渡しはこれから作る段階です。</desc>
+  <desc id="description">kirimasim のシミュレーションが結果ファイルとカバレッジを書き、UNR の scan（U0、実装済み）が計画の点（名前付きの cover と、U3 の入口からは行と分岐）を照合して既達と未達などに分けます。既達の点は探索しません。未達の cover は、analyze が kirimasim inspect で計画を設計に照らしてから、フォークと独自版の2つの検証器で決めた深さまで到達例を探します（U1a・U1b、実装済み）。未達の行と分岐は、目標を作る生成器がまだないので UNSUPPORTED のまま残します。見つかった到達例は kirimasim で元の設計のまま再生して確かめ（実装済み）、REACHABLE としてテストを足す材料にします。見つからない点は、計画に proof があれば、上流シェルの証明書を InFormal と独立の検査器で確かめ（U2b、実装済み）、通れば UNREACHABLE としてレビュー候補に、通らなければ INCONCLUSIVE として未決着のまま残します。proof のない計画では、見つからない点はすべて INCONCLUSIVE です。レビュー候補は人がレビューし、除外するなら kirimasim-regress の計画に書きます。UNR は除外を適用しません。回帰の除外への受け渡しはこれから作る段階です。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -61,7 +61,7 @@
   </style>
   <rect x="1" y="1" width="978" height="814" rx="18" fill="#fff" stroke="#e0e8ec"/>
   <text x="36" y="46" class="heading">UNR の全体の流れ</text>
-  <text x="36" y="76" class="note">実線の枠は今あるもの（U0、U1a〜U1c、U2b）、破線の枠はこれから作る段階です。</text>
+  <text x="36" y="76" class="note">実線の枠は今あるもの（U0、U1a〜U1c、U2b、U3 の入口）、破線の枠はこれから作る段階です。</text>
   <rect x="330" y="100" width="320" height="66" rx="12" class="sim"/>
   <text x="490" y="128.45" class="label" text-anchor="middle">kirimasim でシミュレーション</text>
   <text x="490" y="149.9" class="detail" text-anchor="middle">テストベンチを動かし、カバレッジを数える</text>
@@ -69,16 +69,16 @@
   <text x="504" y="194" class="small">結果ファイルとカバレッジ</text>
   <rect x="330" y="214" width="320" height="72" rx="12" class="unr"/>
   <text x="490" y="245.45" class="label" text-anchor="middle"><tspan class="code">scan</tspan>（U0、実装済み）</text>
-  <text x="490" y="266.9" class="detail" text-anchor="middle">計画の点を照合し、既達・未達などに分ける</text>
+  <text x="490" y="266.9" class="detail" text-anchor="middle">cover と行・分岐を既達・未達などに分ける</text>
   <path d="M 650 250 H 698" class="link"/>
   <rect x="700" y="222" width="244" height="56" rx="12" class="ok"/>
   <text x="822" y="245.1" class="q" text-anchor="middle">既達（<tspan class="code">HIT</tspan>）の点</text>
   <text x="822" y="266.4" class="detail" text-anchor="middle">ここで終わり。探索しない</text>
   <path d="M 490 286 V 334" class="link"/>
-  <text x="504" y="316" class="small">未達（<tspan class="code">MISS</tspan>）の点</text>
+  <text x="504" y="316" class="small">未達（<tspan class="code">MISS</tspan>）の cover</text>
   <rect x="330" y="336" width="320" height="72" rx="12" class="box"/>
   <text x="490" y="367.45" class="label" text-anchor="middle"><tspan class="code">analyze</tspan> で到達例を探す（U1）</text>
-  <text x="490" y="388.9" class="detail" text-anchor="middle">フォークと独自版で、決めた深さまで探す</text>
+  <text x="490" y="388.9" class="detail" text-anchor="middle">設計を照会し、2つの検証器で深さまで探す</text>
   <path d="M 490 408 V 440 H 250 V 470" class="link"/>
   <path d="M 490 408 V 440 H 730 V 470" class="link"/>
   <text x="370" y="432" class="small" text-anchor="middle">見つかった</text>

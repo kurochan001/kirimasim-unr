@@ -34,8 +34,13 @@ def _fail(message: str) -> InputError:
 
 
 def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
-          coverage: dict[str, Any]) -> Baseline:
-    """Repeat the run; raise InputError (exit 2) when it does not reproduce the inputs."""
+          coverage: dict[str, Any], wave_scope: str | None = None) -> Baseline:
+    """Repeat the run; raise InputError (exit 2) when it does not reproduce the inputs.
+
+    With ``wave_scope`` (the DUT instance), the run also writes ``wave.vcd`` of
+    that scope, for checking proven invariants against the simulated states.
+    A waveform does not change the coverage; the comparison below still holds.
+    """
     work = Path(tempfile.mkdtemp(prefix="kirimasim-unr-baseline-"))
     try:
         new_args = []
@@ -45,7 +50,10 @@ def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
             elif arg.startswith("--result="):
                 arg = f"--result={work / 'result.json'}"
             new_args.append(arg)
-        display = ["kirimasim", *("--coverage=<baseline>/coverage.json" if a.startswith("--coverage=")
+        if wave_scope is not None:
+            new_args[:0] = [f"--wave={work / 'wave.vcd'}", f"--wave-scope={wave_scope}"]
+        display = ["kirimasim", *("--wave=<baseline>/wave.vcd" if a.startswith("--wave=")
+                                  else "--coverage=<baseline>/coverage.json" if a.startswith("--coverage=")
                                   else "--result=<baseline>/result.json" if a.startswith("--result=")
                                   else a for a in new_args)]
         execution = procs.run([str(simulator), *new_args], cwd or work, BASELINE_TIMEOUT_S,

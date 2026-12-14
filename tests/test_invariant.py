@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from kirimasim_unr import invariant
+from kirimasim_unr import invariant, simcheck
 from kirimasim_unr.certificates import Btor2Model
 
 # The bit-level model of example L0: inputs clk, en; latches hi, lo.
@@ -25,7 +25,8 @@ class Describe(unittest.TestCase):
             root = Path(name)
             (root / "model.aig").write_bytes(model)
             (root / "cert.aig").write_bytes(cert)
-            return invariant.describe(btor2, root / "model.aig", root / "cert.aig", "fsm")
+            loaded = invariant.load(btor2, root / "model.aig", root / "cert.aig", "fsm")
+            return invariant.describe(loaded) if loaded is not None else None
 
     def test_and_of_two_latches(self) -> None:
         # Like the real L0 certificate: latches l0 = hi, l1 = lo, bad = l0 & l1.
@@ -86,6 +87,74 @@ class Describe(unittest.TestCase):
         self.assertTrue(shown["bad"].endswith("…"), shown["bad"][-40:])
         self.assertLessEqual(len(shown["bad"]), invariant.LIMIT + 1)
 
+
+
+# A model with input clk and en, a two-bit state s and a constraint !en: s is s[0] (lit 6), s[1] (lit 8).
+TWO_BIT = b"aag 4 2 2 0 0 0 1\n2\n4\n6 6\n8 8\n5\n"
+TWO_BIT_BTOR2 = Btor2Model(input_bits=2, state_bits=2, bad=("m.c",), constraints=("m.a",),
+                           states=(("m.s", 2),), inputs=(("m.clk", 1), ("m.en", 1)))
+# bad = s[1] & !s[0], that is s == 2.
+S_IS_2 = b"aag 3 0 2 0 1 1\n2 2\n4 4\n6\n6 4 3\nl0 = 6\nl1 = 8\n"
+
+
+def vcd_text(s_var: str, changes: list[str]) -> str:
+    head = ["$timescale 1 ns $end", "$scope module tb $end", "$scope module dut $end",
+            "$var wire 1 ! clk $end", "$var wire 1 \" en $end", s_var, "$upscope $end", "$upscope $end",
+            "$enddefinitions $end"]
+    return "\n".join(head + changes) + "\n"
+
+
+class Simulation(unittest.TestCase):
+    def check(self, s_var: str, changes: list[str]) -> dict:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "model.aig").write_bytes(TWO_BIT)
+            (root / "cert.aig").write_bytes(S_IS_2)
+            certificate = invariant.load(TWO_BIT_BTOR2, root / "model.aig", root / "cert.aig", "m")
+            (root / "wave.vcd").write_text(vcd_text(s_var, changes), encoding="utf-8")
+            wave = simcheck.load_wave(root, "wave.vcd", ("tb", "dut"))
+        assert certificate is not None and wave is not None
+        return simcheck.check(certificate, [wave], "clk")
+
+    def test_most_significant_bit_first(self) -> None:
+        # s is 1, then 2 before the second edge: bit 1 is the first character of b10.
+        record = self.check("$var reg 2 # s [1:0] $end",
+                            ["#0", "0!", "0\"", "b01 #", "#5", "1!", "b10 #", "#10", "0!", "#15", "1!"])
+        self.assertEqual(record["state"], "VIOLATED")
+        self.assertEqual(record["waves"][0]["violations"], [1])
+        self.assertEqual(record["waves"][0]["edges"], 2)
+
+    def test_edges_from_x(self) -> None:
+        # x to 1 is a rising edge; 1 to 0 and 0 to 0 are not.
+        record = self.check("$var reg 2 # s [1:0] $end",
+                            ["#0", "x!", "0\"", "b00 #", "#5", "1!", "#10", "0!", "#15", "1!"])
+        self.assertEqual(record["state"], "CONSISTENT")
+        self.assertEqual((record["waves"][0]["edges"], record["waves"][0]["checked"]), (2, 2))
+
+    def test_x_in_the_state(self) -> None:
+        record = self.check("$var reg 2 # s [1:0] $end", ["#0", "0!", "0\"", "bx0 #", "#5", "1!"])
+        self.assertEqual(record["state"], "UNDETERMINED")
+        self.assertEqual(record["waves"][0]["undetermined"], [0])
+
+    def test_ascending_range_and_missing_names_are_unknown(self) -> None:
+        for s_var in ("$var reg 2 # s [0:1] $end", "$var reg 2 # t [1:0] $end", "$var reg 3 # s [2:0] $end"):
+            with self.subTest(s_var):
+                record = self.check(s_var, ["#0", "0!", "0\"", "b10 #", "#5", "1!"])
+                self.assertEqual(record["state"], "UNDETERMINED")
+                self.assertEqual(record["waves"][0]["missing"], ["s"])
+
+    def test_outside_the_constraint(self) -> None:
+        # en = 1 breaks the constraint !en: that clock and the later ones are not checked.
+        record = self.check("$var reg 2 # s [1:0] $end",
+                            ["#0", "0!", "0\"", "b00 #", "#5", "1!", "#8", "1\"", "b10 #", "#10", "0!", "#15", "1!"])
+        wave = record["waves"][0]
+        self.assertEqual((wave["left_scope"], wave["checked"], wave["violations"]), (1, 1, []))
+        self.assertEqual(record["state"], "CONSISTENT")
+
+    def test_no_clock_or_no_wave(self) -> None:
+        self.assertEqual(simcheck.check(None, [], "clk")["state"], "NOT_RUN")  # type: ignore[arg-type]
+        record = self.check("$var reg 2 # s [1:0] $end", ["#0", "0!", "0\"", "b00 #"])
+        self.assertEqual(record["state"], "NOT_RUN")
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,6 +42,7 @@ SCENARIO = {
     "free_inputs": [],       # Extra model inputs that are not DUT ports (informal_x_0, fsm.s_undriven).
     "uninitialized": False,  # Leave out the init lines of hi and lo.
     "no_certs": False,       # Write no certs/ directory at all.
+    "cert_bad": {},          # label -> "hi", "lo" or "hi&lo" (the default): the invariant's bad output.
     "sleep": 0,
 }
 COVER = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
@@ -111,10 +112,23 @@ def main() -> int:
             continue
         safe = status == "unreachable"
         inputs = 2 + len(s["free_inputs"])
+        # A bit-level model in binary AIGER without AND gates: inputs clk, en and the free ones,
+        # latches hi and lo that hold, bad hi, every constraint !en (as the en=0 assumption of the tests).
+        hi, lo = 2 * (inputs + 1), 2 * (inputs + 2)
+        body = f"{hi}\n{lo}\n{hi}\n" + "".join("5\n" for _ in constraints)
         header = s["header"] or f"aig {inputs + 2} {inputs} 2 0 0 1 {len(constraints)}"
-        (certs / f"{stem}.model.aig").write_text(header + f"\nlabel={label}\n", encoding="utf-8")
+        model_text = header + "\n" + (body if not s["header"] else "") + f"c\nlabel={label}\n"
+        (certs / f"{stem}.model.aig").write_text(model_text, encoding="utf-8")
         cert = f"{stem}.cert.aig" if safe else f"{stem}.trace"
-        (certs / cert).write_text(f"label={label}\n", encoding="utf-8")
+        if safe:
+            # An invariant certificate as InFormal writes it: latches mapped onto hi and lo of the model.
+            bad = {"hi": "2", "lo": "4"}.get(s["cert_bad"].get(label, "hi&lo"), "6")
+            gates = "6 2 4\n" if bad == "6" else ""
+            text = (f"aag 3 0 2 0 {1 if gates else 0} 1\n2 2\n4 4\n{bad}\n{gates}"
+                    f"l0 = {hi}\nl1 = {lo}\nc\nlabel={label}\n")
+        else:
+            text = f"label={label}\n"
+        (certs / cert).write_text(text, encoding="utf-8")
         summary = {
             "informal_certificate": 1,
             "model": str((work / stem).resolve()),

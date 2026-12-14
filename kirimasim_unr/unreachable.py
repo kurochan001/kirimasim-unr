@@ -43,12 +43,14 @@ from .coverage import HIT, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
 from .jsonutil import sha256_hex
 from .proof import NONE, ProofRun
+from .simcheck import UNDETERMINED, VIOLATED
 
 ROUTE = "certificate"
 CHECKED_SCOPE = (
     "上流シェル（InFormal）の証明書を、InFormal とコードを共有しない Certifaiger・AIGER ツール・Kissat で"
     "確認しました。確認の対象は InFormal が作ったビットレベルのモデルで、SystemVerilog の展開、Btor2 への変換、"
-    "ビット展開は InFormal を信頼しています（仕様 PR-01 の経路 A）"
+    "ビット展開は InFormal を信頼しています（仕様 PR-01 の経路 A）。その信頼は、シミュレーションがたどった状態に"
+    "不変条件を照らす検査（simulation_check）でだけ、試験が通った状態について確かめています"
 )
 # The keyword, or a parameter port list or override without it (`module m #(int W = 1)`).
 # Comments count too: a false alarm only asks for the declaration.
@@ -260,6 +262,24 @@ def _four_state(outcomes: dict[str, dict[str, Any]]) -> list[str]:
     return sorted(found)
 
 
+def apply_simulation(outcomes: dict[str, dict[str, Any]], results: dict[str, dict[str, Any]]) -> None:
+    """Record the invariant against the simulated states (simcheck) and undo UNREACHABLE where one breaks it."""
+    for point_id, result in results.items():
+        outcome = outcomes[point_id]
+        if isinstance(outcome.get("proof"), dict):
+            outcome["proof"]["simulation"] = result
+        if result["state"] != VIOLATED or outcome["verdict"] != "UNREACHABLE":
+            continue
+        frames = [f"{w['wave']} のクロック {', '.join(map(str, w['violations']))}"
+                  for w in result["waves"] if w.get("violations")]
+        rest = {k: v for k, v in outcome.items() if k not in ("verdict", "reason", "exit_code", "message")}
+        outcomes[point_id] = _outcome(
+            "DISAGREEMENT", "INVARIANT_AGAINST_SIMULATION", EXIT_FAILURE,
+            "検査器が認めた不変条件を、シミュレーションがたどった状態が破りました"
+            f"（{'、'.join(frames)}）。InFormal のモデルと kirimasim の DUT の読み方が違うか、"
+            "ビットへの名前の当て方が違います。証拠を残して調べてください（仕様 PR-02）", **rest)
+
+
 def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
              overrides: dict[str, int] | None, required_ids: set[str], run: ProofRun,
              labels: dict[str, str], reset_assumed: bool) -> None:
@@ -287,12 +307,21 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
                                        "上書きしていないことを確かめられません。計画の formal.parameter_overrides に {} と"
                                        "申告してください"})
         free = prop.free_inputs if prop else []
-        if free or four_state:
-            where = (f"モデルに DUT のポートでない自由な入力 {', '.join(free)} があります（X・Z のリテラルや"
-                     "未接続の信号を、2値のモデルは任意の値に置き換えます）" if free else
-                     f"点 {', '.join(four_state)} の再生で、4値のシミュレーションが2値の到達例と食い違いました")
+        gaps = []
+        if free:
+            gaps.append(f"モデルに DUT のポートでない自由な入力 {', '.join(free)} があります（X・Z のリテラルや"
+                        "未接続の信号を、2値のモデルは任意の値に置き換えます）")
+        if four_state:
+            gaps.append(f"点 {', '.join(four_state)} の再生で、4値のシミュレーションが2値の到達例と食い違いました")
+        simulated = (outcome.get("proof") or {}).get("simulation") or {}
+        if simulated.get("state") == UNDETERMINED:
+            frames = [f"{w['wave']} のクロック {', '.join(map(str, w['undetermined']))}"
+                      for w in simulated["waves"] if w.get("undetermined")]
+            gaps.append(f"証明した不変条件を、シミュレーションがたどった状態で X・Z のため評価できません"
+                        f"（{'、'.join(frames)}）")
+        if gaps:
             reasons.append({"code": "FOUR_STATE_GAP",
-                            "message": where + "。2値の証明が4値の動作を取りこぼすおそれがあります（仕様 PR-02）"})
+                            "message": "。".join(gaps) + "。2値の証明が4値の動作を取りこぼすおそれがあります（仕様 PR-02）"})
         uninitialized = prop.uninitialized if prop else []
         if uninitialized and not reset_assumed:
             reasons.append({"code": "UNINITIALIZED_STATE",
@@ -338,6 +367,8 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "uninitialized_states": proof.get("uninitialized_states", []),
             # The invariant read back to RTL names; trusts InFormal's bit order (request F7).
             "invariant": proof.get("invariant"),
+            # The invariant at every clock of the simulated states (spec PR-02); NOT_RUN without waveforms.
+            "simulation_check": proof.get("simulation"),
             "evidence": evidence,
             "manifest": "manifest.json",
             "exclude_draft": {

@@ -69,6 +69,7 @@ class ShellProperty:
     free_inputs: list[str] = field(default_factory=list)     # Model inputs that are not DUT ports.
     uninitialized: list[str] = field(default_factory=list)   # Model states without an initial value.
     invariant: dict[str, Any] | None = None  # The checked invariant over RTL names, for the review only.
+    certificate: invariant.Certificate | None = field(default=None, repr=False)  # Read back, not recorded.
 
     def record(self) -> dict[str, Any]:
         out: dict[str, Any] = {"status": self.status}
@@ -372,8 +373,10 @@ def _check_all(result: ProofRun, tools: CheckTools, top: str, timeout_s: int) ->
                 model = certificates.read_btor2(directory / "work" / prop.model)
             except (OSError, certificates.ModelError):
                 model = None
-            if model is not None:
-                prop.invariant = invariant.describe(model, aig, cert, top)
+            loaded = invariant.load(model, aig, cert, top) if model is not None else None
+            if loaded is not None:
+                prop.certificate = loaded
+                prop.invariant = invariant.describe(loaded)
         if outcome.state == INVALID:
             invalid.append(label)
     if invalid:

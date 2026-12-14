@@ -9,4 +9,4 @@
 | `xgap_uninit.sv` | 初期値もリセットもなく、自分を保持するだけの `s` | 同じ。`s` は `init` のない状態 | 同じ | `UNINITIALIZED_STATE`（`uninitialized_states`） |
 | `tb_xgap.sv` | — | — | `+drive` のときだけ最初のクロックで `en=1` | — |
 
-`tests/test_example_proof.py` の `test_four_state_gap` が、`idle` の結果を入力にして、3つとも `UNREACHABLE`（`CERTIFICATE_CHECKED`）で候補0になることを確かめます。2026年12月14日に、上の版と固定版の検査器で合格しました。仕様のこの規則がなければ、3つとも除外の候補になっていました。
+`tests/test_example_proof.py` の `test_four_state_gap` が、`idle` の結果を入力にして、3つとも `UNREACHABLE`（`CERTIFICATE_CHECKED`）で候補0になることを確かめます。2026年12月14日に、上の版と固定版の検査器で合格しました。仕様のこの規則がなければ、3つとも除外の候補になっていました。証明の不変条件は3つとも `!flag` で、不変条件を `idle` の基準再実行の波形に照らす検査（P15）では破れません。`idle` は X の経路を通らないからです。この差は、モデルの自由な入力、初期値のない状態、`+drive` の結果を入力にしたときの既達の検査で見つけます。

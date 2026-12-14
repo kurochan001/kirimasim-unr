@@ -164,7 +164,7 @@ U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形�
 
 ### UNREACHABLE になった点はどうすればよいですか？
 
-まず `review-candidates.json` を開きます。候補には、点のキー、適用範囲（`scope` が `reset` なら初期化の仮定だけ、`environment` なら環境の仮定の下での到達不能）、確かめた範囲（`checked_scope`）、根拠にした証拠のパスとハッシュ、仮定を外した実行の結果（`without_environment`）、証明の不変条件を RTL の名前で書いたもの（`invariant`）が入っています。`invariant` の `bad` は「起きてはいけない状態」で、例題 L0 の `cp_11` なら `lo & hi` です。なぜ到達できないのかを、この式から読み取れます。そのうえで、仕様ではその点が本当に起きないはずかを確かめます。起きるはずなら RTL の不具合です。起きないはずで除外するなら、理由・根拠・承認者と一緒に kirimasim-regress の計画に書きます。`UNREACHABLE` でも候補にならなかった点は、`report.json` の点の `withheld` に理由があります（`BASELINE_NOT_RERUN` なら `--rerun-baseline` を付けて実行し直します）。`FOUR_STATE_GAP` と `UNINITIALIZED_STATE` は、2値の証明が4値のシミュレーションの動作を取りこぼすおそれがあるという意味です。X・Z のリテラル、未接続の信号、初期値もリセットもないレジスタを通った X は、4値のシミュレーションでは `case` の `default` などに入れますが、2値のモデルでは入れません（[実例](../tests/fixtures/u2b/README.md)）。候補の `uninitialized_states` に並ぶ状態も、リセットで必ず値が決まるかをレビューで確かめてください。
+まず `review-candidates.json` を開きます。候補には、点のキー、適用範囲（`scope` が `reset` なら初期化の仮定だけ、`environment` なら環境の仮定の下での到達不能）、確かめた範囲（`checked_scope`）、根拠にした証拠のパスとハッシュ、仮定を外した実行の結果（`without_environment`）、証明の不変条件を RTL の名前で書いたもの（`invariant`）が入っています。`invariant` の `bad` は「起きてはいけない状態」で、例題 L0 の `cp_11` なら `lo & hi` です。なぜ到達できないのかを、この式から読み取れます。`simulation_check` は、その式を試験が実際に通った状態に照らした結果です（`CONSISTENT` なら、どのクロックでも破れていません）。そのうえで、仕様ではその点が本当に起きないはずかを確かめます。起きるはずなら RTL の不具合です。起きないはずで除外するなら、理由・根拠・承認者と一緒に kirimasim-regress の計画に書きます。`UNREACHABLE` でも候補にならなかった点は、`report.json` の点の `withheld` に理由があります（`BASELINE_NOT_RERUN` なら `--rerun-baseline` を付けて実行し直します）。`FOUR_STATE_GAP` と `UNINITIALIZED_STATE` は、2値の証明が4値のシミュレーションの動作を取りこぼすおそれがあるという意味です。X・Z のリテラル、未接続の信号、初期値もリセットもないレジスタを通った X は、4値のシミュレーションでは `case` の `default` などに入れますが、2値のモデルでは入れません（[実例](../tests/fixtures/u2b/README.md)）。候補の `uninitialized_states` に並ぶ状態も、リセットで必ず値が決まるかをレビューで確かめてください。
 
 ### 証明に何が要りますか？
 
@@ -174,9 +174,11 @@ U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形�
 
 計画の `formal.required` に並べた必須の動作の cover が、仮定の下で到達不能になったという知らせです。仮定が本来起きる動作まで消しているので、その仮定の下で証明した到達不能はどれも信用できません。証明した点はすべて `INCONSISTENT`（終了値2）になり、候補は出ません。仮定を見直してください。[例題 L1](example-l1/README.md) では、教材の強すぎる仮定 `as_always_permitted` で `g_deny` が到達不能になり、この判定になります。
 
-### PROOF_AGAINST_WITNESS、PROOF_AGAINST_SIMULATION と出ました
+### PROOF_AGAINST_WITNESS、PROOF_AGAINST_SIMULATION、INVARIANT_AGAINST_SIMULATION と出ました
 
 上流シェルが到達不能と答えた点に、検証器の到達例があった、またはシミュレーションで既に成功していたという食い違いです（`DISAGREEMENT`、終了値3）。どちらかが誤っているので、同じ実行の他の点も候補にしません。証拠の `proof.json` と、到達例の `check.json` やシミュレーションの結果を比べてください。
+
+`INVARIANT_AGAINST_SIMULATION` は、cover そのものではなく、証明の不変条件が破れた知らせです。UNR は、検査器が認めた不変条件を、基準再実行の波形と到達例の再生の波形のクロックごとの状態に照らします。証明が「どの到達できる状態でも成り立つ」と言う式が、シミュレーションの通った状態で偽になったので、InFormal のモデルと kirimasim の DUT の読み方が違うか、名前をビットに当てる順序が違います。点の `proof.simulation` に、破れた波形とクロックの番号があります。
 
 ### assert の所見（findings）とは何ですか？
 

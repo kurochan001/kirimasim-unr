@@ -439,6 +439,71 @@ class FourStateGap(ProofCase):
         self.assertEqual(docs["report"]["analysis"]["proof"]["hits"], {"cp_10": "NOT_CONFIRMED"})
 
 
+class InvariantAgainstSimulation(ProofCase):
+    """Spec PR-02: the checked invariant at every clock of the baseline re-run and the replays."""
+
+    def simulation(self, docs: dict[str, Any], point: str = "state_11") -> dict[str, Any]:
+        return self.rows(docs)[point]["proof"]["simulation"]
+
+    def test_consistent(self) -> None:
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        simulated = self.simulation(docs)
+        self.assertEqual(simulated["state"], "CONSISTENT")
+        baseline = simulated["waves"][0]
+        self.assertEqual(baseline["wave"], "evidence/baseline/wave.vcd")
+        self.assertEqual((baseline["edges"], baseline["checked"]), (4, 4))
+        # The replays of state_10's witness are simulated runs of the same DUT too.
+        self.assertTrue(any("/replay/replay-" in w["wave"] for w in simulated["waves"]))
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["invariant"]["bad"], "hi & lo")
+        self.assertEqual(candidate["simulation_check"]["state"], "CONSISTENT")
+        # The baseline re-run wrote the waveform of the DUT instance only.
+        self.assertIn("--wave-scope=tb.dut", json.dumps(docs["report"]["analysis"]["baseline"]["execution"]))
+
+    def test_violated(self) -> None:
+        # The baseline goes through hi = lo = 1, which the invariant excludes: the model and the DUT differ.
+        self.sim_scenario(baseline_flip=[{"sample": 1, "signal": "hi", "value": "1"},
+                                         {"sample": 1, "signal": "lo", "value": "1"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("DISAGREEMENT", "INVARIANT_AGAINST_SIMULATION"))
+        simulated = self.simulation(docs)
+        self.assertEqual(simulated["state"], "VIOLATED")
+        self.assertEqual(simulated["waves"][0]["violations"], [1])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_undetermined(self) -> None:
+        self.sim_scenario(baseline_flip=[{"sample": 2, "signal": "hi", "value": "x"},
+                                         {"sample": 2, "signal": "lo", "value": "1"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertEqual(self.simulation(docs)["waves"][0]["undetermined"], [2])
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["FOUR_STATE_GAP"])
+        self.assertIn("evidence/baseline/wave.vcd のクロック 2", state_11["withheld"][0]["message"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_states_outside_the_assumptions(self) -> None:
+        # Every model constraint is !en here. Once the simulation drives en = 1, the states after it are
+        # outside what the proof speaks of, and hi = lo = 1 there is no violation.
+        self.change_dut("as_idle: assume property (@(posedge clk) !en);\n")
+        self.set_formal(assumptions=["as_idle"], assumption_roles={"as_idle": "environment"}, required=["cp_10"])
+        self.fork_scenario(report_patch={"assumptions": ["as_idle"]})
+        self.sim_scenario(baseline_flip=[{"sample": 1, "signal": "en", "value": "1"},
+                                         {"sample": 2, "signal": "hi", "value": "1"},
+                                         {"sample": 2, "signal": "lo", "value": "1"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        baseline = self.simulation(docs)["waves"][0]
+        self.assertEqual((baseline["left_scope"], baseline["checked"], baseline["violations"]), (1, 1, []))
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+
+    def test_without_baseline(self) -> None:
+        # No re-run, no waveform of the original test; the replays are still checked.
+        docs = self.assert_proved(self.analyze(), 0)
+        waves = self.simulation(docs)["waves"]
+        self.assertTrue(waves)
+        self.assertFalse(any(w["wave"].startswith("evidence/baseline/") for w in waves))
+
+
 class PlanChecks(ProofCase):
     def test_roles_required(self) -> None:
         self.tree.edit(PLAN, lambda doc: doc["formal"].pop("assumption_roles"))

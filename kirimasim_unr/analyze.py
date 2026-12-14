@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backends, baseline, certificates, proof, screen, unreachable
+from . import __version__, backends, baseline, certificates, proof, replay, screen, simcheck, unreachable
 from .backends import Backend, BackendRun, Problem
 from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
@@ -194,7 +194,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     if executables.rerun_baseline:
         assert simulator is not None
         original = load_json(prep.coverage_file.data, f"カバレッジ {prep.coverage_file.text}")
-        rerun = baseline.rerun(simulator, prep.run.args, prep.run.directory, prep.run.seed, original)
+        # With a proof, the re-run also writes a waveform of the DUT to check the invariants against.
+        rerun = baseline.rerun(simulator, prep.run.args, prep.run.directory, prep.run.seed, original,
+                               plan.instance if plan.proof is not None and targets else None)
 
     rows = point_rows(prep, COMMAND, tools)
     run_keys = {row["id"]: row["run_key"] for row in rows}
@@ -279,6 +281,13 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
     for point in targets:
         outcomes[point.target.id] = unreachable.combine(outcomes[point.target.id], main, relaxed,
                                                         point.target.label)
+    waves = _waves(prep, out, outcomes)
+    simulated = {}
+    for point in targets:
+        prop = main.properties.get(point.target.label) if main.problem is None else None
+        if prop is not None and prop.certificate is not None:
+            simulated[point.target.id] = simcheck.check(prop.certificate, waves, plan.clock)
+    unreachable.apply_simulation(outcomes, simulated)
     states = unreachable.required_state(main, plan.required)
     confirmed = unreachable.required_state(main, tuple(sorted(hits))) if plan.assumptions else {}
     unreachable.apply_required(outcomes, {**confirmed, **states}, plan.assumptions, hits)
@@ -307,6 +316,25 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
         if item is not None:
             _write_json(item.directory / "proof.json", item.summary())
     return main
+
+
+def _waves(prep: Prepared, out: OutputDirectory, outcomes: dict[str, dict[str, Any]]) -> list[simcheck.Wave]:
+    """The simulated runs of the DUT in the output: the baseline re-run and the witness replays."""
+    plan = prep.plan
+    found = []
+    wave = simcheck.load_wave(out.path, "evidence/baseline/wave.vcd", tuple(plan.instance.split(".")))
+    if wave is not None:
+        found.append(wave)
+    scope = (replay.testbench_name(plan.formal_top), replay.INSTANCE)
+    checks = sorted({record["check"] for outcome in outcomes.values()
+                     for record in (outcome.get("backends") or {}).values()
+                     if record.get("witness") == "REPLAYED" and record.get("check")})
+    for check in checks:
+        for path in sorted((out.path / check / "replay").glob("replay-*/wave.vcd")):
+            wave = simcheck.load_wave(out.path, path.relative_to(out.path).as_posix(), scope)
+            if wave is not None:
+                found.append(wave)
+    return found
 
 
 def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,

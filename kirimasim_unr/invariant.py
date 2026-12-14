@@ -129,42 +129,69 @@ def read_aiger(data: bytes) -> Aiger:
     return Aiger(m, inputs, latches, outputs, bad, constraints, ands, symbols)
 
 
-def _bit_names(items: tuple[tuple[str, int], ...]) -> list[str]:
-    return [name if width == 1 else f"{name}[{bit}]" for name, width in items for bit in range(width)]
+@dataclass
+class Certificate:
+    """A checked certificate and its bit-level model, with the Btor2 names put on the model's bits."""
+
+    model: Aiger
+    cert: Aiger
+    bits: dict[int, tuple[str, int]]    # Model input or latch variable -> (Btor2 name without the top, bit).
+    widths: dict[str, int]               # Btor2 name without the top -> width.
+    links: dict[int, int | None]         # Certificate input or latch variable -> model literal (None: none).
+
+    def bit_name(self, var: int) -> str:
+        name, bit = self.bits[var]
+        return name if self.widths[name] == 1 else f"{name}[{bit}]"
 
 
 def _short(name: str, top: str) -> str:
     return name[len(top) + 1:] if name.startswith(top + ".") else name
 
 
-def describe(model: Btor2Model, model_aig: Path, cert_aig: Path, top: str) -> dict[str, Any] | None:
-    """The certificate's bad output and constraints over RTL names, or None when it cannot be read."""
+def load(model: Btor2Model, model_aig: Path, cert_aig: Path, top: str) -> Certificate | None:
+    """Read a certificate and name its model's bits; None when the files cannot be read or do not fit."""
     try:
         base = read_aiger(model_aig.read_bytes())
         cert = read_aiger(cert_aig.read_bytes())
     except (OSError, AigerError, IndexError):
         return None
-    inputs, states = _bit_names(model.inputs), _bit_names(model.states)
-    if len(base.inputs) != len(inputs) or len(base.latches) != len(states) or not cert.bad:
+    widths: dict[str, int] = {}
+    order: list[tuple[str, int]] = []
+    for name, width in (*model.inputs, *model.states):
+        short = _short(name, top)
+        widths[short] = width
+        order += [(short, bit) for bit in range(width)]
+    variables = [*base.inputs, *(lit for lit, _ in base.latches)]
+    if (len(base.inputs) != sum(width for _, width in model.inputs)
+            or len(base.latches) != sum(width for _, width in model.states) or not cert.bad):
         return None
-    names = {lit: _short(name, top) for lit, name in zip(base.inputs, inputs)}
-    names.update({lit: _short(name, top) for (lit, _), name in zip(base.latches, states)})
+    links: dict[int, int | None] = {}
+    for k, lit in enumerate(cert.inputs):
+        links[lit] = cert.symbols.get(f"i{k}")
+    for k, (lit, _) in enumerate(cert.latches):
+        links[lit] = cert.symbols.get(f"l{k}")
+    return Certificate(base, cert, dict(zip(variables, order)), widths, links)
+
+
+def describe(certificate: Certificate) -> dict[str, Any]:
+    """The certificate's bad output and constraints over RTL names."""
+    cert = certificate.cert
 
     def model_name(literal: int | None) -> str | None:
         if literal is None:
             return None
         if literal in (0, 1):
             return "1" if literal else "0"
-        name = names.get(literal & ~1)
-        if name is None:
+        if literal & ~1 not in certificate.bits:
             return None
+        name = certificate.bit_name(literal & ~1)
         return f"!{name}" if literal & 1 else name
 
     leaves: dict[int, str] = {}
     for k, lit in enumerate(cert.inputs):
-        leaves[lit] = model_name(cert.symbols.get(f"i{k}")) or f"証明書の入力{k}"
+        leaves[lit] = model_name(certificate.links[lit]) or f"証明書の入力{k}"
     for k, (lit, _) in enumerate(cert.latches):
-        leaves[lit] = model_name(cert.symbols.get(f"l{k}")) or f"証明書のラッチ{k}"
+        leaves[lit] = model_name(certificate.links[lit]) or f"証明書のラッチ{k}"
 
     def conjuncts(literal: int) -> list[int]:
         """The leaves of the tree of plain ANDs under literal, left to right; a bounded walk."""

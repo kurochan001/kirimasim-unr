@@ -75,6 +75,10 @@ class RealProof(ScanCase):
         self.assertEqual(review["candidates"][0]["evidence_kind"], "invariant")
         # The invariant read back to RTL names (U2a section 3): the property !(hi && lo) is inductive.
         self.assertEqual(review["candidates"][0]["invariant"]["bad"], "lo & hi")
+        # The invariant holds at every clock of the baseline re-run and of the replays of cp_10's witness.
+        simulated = review["candidates"][0]["simulation_check"]
+        self.assertEqual(simulated["state"], "CONSISTENT")
+        self.assertEqual([(w["edges"], w["checked"]) for w in simulated["waves"]][0], (4, 4))
 
     def test_p03_initial_values(self) -> None:
         _, original, _ = self.l0("original")
@@ -120,6 +124,10 @@ class RealProof(ScanCase):
         shown = review["candidates"][0]["invariant"]
         self.assertTrue(shown["bad"].startswith("(held[3] & held[2] & !at_start)"), shown["bad"])
         self.assertEqual(shown["constraints"], ["!(at_start & rst_n)"])
+        # Before the reset the states are X, but !at_start decides the bad output; no clock is left out.
+        simulated = review["candidates"][0]["simulation_check"]
+        self.assertEqual(simulated["state"], "CONSISTENT")
+        self.assertTrue(all(w["checked"] == w["edges"] and "missing" not in w for w in simulated["waves"]))
 
     def test_l04_functional_mode(self) -> None:
         code, report, review = self.l1("plan-guarded-unit-functional-proof.json")

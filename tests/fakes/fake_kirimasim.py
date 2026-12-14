@@ -40,6 +40,7 @@ SCENARIO = {
     "no_wave": False,
     "sleep": 0,
     "baseline_successes_delta": 0,  # baseline: added to the first directive's successes
+    "baseline_flip": [],     # baseline with --wave: [{"sample": t, "signal": "hi", "value": "1"}]
 }
 
 
@@ -112,9 +113,21 @@ def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[
     coverage["directives"][0]["successes"] += data["baseline_successes_delta"]
     write_json(options["coverage"], coverage)
     reports = {"info": 0, "warning": 0, "error": 0, "fatal": 0, "assertion_failures": 0}
+    files = {"coverage": [options["coverage"]]}
+    if "wave" in options:
+        # The example's four clocks: en is 1 with +drive, and hi, lo follow the FSM from 0.
+        en = "1" if mode == "drive" else "0"
+        hi, lo, samples = "0", "0", []
+        for _ in range(4):
+            samples.append({"en": en, "hi": hi, "lo": lo})
+            if en == "1":
+                hi, lo = and_(not_(hi), lo), and_(not_(hi), not_(lo))
+        for flip in data["baseline_flip"]:
+            samples[flip["sample"]][flip["signal"]] = flip["value"]
+        write_wave(options["wave"], "tb", samples, {"hi": hi, "lo": lo}, ["clk", "en"])
+        files["waveforms"] = [options["wave"]]
     write_json(options["result"], result_document(
-        argv, options, "simulation", 0, 40, reports, {"errors": 0, "warnings": 0}, None,
-        {"coverage": [options["coverage"]]}))
+        argv, options, "simulation", 0, 40, reports, {"errors": 0, "warnings": 0}, None, files))
     return 0
 
 

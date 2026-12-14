@@ -49,9 +49,11 @@ SCENARIO = {
     "cert_bad": {},          # label -> "hi", "lo" or "hi&lo" (the default): the invariant's bad output.
     "sleep": 0,
 }
-COVER = re.compile(r"(?:^\s*|; )([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
+COVER = re.compile(r"(?:^\s*|; |\bend )([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
 ASSUME = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*assume\s+property\b", re.M)
-DEFAULT = {"cp_11": "unreachable", "unr_t_if_11_true": "unreachable", "unr_t_seen11_set": "unreachable"}
+DEFAULT = {"cp_11": "unreachable", "unr_t_if_11_true": "unreachable", "unr_t_seen11_set": "unreachable",
+           # The base circuit's toggles (U4a): seen10 never falls, seen11 never changes.
+           "unr_t_seen10_fall": "unreachable", "unr_t_seen11_rise": "unreachable", "unr_t_seen11_fall": "unreachable"}
 
 
 def default_status(label: str) -> str:

@@ -60,6 +60,13 @@ CODE_SCOPE = (
     "構造の監視を到達不能とした証明書で確かめました。向きの条件そのもの（RTL の if の条件を書き換えたもの）と、"
     "根の文がクロックの立ち上がりごとに実行されることは生成器を信頼しており、試験の実行の回数でだけ確かめています"
 )
+# U4a: what a toggle point's candidate adds to the scope.
+TOGGLE_SCOPE = (
+    "。トグルの点の目標は対応表の生成器が作った条件で、UNR は SystemVerilog の式を評価していません。"
+    "目標と測定点の対応（宣言の位置・番号・向き）と、試験の実行での回数を確かめました。目標の条件が"
+    "「その立ち上がりでビットがその向きに変わる」こと（レジスタの次の値と今の値の比較）と、そのビットが"
+    "立ち上がりの時刻スロットでだけ変わることは生成器を信頼しており、試験の実行の回数と到達例の再生でだけ確かめています"
+)
 # The keyword, or a parameter port list or override without it (`module m #(int W = 1)`).
 # Comments count too: a false alarm only asks for the declaration.
 PARAMETER = re.compile(r"\bparameter\b|#\s*\(")
@@ -183,6 +190,16 @@ def _rank(code: int) -> int:
 
 def _worst(codes: list[int]) -> int:
     return min(codes, key=_rank)
+
+
+def worst_exit(codes: list[int]) -> int:
+    """The most severe exit code (3, 2, 4, 0)."""
+    return _worst(codes)
+
+
+def worse(code: int, than: int) -> bool:
+    """Whether exit code ``code`` is more severe than ``than``."""
+    return _rank(code) < _rank(than)
 
 
 def required_state(run: ProofRun, labels: tuple[str, ...]) -> dict[str, str]:

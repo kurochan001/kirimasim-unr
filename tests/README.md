@@ -155,6 +155,18 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 2026年12月14日に、フォーク 2e6dd928 と同梱の上流シェル、独自版 78069b3、検査器の固定版、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
+## U4a の試験
+
+`test_u4a.py` は、トグルの目標の探索・再生・証明（仕様第7節の U4a、受け入れ試験 C02、C07、C13）を確かめます。計画は [plan-toggle.json](../docs/example-u3/plan-toggle.json)（`idle` と2つ目の実行 `drive`、`--code-coverage=toggle`）、対応表は [targets-toggle.json](../docs/example-u3/targets-toggle.json) です。偽の kirimasim は基準回路のレジスタのトグルを FSM のサンプルで数え、トグルの監視の影のレジスタを連続するサンプルで評価します。偽のシェルは `seen10` の `fall@0` と `seen11` の2方向の目標を到達不能と答えます。
+
+| クラス | 確かめること |
+|---|---|
+| `Table`（5件） | 対応表のトグルの形（`code-2` だけ、`arm`、`signal` とビットの添字、`parent` なし）、トグルの監視の文、レジスタの検査（ポート、代入の種類と場所、`force`・`++`、比較は代入でない）、宣言との照合（幅のある宣言の添字） |
+| `Toggles`（9件） | C13。`seen10_rise` が `REACHABLE`（再生で `rise@0` の回数が2回で0、3回で1）、他の3点が `UNREACHABLE` で候補3件（トグルの監視の証明書と試験を流した写しを証拠に持つ）、`en` は `NO_FORMAL_TARGET`。シェルは2回（探す写しと、影のレジスタのある写し）。探索だけなら未決着。C07 の誤った目標（回数で種類全体が `MAPPING_ERROR`、1つ遅い立ち上がり）。シェルがトグルの監視に到達すれば `DECISION_VIOLATED`、監視が決着しなければ `MAPPING_NOT_PROVEN`、1つの実行だけでも同じ。入力の目標は `TOGGLE_NOT_EDGE_SAMPLED`。`drive` で到達した点の到達不能の証明は `DISAGREEMENT` |
+| `Real`（4件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ。C13（証明あり・なし）、C07、C02（[c02 の回路](fixtures/u4a/c02)を kirimasim で実行し、同じ時刻で戻るパルス・逆向きのビット・X からの変化の回数を本体の測定と照合） |
+
+2026年12月14日に、U3c と同じ版の実ツールで合格しました。
+
 ## U1d の試験
 
 `test_u1d.py` は、偽の検証器と偽の kirimasim で、`analyze --regress-out` が書く回帰向けの `formal.json` を確かめます（受け入れ試験 R01、R02）。

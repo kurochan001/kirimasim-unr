@@ -19,7 +19,7 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 ## Development status
 
-**UNR can identify missed lines, branches and toggles in a simulation.** Witness search, replay and checked proofs currently work for supported named `cover property` points, and for lines and branches given a hand-written target table.
+**UNR can identify missed lines, branches and toggles in a simulation.** Witness search, replay and checked proofs currently work for supported named `cover property` points, and for lines, branches and toggles (of registers updated by the clock) given a hand-written target table.
 
 ### Coverage support
 
@@ -27,12 +27,12 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 |---|---|---|---|---|
 | Named `cover property` | Available | Available | Available (route A) | U0–U2b |
 | Lines (procedural statements) and branches | Available | Available with a hand-written target table (U3b) | Available with a hand-written target table (U3c, route A) | U3a–U3c |
-| Toggles by bit and direction | Available | Planned | Planned | U4a |
+| Toggles by bit and direction | Available | Available with a hand-written target table (U4a, registers) | Available with a hand-written target table (U4a, route A) | U4a |
 | Expressions and conditions | Planned | Planned | Planned | U4b |
 | FSM states and transitions | Planned | Planned | Planned | U4c |
 | Functional bins and crosses | Planned | Planned | Planned | U5 |
 
-`scan` matches the points selected in the plan. A `MISS` means that this simulation never hit the point. For missed lines, branches and toggles, `analyze` reports `UNSUPPORTED` (`NO_FORMAL_TARGET`) because nothing generates the formal targets yet. Lines and branches are searched, and their witnesses replayed on the original DUT, when the plan names a hand-written target table (`code_targets`, U3b). With a `proof` section in the plan their unreachability is proved and checked as well (U3c, [base circuit, Japanese](docs/example-u3/README.md)). A proven point becomes `UNREACHABLE` only when the table's counts were matched on two runs or more (`code_target_runs`) and every structure monitor of its target was proven too. A search that leaves reachability undetermined yields `INCONCLUSIVE`. Neither outcome qualifies for exclusion review.
+`scan` matches the points selected in the plan. A `MISS` means that this simulation never hit the point. For missed lines, branches and toggles without a target table, `analyze` reports `UNSUPPORTED` (`NO_FORMAL_TARGET`) because nothing generates the formal targets yet. Lines and branches are searched, and their witnesses replayed on the original DUT, when the plan names a hand-written target table (`code_targets`, U3b). With a `proof` section in the plan their unreachability is proved and checked as well (U3c, [base circuit, Japanese](docs/example-u3/README.md)). A proven point becomes `UNREACHABLE` only when the table's counts were matched on two runs or more (`code_target_runs`) and every structure monitor of its target was proven too. Toggles of registers updated only by nonblocking assignments in `always_ff @(posedge <clock>)` work with the same kind of table (U4a, `plan-toggle.json`); inputs, `assign` nets and pulses that return within a time slot are `UNSUPPORTED`. A search that leaves reachability undetermined yields `INCONCLUSIVE`. Neither outcome qualifies for exclusion review.
 
 ### Roadmap and progress
 
@@ -44,7 +44,7 @@ The next priority is to analyze lines and branches without hand-written covers i
 | U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d (a `formal.json` for regression) is implemented to the form of kirimasim-regress's M8 pull request, not yet merged |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a ([investigation, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)) done. U2b implements the certificate route (the upstream shell's certificates checked by the pinned checkers), tested on L0 and L1. Hand-written helper invariants, the native induction check (route B) and U2c are not started |
 | U3a–U3c | Generate targets for lines and branches, replay witnesses on the original DUT and check proofs independently | [Line and branch classification](docs/example/plan-code.json) is available. For U3a, the [base circuit without covers (Japanese)](docs/example-u3/README.md), an example target table with wrong variants, and the table checks (mapping to the measurement, counts from a re-run with monitors) are in place. U3b searches the targets of the plan's table (`code_targets`) and confirms each witness by the point's own count on the original DUT. U3c proves the monitored DUT and checks that each target stands for its point (counts on several runs, proven structure monitors). The generator comes next |
-| U4a–U4c | Extend analysis to toggles, expressions and conditions, then FSMs | Toggle classification is available |
+| U4a–U4c | Extend analysis to toggles, expressions and conditions, then FSMs | U4a searches, replays and proves the toggles of registers with a hand-written target table (a toggle monitor ties each target to the bit's change). U4b and U4c are planned |
 | U5 | Functional coverage and handoff of approved exclusions | Planned. kirimasim-regress applies exclusions |
 
 The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).

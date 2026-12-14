@@ -94,7 +94,8 @@ python3 -m kirimasim_unr analyze docs/example-u3/plan-proof.json --rerun-baselin
 上流シェルは、検証器が探したのと同じ監視付きの写しのすべての cover を証明にかけます。点の目標が到達不能と確かめられても、それだけでは点の到達不能になりません。対応表の目標が RTL の点を正しく表したことは、次の「錨」で確かめます（[仕様の第7節](../spec.ja.md#u3c証明の対象とレビュー候補)）。
 
 - 対応表の回数を2つ以上の実行で比べた（`plan-proof.json` は `idle` と `drive`）。下の入れ替えのように、`idle` だけでは見分けられない誤りがあるため。
-- 同じ種類の目標の到達例を元の DUT で再生して、点の回数が合わなかったことがない。
+- 行か分岐の目標の到達例を元の DUT で再生して、点の回数が合わなかったことがない。
+- 対応表の行と分岐のすべての目標が、どれかの実行でその点に到達したか、その点の到達例を再生できたか、到達不能と証明された（形式検証では到達するのに何も確かめていない目標は、別の点の条件を持っているかもしれないため。独立レビューの指摘）。
 - 点の文から `parent` をたどって、`always_ff` の直下の文（条件 `1'b1`）まで、途中の構造の監視 `unr_x_` がすべて、検査器が認めた証明書で到達不能。`seen11_line` なら `unr_x_seen11_set`（代入文と `if` の真側の一致）と `unr_x_if_11`（`if` の網羅と排他）。
 
 2026年12月14日に、フォーク（2e6dd928）と同梱の上流シェル、独自版（78069b3 のソース）、検査器の固定版、kirimasim main（b88a32a6 の作業用ビルド）で確かめました（受け入れ試験 C11、C12）。
@@ -111,9 +112,46 @@ python3 -m kirimasim_unr analyze docs/example-u3/plan-proof.json --rerun-baselin
 
 候補の `exclude_draft` には元の測定点（`tb.dut`、位置、`ordinal`、`arm`）、`target` には目標、`table` には対応表のハッシュ・生成器・回数を比べた実行、`structure` には錨の記録が入ります。`checked_scope` には、向きの条件そのもの（RTL の `if` の条件の書き換え）は生成器を信頼し、試験の実行の回数でだけ確かめたことを書きます。
 
+## トグル（U4a）
+
+`targets-toggle.json` は、4つのレジスタ（`hi`、`lo`、`seen10`、`seen11`）の `rise@0` と `fall@0` の目標です。目標の条件は、立ち上がりでサンプルした値で「その立ち上がりがビットをその向きに変える」ときに成り立ちます（次の値と今の値の比較）。
+
+| 目標 | 条件 | 意味 |
+|---|---|---|
+| `hi_rise` | `!hi && en && lo` | `en` のとき `hi <= !hi && lo` が0から1にする |
+| `hi_fall` | `hi && en` | `hi` が1なら次の値は0 |
+| `lo_rise`、`lo_fall` | `!lo && en && !hi`、`lo && en` | 同様 |
+| `seen10_rise` | `!seen10 && hi && !lo` | 状態 `10` で初めて1になる |
+| `seen10_fall`、`seen11_fall` | `seen10 && !((hi && !lo) \|\| seen10)` など | 1から0にはならない（充足不能） |
+| `seen11_rise` | `!seen11 && hi && lo` | 状態 `11` に届かないので到達不能 |
+
+`plan-toggle.json` は `idle` の実行で `seen10`・`seen11` の4つのトグルと入力 `en` の `rise@0` を選び、`drive` を2つ目の実行にします。トグルを測るには `--code-coverage=toggle` で実行します（測定定義 `code-2`）。
+
+```bash
+for mode in idle drive; do
+  "$KIRIMASIM" --state=4 --top=tb --code-coverage=toggle \
+    --coverage=runs/example-u3/$mode-toggle.json --result=runs/example-u3/$mode-toggle-result.json \
+    docs/example-u3/fsm_seen.sv docs/example-u3/tb.sv +$mode
+done
+python3 -m kirimasim_unr analyze docs/example-u3/plan-toggle.json --rerun-baseline --out runs/example-u3/analyze-toggle
+```
+
+対応表の検査は行・分岐と同じく、監視を加えた写しで両方の実行の回数を比べます。加えて、目標ごとのトグルの監視 `unr_x_<目標>` が、1つ前の立ち上がりの目標と、その間のビットの実際の変化を比べます（影のレジスタ `unr_v_`、`unr_p_`、`unr_s_`）。検証器が探す写しには影のレジスタを入れず（到達例を元の DUT の状態で再生するため）、トグルの監視は試験を流した写しで上流シェルの別の実行にかけます（[仕様の第7節](../spec.ja.md#u4au4c測定種別ごとの拡張)）。
+
+2026年12月14日に、U3c と同じ版で確かめました（受け入れ試験 C02、C07、C13）。
+
+| 点 | 判定 | 根拠 |
+|---|---|---|
+| `seen10_rise` | `REACHABLE` | 両方の検証器がサンプル2で到達し、再生で `rise@0` の回数が立ち上がり2回で0、3回で1 |
+| `seen10_fall`、`seen11_rise`、`seen11_fall` | `UNREACHABLE`、候補3件 | 目標の証明書と、トグルの監視（8つすべて）の証明書を検査。探索だけなら `INCONCLUSIVE` |
+| `en_rise` | `UNSUPPORTED`（`NO_FORMAL_TARGET`） | 入力には目標がない。目標を書いても、立ち上がりの間に変わる信号なので `TOGGLE_NOT_EDGE_SAMPLED` |
+
+C02 の回路（[tests/fixtures/u4a/c02](../../tests/fixtures/u4a/c02)）では、本体は同じ時刻で戻るパルス（ブロッキング代入の1と0）を数えず、2ビットの `q` が同じ立ち上がりで逆向きに変わる回数と、初期値のない `r` の X からの変化（数えない）を測ります。対応表の回数はどちらの実行でも本体と一致し、パルスと `assign` のネットは `UNSUPPORTED`、X から1になる到達例は `WITNESS_NEEDS_INITIAL_STATE` です。
+
 ## まだないもの
 
 - 生成器。置き場所（独自版の N3 か本体の付属ツール）は保守者の判断を待っています（D6）。それまで `targets.json` は手で書いた例です。
 - DUT の下の階層の点、`case`、同じ行の複数の文、入れ子（C01）。対応表は DUT 直下の点だけを受け付けます。
+- 入力、`assign` のネット、時刻スロットの途中で変わる信号のトグル。クロックの立ち上がりの観測では本体の測定を再現できないので `UNSUPPORTED` です。
 - 乱数刺激を含む複数の実行での回数の比較（C07）。いまは `idle` と `drive` の2つの実行で確かめています。2つの実行がどの誤りを見分けられるかは、試験の作り方に依存します。
 - 向きの条件を RTL の `if` の条件と照らす検査。いまは生成器を信頼し、回数と到達例の再生でだけ確かめています。

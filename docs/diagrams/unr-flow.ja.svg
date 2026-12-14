@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 816" role="img" aria-labelledby="title description" xml:lang="ja">
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
   <title id="title">UNR の全体の流れ</title>
-  <desc id="description">scan は計画で選んだ名前付き cover、行、分岐、トグルを照合します。既達の点は探索しません。未達のトグルと、対応表のない行・分岐は UNSUPPORTED です。未達の cover と、手書きの対応表のある行・分岐は、analyze が設計を照合して到達例を探します。元の設計で再生できたら REACHABLE です。到達例が見つからず、計画に proof があれば、証明書を独立に検査します。検査を通った点は UNREACHABLE となり、候補の条件を満たした点を人がレビューします。探索だけで未達なら INCONCLUSIVE です。UNR は除外を適用しません。</desc>
+  <desc id="description">scan は計画で選んだ名前付き cover、行、分岐、トグルを照合します。既達の点は探索しません。対応表のない行・分岐・トグルは UNSUPPORTED です。未達の cover と、手書きの対応表のある行・分岐・トグルは、analyze が設計を照合して到達例を探します。元の設計で再生できたら REACHABLE です。到達例が見つからず、計画に proof があれば、証明書を独立に検査します。検査を通った点は UNREACHABLE となり、候補の条件を満たした点を人がレビューします。探索だけで未達なら INCONCLUSIVE です。UNR は除外を適用しません。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -61,7 +61,7 @@
   </style>
   <rect x="1" y="1" width="978" height="814" rx="18" fill="#fff" stroke="#e0e8ec"/>
   <text x="36" y="46" class="heading">UNR の全体の流れ</text>
-  <text x="36" y="76" class="note">未達の cover と、手書きの対応表のある行・分岐は、到達例の探索と証明に進みます。トグルは分類まで。</text>
+  <text x="36" y="76" class="note">未達の cover と、手書きの対応表のある行・分岐・トグルは、到達例の探索と証明に進みます。</text>
   <rect x="330" y="100" width="320" height="66" rx="12" class="sim"/>
   <text x="490" y="128.45" class="label" text-anchor="middle">kirimasim でシミュレーション</text>
   <text x="490" y="149.9" class="detail" text-anchor="middle">テストベンチを動かし、カバレッジを数える</text>
@@ -73,7 +73,7 @@
   <path d="M 330 250 H 282" class="link"/>
   <rect x="36" y="222" width="244" height="56" rx="12" class="undecided"/>
   <text x="158" y="245.1" class="q" text-anchor="middle">目標のない未達の点</text>
-  <text x="158" y="266.4" class="detail" text-anchor="middle"><tspan class="code">UNSUPPORTED</tspan>（トグルなど）</text>
+  <text x="158" y="266.4" class="detail" text-anchor="middle"><tspan class="code">UNSUPPORTED</tspan>（対応表のない点など）</text>
   <path d="M 650 250 H 698" class="link"/>
   <rect x="700" y="222" width="244" height="56" rx="12" class="ok"/>
   <text x="822" y="245.1" class="q" text-anchor="middle">既達（<tspan class="code">HIT</tspan>）の点</text>

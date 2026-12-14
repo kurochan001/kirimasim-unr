@@ -1,0 +1,18 @@
+{
+  "schema": "kirimasim-unr.targets/1",
+  "generator": {"name": "hand-written", "version": "u4a-c02"},
+  "definitions": "code-2",
+  "top": "toggles",
+  "source_sha256": "d73820127be6c753af42104d2668e6bd677b6226d55977deb1cb6974cd8b0bab",
+  "clock": "clk",
+  "targets": [
+    {"id": "q_rise0", "kind": "toggle", "signal": "q[0]", "instance": "", "line": 2, "column": 15, "ordinal": 0, "arm": "rise@0", "condition": "!q[0] && en"},
+    {"id": "q_fall0", "kind": "toggle", "signal": "q[0]", "instance": "", "line": 2, "column": 15, "ordinal": 1, "arm": "fall@0", "condition": "q[0] && en"},
+    {"id": "q_rise1", "kind": "toggle", "signal": "q[1]", "instance": "", "line": 2, "column": 15, "ordinal": 2, "arm": "rise@1", "condition": "!q[1] && en"},
+    {"id": "q_fall1", "kind": "toggle", "signal": "q[1]", "instance": "", "line": 2, "column": 15, "ordinal": 3, "arm": "fall@1", "condition": "q[1] && en"},
+    {"id": "r_rise", "kind": "toggle", "signal": "r", "instance": "", "line": 3, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "!r && en"},
+    {"id": "r_fall", "kind": "toggle", "signal": "r", "instance": "", "line": 3, "column": 9, "ordinal": 1, "arm": "fall@0", "condition": "r && !en"},
+    {"id": "pulse_rise", "kind": "toggle", "signal": "pulse", "instance": "", "line": 4, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "1'b0"},
+    {"id": "w_rise", "kind": "toggle", "signal": "w", "instance": "", "line": 5, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "!w && en && !q[0]"}
+  ]
+}

@@ -20,6 +20,10 @@ U3a coverage; the example's baseline with --code-coverage copies the fixed
 U3 coverage. A copy with the monitors of a target table also gets one
 directive per monitor, its condition evaluated on the FSM's samples. A
 replay with --code-coverage writes the code points of the always_ff block.
+Toggles (U4a): the base circuit's baseline with --code-coverage=toggle
+copies the fixed U4a coverage; a toggle monitor's shadow registers are
+evaluated on consecutive samples; a replay counts the registers' rises and
+falls between samples, the last edge's included.
 
 The environment variable FAKE_KIRIMASIM names a JSON file of changes that
 the tests use to break one thing at a time (see ``SCENARIO``). Every call
@@ -40,6 +44,8 @@ REPO = Path(__file__).resolve().parents[2]
 L0 = REPO / "tests" / "fixtures" / "l0"
 U3 = REPO / "tests" / "fixtures" / "u3"
 U3A = REPO / "tests" / "fixtures" / "u3a"
+U4A = REPO / "tests" / "fixtures" / "u4a"
+REGISTERS = (("hi", 2), ("lo", 3), ("seen10", 4), ("seen11", 5))  # The base circuit's registers, by line.
 REPLAY_TOPS = ("kirimasim_unr_replay", "kirimasim_unr_replay_tb")
 COMMIT = "2772e55f5980"
 SCENARIO = {
@@ -65,14 +71,55 @@ SCENARIO = {
     "code_arm": {},          # replay of the base circuit: "kind:line:column:ordinal" -> another arm
 }
 MONITOR = re.compile(r"(unr_[tx]_\w+): cover property \(@\(posedge clk\) (.*?)\);(?= |$)")
+SHADOW = re.compile(r"always_ff @\(posedge clk\) begin unr_v_(\w+) <= 1'b1; unr_p_\1 <= \((.*?)\); "
+                    r"unr_s_\1 <= \(\((.*?)\) != 1'b0\); end")
 
 
 def holds(condition: str, sample: dict) -> bool:
     """A target condition of the example table on one sample (only !, &&, ||, != and 1'b0/1'b1 appear)."""
     expression = (condition.replace("1'b1", "1").replace("1'b0", "0").replace("!=", " ^ ")
                   .replace("&&", " and ").replace("||", " or ").replace("!", " not "))
-    values = {name: int(sample[name]) if sample[name] in "01" else 0 for name in ("en", "hi", "lo")}
+    values = {name: int(sample[name]) if sample.get(name, "0") in "01" else 0
+              for name in ("en", "hi", "lo", "seen10", "seen11")}
     return bool(eval(expression, {"__builtins__": {}}, values))
+
+
+def monitor_successes(text: str, label: str, condition: str, samples: list[dict]) -> int:
+    """A monitor's successes: a toggle monitor compares the target one sample earlier with the bit's change."""
+    shadow = {m.group(1): m for m in SHADOW.finditer(text)}
+    target = label[len("unr_x_"):]
+    if label.startswith("unr_x_") and target in shadow:
+        signal, before = shadow[target].group(2), shadow[target].group(3)
+        rise = f"!unr_p_{target} && ({signal})" in condition
+        count = 0
+        for previous, current in zip(samples, samples[1:]):
+            changed = (previous[signal], current[signal]) == (("0", "1") if rise else ("1", "0"))
+            count += holds(before, previous) != changed
+        return count
+    return sum(holds(condition, s) for s in samples)
+
+
+def toggle_points(instance: str, states: list[dict]) -> list[dict]:
+    """The base circuit's register toggles over consecutive states (the first one is the baseline)."""
+    rows = []
+    for name, line in REGISTERS:
+        pairs = list(zip(states, states[1:]))
+        for ordinal, (arm, change) in enumerate((("rise@0", ("0", "1")), ("fall@0", ("1", "0")))):
+            rows.append({"kind": "toggle", "instance": instance, "source": [0, line, 9], "ordinal": ordinal,
+                         "arm": arm, "count": sum((a[name], b[name]) == change for a, b in pairs)})
+    return rows
+
+
+def step(sample: dict, en: str) -> dict:
+    """The base circuit's next state (the example FSM ignores seen10 and seen11)."""
+    hi, lo = sample["hi"], sample["lo"]
+    new = dict(sample)
+    if en == "1":
+        new["hi"], new["lo"] = and_(not_(hi), lo), and_(not_(hi), not_(lo))
+    ten, eleven = and_(hi, not_(lo)), and_(hi, lo)
+    new["seen10"] = "1" if ten == "1" else sample.get("seen10", "0")
+    new["seen11"] = "1" if eleven == "1" else sample.get("seen11", "0")
+    return new
 
 
 def code_points(instance: str, samples: list[dict], seen: bool) -> list[dict]:
@@ -167,7 +214,9 @@ def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[
     mode = "drive" if "+drive" in plusargs else "idle"
     texts = [Path(s).read_text(encoding="utf-8") for s in sources]
     seen = any("module fsm_seen" in text for text in texts)
-    if seen:
+    if seen and "toggle" in options.get("code-coverage", ""):
+        coverage = json.loads((U4A / f"{mode}-toggle.json").read_text(encoding="utf-8"))
+    elif seen:
         coverage = json.loads((U3A / f"{mode}.json").read_text(encoding="utf-8"))
     elif "code-coverage" in options:
         coverage = json.loads((U3 / f"{mode}-code.json").read_text(encoding="utf-8"))
@@ -182,18 +231,19 @@ def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[
         coverage["directives"][0]["successes"] += data["baseline_successes_delta"]
     # The example's four clocks: en is 1 with +drive, and hi, lo follow the FSM from 0.
     en = "1" if mode == "drive" else "0"
-    hi, lo, samples = "0", "0", []
+    state, samples = {"en": en, "hi": "0", "lo": "0", "seen10": "0", "seen11": "0"}, []
     for _ in range(4):
-        samples.append({"en": en, "hi": hi, "lo": lo})
-        if en == "1":
-            hi, lo = and_(not_(hi), lo), and_(not_(hi), not_(lo))
+        samples.append(state)
+        state = step(state, en)
+    hi, lo = state["hi"], state["lo"]
     for text in texts:
         for match in MONITOR.finditer(text):
             line = text[:match.start()].count("\n") + 1
             column = match.start() - text.rfind("\n", 0, match.start())
             coverage["directives"].append({
                 "kind": "cover-property", "name": f"tb.dut.{match.group(1)}", "source": [0, line, column],
-                "attempts": len(samples), "successes": sum(holds(match.group(2), s) for s in samples), "vacuous": 0})
+                "attempts": len(samples), "successes": monitor_successes(text, match.group(1), match.group(2), samples),
+                "vacuous": 0})
     write_json(options["coverage"], coverage)
     reports = {"info": 0, "warning": 0, "error": 0, "fatal": 0, "assertion_failures": 0}
     files = {"coverage": [options["coverage"]]}
@@ -252,6 +302,12 @@ def replay(argv: list[str], options: dict, sources: list[str], data: dict) -> in
     after = {"hi": hi, "lo": lo}
 
     seen = "module fsm_seen" in dut_text
+    # The base circuit's flags, sample by sample, and the state after the last edge (for the toggles).
+    states, flags = [], {"seen10": "0", "seen11": "0"}
+    for s in [*samples, after]:
+        states.append(dict(s, **flags))
+        flags = {"seen10": "1" if and_(s["hi"], not_(s["lo"])) == "1" else flags["seen10"],
+                 "seen11": "1" if and_(s["hi"], s["lo"]) == "1" else flags["seen11"]}
     covers = {} if seen else {
         "cp_10": sum(1 for s in samples if s["hi"] == "1" and s["lo"] == "0"),
         "cp_11": sum(1 for s in samples if s["hi"] == "1" and s["lo"] == "1"),
@@ -282,15 +338,17 @@ def replay(argv: list[str], options: dict, sources: list[str], data: dict) -> in
     document = {"schema": "kirimasim.coverage/1", "definitions": "functional-1", "design": design,
                 "instances": [], "points": [], "unmeasured": [], "directives": directives}
     if "code-coverage" in options:
-        rows = code_points(f"{top}.dut", samples, seen)
+        kinds = options["code-coverage"].split(",")
+        rows = code_points(f"{top}.dut", samples, seen) + (toggle_points(f"{top}.dut", states) if seen else [])
+        rows = [row for row in rows if row["kind"] in kinds]
         for row in list(rows):
             name = f"{row['kind']}:{row['source'][1]}:{row['source'][2]}:{row['ordinal']}"
             row["count"] = data["code_count_by_edges"].get(str(edges), {}).get(name, row["count"])
             row["arm"] = data["code_arm"].get(name, row["arm"])
             if name == data["code_duplicate"]:
                 rows.append(dict(row, source=[1, *row["source"][1:]]))
-        document["code"] = {"definitions": "code-1", "kinds": options["code-coverage"].split(","), "scopes": [top],
-                            "points": rows, "unmeasured": []}
+        document["code"] = {"definitions": "code-2" if "toggle" in kinds else "code-1", "kinds": kinds,
+                            "scopes": [top], "points": rows, "unmeasured": []}
     write_json(options["coverage"], document)
     files["coverage"].append(options["coverage"])
     write_json(options["result"], result_document(argv, options, "simulation", exit_code, 10 * edges, reports,

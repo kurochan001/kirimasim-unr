@@ -40,7 +40,7 @@ SCENARIO = {
     "covered": {},           # Monitor label -> the sample it is COVERED at, besides COVERED.
 }
 # The monitors of the example tables a real checker reaches, with the witness of fsm_witness_vcd.
-COVERED = {"unr_t_if_10_true": 2, "unr_t_seen10_set": 2,
+COVERED = {"unr_t_if_10_true": 2, "unr_t_seen10_set": 2, "unr_t_seen10_rise": 2,
            "unr_t_if_en_true": 0, "unr_t_hi_update": 0, "unr_t_lo_update": 0}
 MONITOR = re.compile(r"(unr_[tx]_\w+): cover property")
 

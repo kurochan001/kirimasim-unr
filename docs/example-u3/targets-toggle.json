@@ -1,0 +1,18 @@
+{
+  "schema": "kirimasim-unr.targets/1",
+  "generator": {"name": "hand-written", "version": "example-u3-toggle"},
+  "definitions": "code-2",
+  "top": "fsm_seen",
+  "source_sha256": "242c4053705cb9355234778f555d8363c51386142c57d5e01ff01ebafb3cfa07",
+  "clock": "clk",
+  "targets": [
+    {"id": "hi_rise", "kind": "toggle", "signal": "hi", "instance": "", "line": 2, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "!hi && en && lo"},
+    {"id": "hi_fall", "kind": "toggle", "signal": "hi", "instance": "", "line": 2, "column": 9, "ordinal": 1, "arm": "fall@0", "condition": "hi && en"},
+    {"id": "lo_rise", "kind": "toggle", "signal": "lo", "instance": "", "line": 3, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "!lo && en && !hi"},
+    {"id": "lo_fall", "kind": "toggle", "signal": "lo", "instance": "", "line": 3, "column": 9, "ordinal": 1, "arm": "fall@0", "condition": "lo && en"},
+    {"id": "seen10_rise", "kind": "toggle", "signal": "seen10", "instance": "", "line": 4, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "!seen10 && hi && !lo"},
+    {"id": "seen10_fall", "kind": "toggle", "signal": "seen10", "instance": "", "line": 4, "column": 9, "ordinal": 1, "arm": "fall@0", "condition": "seen10 && !((hi && !lo) || seen10)"},
+    {"id": "seen11_rise", "kind": "toggle", "signal": "seen11", "instance": "", "line": 5, "column": 9, "ordinal": 0, "arm": "rise@0", "condition": "!seen11 && hi && lo"},
+    {"id": "seen11_fall", "kind": "toggle", "signal": "seen11", "instance": "", "line": 5, "column": 9, "ordinal": 1, "arm": "fall@0", "condition": "seen11 && !((hi && lo) || seen11)"}
+  ]
+}

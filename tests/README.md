@@ -132,7 +132,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 | ファイル | 動作 |
 |---|---|
-| [fakes/fake_fork.py](fakes/fake_fork.py) | 例題について実際のフォークと同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（到達例は[固定の VCD](fixtures/u1/fsm.cp_10.vcd)）、`cp_11` は `INCONCLUSIVE`、終了4です。環境変数 `FAKE_FORK` の JSON で、報告・到達例・終了値などを1か所ずつ壊せます |
+| [fakes/fake_fork.py](fakes/fake_fork.py) | 例題について実際のフォークと同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（到達例は[例題の3サンプルから作るテスト用 VCD](fixtures/u1/README.md)）、`cp_11` は `INCONCLUSIVE`、終了4です。環境変数 `FAKE_FORK` の JSON で、報告・到達例・終了値などを1か所ずつ壊せます |
 | [fakes/fake_native.py](fakes/fake_native.py) | 例題について実際の独自版と同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（`trace` の `en` は 1、1、0）、`cp_11` は `NOT_REACHED`、終了4です。深さ2では2点とも `NOT_REACHED` です。範囲外の入力は、実物と同じく出力先を作らずに終了2にできます。`FAKE_NATIVE` の JSON で報告などを壊せます |
 | [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`inspect` では、ソースの ANSI のポート宣言から `kirimasim.introspect/1` を書きます。`FAKE_KIRIMASIM` の JSON で成功数や警告、照会の答えなどを変えられます |
 

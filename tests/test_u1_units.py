@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from support import EXAMPLE, U1_FIXTURES
+from fakes.fake_fork import fsm_witness_vcd
+from support import EXAMPLE
 
 from kirimasim_unr import screen, vcd
 from kirimasim_unr.analyze import combine
@@ -14,8 +15,9 @@ FSM = (EXAMPLE / "fsm.sv").read_text(encoding="utf-8")
 
 class Vcd(unittest.TestCase):
     def test_fork_witness(self) -> None:
-        dump = vcd.parse((U1_FIXTURES / "fsm.cp_10.vcd").read_text(encoding="utf-8"))
+        dump = vcd.parse(fsm_witness_vcd())
         self.assertEqual(dump.end_time, 30)
+        self.assertEqual(dump.comments, ["informal trace of fsm.cp_10: 3 cycles"])
         names = [(v.name, v.kind) for v in dump.scope_vars(("fsm",))]
         self.assertEqual(names, [("clk", "wire"), ("clk", "reg"), ("en", "reg"), ("hi", "reg"), ("lo", "reg")])
         lo = next(v for v in dump.scope_vars(("fsm",)) if v.name == "lo")

@@ -1,8 +1,11 @@
 # U1a の試験用の入力
 
+[偽のフォーク](../../fakes/fake_fork.py)の `fsm_witness_vcd()` が、[例題 L0](../../../docs/example/fsm.sv) の `cp_10` の到達例を試験時に作ります。`en=1` を続けたときの立ち上がり直前の状態を `00, 01, 10` とし、サンプル2で初めて到達フラグを立てます。テスト専用のデータで、実行時に採取した波形は使いません。
+
+`test_u1_units.py` は生成した VCD を読み、`test_u1_acceptance.py` はその再生と誤った証拠の検出を確かめます。リポジトリ内に `fsm.cp_10.vcd` を用意する必要はありません。
+
 | ファイル | 内容 | 使う試験 |
 |---|---|---|
-| `fsm.cp_10.vcd` | フォーク 2e6dd928 の追加 CLI が例題 [fsm.sv](../../../docs/example/fsm.sv) を深さ3で探索したときの `cp_10` の到達例です。2026年12月14日の実出力をそのまま置いています。個人のパスや時刻は含みません | 偽のフォーク（`tests/fakes/fake_fork.py`）が返す到達例。`test_u1_units.py` の VCD の読み取り |
 | `contra.sv` | 例題に `as_on: assume property (... en)` と `as_late: assume property (... !hi)` を足し、cover を `cp_10` と `cp_01` にした DUT。2つの仮定の下では、サンプル1の後に合法な経路がなくなります | `test_example_formal.py` の B08 |
 | `failing.sv` | 例題に `ap_never_10: assert property (... !(hi && !lo))` を足した DUT。`cp_10` に届く経路で assert が破れます | B10 |
 | `free.sv` | 例題から2つの宣言初期値を外した DUT | B12 |

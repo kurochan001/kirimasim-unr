@@ -2,7 +2,7 @@
 
 `l0/` は例題 L0（[docs/example](../../docs/example/README.md)）の手順1の出力を、実行せずに再構成したものです。シミュレータのビルドなしで U0 の受け入れ試験 S01〜S15 を動かすために使います。
 
-`u1/` は U1a の試験で使う到達例と、手書きの DUT の変種です。説明は [u1/README.md](u1/README.md) にあります。
+`u1/` には U1a で使う手書きの DUT の変種があります。偽のフォークは例題の到達例を試験時に生成します。説明は [u1/README.md](u1/README.md) にあります。
 
 `u3/` は U3 の入口の試験で使う、例題の手順1を `--code-coverage=line,branch` 付きで実行した出力です（`idle-code.json`、`drive-code.json` とその結果ファイル）。kirimasim 0.6.1 の 7576f3bf でリポジトリのルートから実行し、`timing` だけを0にしました。`tool.commit` は実行した版のままです。main の 93613a0b の出力とも `tool` と `timing` 以外が同じです。`--code-coverage` を付けると `design` は計測情報を含むので、`l0/` の値と違います。
 

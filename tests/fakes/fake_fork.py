@@ -2,7 +2,7 @@
 
 Without changes it answers like the fork does for docs/example/fsm.sv (the
 values of the reproduction record): from depth 3 cp_10 is COVERED at sample
-2 with the fixed witness tests/fixtures/u1/fsm.cp_10.vcd, cp_11 stays
+2 with a synthetic three-cycle witness from fsm_witness_vcd, cp_11 stays
 INCONCLUSIVE, and the run exits 4.
 
 The environment variable FAKE_FORK names a JSON file of changes (see
@@ -18,8 +18,6 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
-WITNESS = REPO / "tests" / "fixtures" / "u1" / "fsm.cp_10.vcd"
 SCENARIO = {
     "exit_code": None,       # Overrides the exit code.
     "report": None,          # Replaces the whole report; false writes none.
@@ -33,6 +31,39 @@ SCENARIO = {
     "design_suffix": "",     # Appended to the copied design.sv.
     "sleep": 0,
 }
+
+
+def fsm_witness_vcd() -> str:
+    """Build the public L0 witness independently of the simulator and VCD reader."""
+    # Values before each rising edge: en, hi, lo and the cp_10 flag.
+    samples = [(1, 0, 0, 0), (1, 0, 1, 0), (1, 1, 0, 1)]
+    lines = [
+        "$timescale 1ns $end",
+        f"$comment informal trace of fsm.cp_10: {len(samples)} cycles $end",
+        "$scope module fsm $end",
+        "$var wire 1 ! clk $end",
+        '$var reg 1 " clk $end',
+        "$var reg 1 # en $end",
+        "$var reg 1 $ hi $end",
+        "$var reg 1 % lo $end",
+        "$upscope $end",
+        "$scope module informal $end",
+        "$var wire 1 & fsm.cp_10 $end",
+        "$upscope $end",
+        "$enddefinitions $end",
+    ]
+    # Preserve the fork's two clock declarations and emit only changed data.
+    # The negative tests mutate individual records by their VCD identifier.
+    for i, values in enumerate(samples):
+        lines.extend([f"#{10 * i}", "1!"])
+        if i == 0:
+            lines.append('0"')
+        for j, code in enumerate("#$%&"):
+            if i == 0 or values[j] != samples[i - 1][j]:
+                lines.append(f"{values[j]}{code}")
+        lines.extend([f"#{10 * i + 5}", "0!"])
+    lines.append(f"#{10 * len(samples)}")
+    return "\n".join(lines) + "\n"
 
 
 def scenario() -> dict:
@@ -67,7 +98,7 @@ def main() -> int:
 
     properties = []
     if depth >= 3:
-        vcd = WITNESS.read_text(encoding="utf-8")
+        vcd = fsm_witness_vcd()
         for old, new in data["vcd_replace"]:
             if old not in vcd:
                 print(f"fake: {old!r} is not in the witness", file=sys.stderr)

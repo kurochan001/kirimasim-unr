@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from support import PLAN, U1_FIXTURES, AnalyzeCase
+from fakes.fake_fork import fsm_witness_vcd
+from support import PLAN, AnalyzeCase
 
 IDLE = {"state_10": ("INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET"),
         "state_11": ("INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET")}
@@ -110,7 +111,7 @@ class B06BrokenEvidence(AnalyzeCase):
 
     def test_link_outside_the_run(self) -> None:
         outside = self.base / "outside.vcd"
-        outside.write_bytes((U1_FIXTURES / "fsm.cp_10.vcd").read_bytes())
+        outside.write_text(fsm_witness_vcd(), encoding="utf-8")
         self.set_formal(depth=3)
         self.fork_scenario(symlinks={"work/fsm.cp_10.vcd": str(outside)})
         docs = self.assert_analyzed(self.analyze(), 3)
@@ -203,7 +204,7 @@ class B10AssertAndCover(AnalyzeCase):
         self.set_formal(depth=3)
 
     def test_assert_is_a_finding(self) -> None:
-        witness = (U1_FIXTURES / "fsm.cp_10.vcd").read_text(encoding="utf-8")
+        witness = fsm_witness_vcd()
         self.fork_scenario(
             extra_properties=[{"id": "ap_never_10", "kind": "assert", "status": "FAILED", "sample": 2,
                                "vcd": "work/fsm.ap_never_10.vcd"}],
@@ -474,7 +475,7 @@ class BothCheckers(AnalyzeCase):
         self.tree.edit_text("docs/example/fsm.sv", "endmodule", ASSERT_LINE.lstrip() + "endmodule")
         self.tree.edit_text("docs/example/fsm.sv", "ap_never_10", "  ap_never_10")
         self.set_formal(depth=3)
-        witness = (U1_FIXTURES / "fsm.cp_10.vcd").read_text(encoding="utf-8")
+        witness = fsm_witness_vcd()
         self.fork_scenario(
             extra_properties=[{"id": "ap_never_10", "kind": "assert", "status": "FAILED", "sample": 2,
                                "vcd": "work/fsm.ap_never_10.vcd"}],

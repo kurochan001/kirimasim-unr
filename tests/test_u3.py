@@ -104,23 +104,53 @@ class Scan(CodeCase):
                          ["--state=4", "--code-coverage=line,branch", "--coverage-scope=tb.dut"])
         self.assertEqual(report["unselected_by_kind"]["code_unmeasured"], {"line": 2, "branch": 0, "toggle": 0})
 
-    def test_toggle_is_for_u4(self) -> None:
-        # A code-2 run (kirimasim main 93613a0b and later): the toggle rows are read and counted,
-        # and a selected one is UNSUPPORTED until U4.
-        def with_toggle(doc: dict) -> None:
+    def with_toggle(self, rise: int = 0, fall_arm: str = "fall@0", unmeasured_arm: str = "") -> None:
+        """A code-2 run (kirimasim main 93613a0b and later), with the toggle rows of hi."""
+        def change(doc: dict) -> None:
             doc["code"].update(definitions="code-2", kinds=["line", "branch", "toggle"])
             doc["code"]["points"] += [
                 {"kind": "toggle", "instance": "tb.dut", "source": [0, 2, 9], "ordinal": 0, "arm": "rise@0",
-                 "count": 0},
-                {"kind": "toggle", "instance": "tb.dut", "source": [0, 2, 9], "ordinal": 1, "arm": "fall@0",
+                 "count": rise},
+                {"kind": "toggle", "instance": "tb.dut", "source": [0, 2, 9], "ordinal": 1, "arm": fall_arm,
                  "count": 0},
             ]
-        self.tree.edit(IDLE, with_toggle)
+            doc["code"]["unmeasured"].append({"kind": "toggle", "instance": "tb.dut", "source": [0, 4, 9],
+                                              "ordinal": 0, "arm": unmeasured_arm, "reason": "non-integral"})
+        self.tree.edit(IDLE, change)
         self.tree.edit(IDLE_RESULT, lambda d: d["args"].__setitem__(2, "--code-coverage=line,branch,toggle"))
+
+    def test_toggle(self) -> None:
+        # The U4 entry: a toggle point is one direction of one bit, classified by kirimasim's count.
+        self.with_toggle()
         self.add_target(code_target("hi_rise", "toggle", [0, 2, 9], 0, "rise@0"))
+        self.add_target(code_target("r_rise", "toggle", [0, 4, 9], 0, ""))
         self.assertEqual(self.scan(plan=PLAN).code, 4)
-        self.assertEqual(self.classes()["hi_rise"], ("UNSUPPORTED", "UNSUPPORTED_KIND"))
+        self.assertEqual(self.classes()["hi_rise"], ("MISS", None))
+        self.assertEqual(self.classes()["r_rise"], ("UNSUPPORTED", "UNMEASURED"))
         self.assertEqual(self.documents()["report"]["unselected_by_kind"]["code"]["toggle"], 1)
+        self.tree.edit(IDLE, lambda d: d["code"]["points"][-2].update(count=3))
+        self.assertEqual(self.scan(out="hit", plan=PLAN).code, 4)
+        self.assertEqual(self.classes("hit")["hi_rise"], ("HIT", None))
+
+    def test_toggle_arms(self) -> None:
+        # The plan and the coverage both spell a direction and a bit offset: rise@0, fall@12.
+        original = self.tree.path(IDLE).read_text(encoding="utf-8")
+        self.with_toggle()
+        for name, arm in (("no bit", "rise"), ("leading zero", "rise@01"), ("other word", "up@0")):
+            with self.subTest(name):
+                self.tree.edit(PLAN, lambda d: d.update(targets=[d["targets"][0]]))
+                self.add_target(code_target("bad", "toggle", [0, 2, 9], 0, arm))
+                run = self.scan(out=name.replace(" ", "-"), plan=PLAN)
+                self.assertEqual(run.code, 2)
+                self.assertIn("rise@<ビット>", run.stderr)
+        for name, change in (("measured", {"fall_arm": "fall"}), ("unmeasured", {"unmeasured_arm": "rise@0"})):
+            with self.subTest(name):
+                self.tree.edit(PLAN, lambda d: d.update(targets=[d["targets"][0]]))
+                self.tree.path(IDLE).write_text(original, encoding="utf-8")
+                self.with_toggle(**change)
+                run = self.scan(out=f"coverage-{name}", plan=PLAN)
+                self.assertEqual(run.code, 2)
+                self.assertIn("toggle の arm", run.stderr)
 
     def test_nested_and_repeated_scopes(self) -> None:
         # kirimasim keeps the outermost scope: tb.dut inside tb, or tb given twice, records ["tb"].
@@ -334,9 +364,12 @@ class RealKirimasim(CodeCase):
         )
         if process.returncode != 0 and "toggle" not in self.tree.path(IDLE).read_text(encoding="utf-8"):
             self.skipTest("この kirimasim は toggle を計測しません（P12 M3 は main 93613a0b 以降）")
+        # The DUT's hi never rises in idle; tb's clock does (another instance, unselected).
         self.add_target(code_target("hi_rise", "toggle", [0, 2, 9], 0, "rise@0"))
-        self.assertEqual(self.scan(plan=PLAN).code, 4)
-        self.assertEqual(self.classes()["hi_rise"], ("UNSUPPORTED", "UNSUPPORTED_KIND"))
+        self.add_target(code_target("clk_fall", "toggle", [0, 1, 24], 1, "fall@0"))
+        self.assertEqual(self.scan(plan=PLAN).code, 0)
+        self.assertEqual(self.classes()["hi_rise"], ("MISS", None))
+        self.assertEqual(self.classes()["clk_fall"], ("HIT", None))
         self.assertEqual(self.classes()["if_en_true"], ("MISS", None))
 
     def test_scan_and_baseline(self) -> None:

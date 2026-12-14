@@ -118,7 +118,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 | クラス | 確かめること |
 |---|---|
-| `Scan` | E01、E03。`idle` と `drive` の分類、カウンター `{"count": n}`、計画外の件数、`--coverage-scope` の実行、未計測の点（`UNMEASURED`）、`toggle` を含む `code-2` の実行（`toggle` の点は U4 まで `UNSUPPORTED`）、cover の点のキーが U0 と同じこと |
+| `Scan` | E01、E03。`idle` と `drive` の分類、カウンター `{"count": n}`、計画外の件数、`--coverage-scope` の実行、未計測の点（`UNMEASURED`）、`toggle` を含む `code-2` の実行（U4 の入口。`toggle` の点も回数で分類し、計画とカバレッジの `arm` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言は空）、cover の点のキーが U0 と同じこと |
 | `Mapping` | E02。番号・列・インスタンス・種類・`arm` の違い、`code` のない実行、ファイル番号だけの違い |
 | `Rejected` | E04。計画と入力の不備（11種）、範囲と種類の食い違い |
 | `Analyze`、`MixedAnalyze` | E05。コードの点だけの計画は検証器を起動せず、未達の行と分岐は `NO_FORMAL_TARGET`。cover と混ぜた計画では、偽の検証器が cover だけを1回ずつ探す |

@@ -32,6 +32,8 @@ BIN_KINDS = ("coverpoint-bin", "cross-bin", "coverpoint-default-bin")
 # U3: code coverage points (kirimasim P12, the `code` part of the coverage file). scan classifies
 # line and branch; analyze has no formal target for them yet (spec section 7, decision D6).
 CODE_KINDS = ("line", "branch", "toggle")
+# A toggle point's direction and bit offset from the least significant bit (kirimasim P12 M3).
+TOGGLE_ARM = re.compile(r"(rise|fall)@(0|[1-9][0-9]*)\Z")
 TARGET_KINDS = DIRECTIVE_KINDS + BIN_KINDS + CODE_KINDS
 SUPPORTED_KIND = "cover-property"
 
@@ -401,6 +403,10 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
                 raise InputError(display, join(field, "arm"), "文字列ではありません")
             if kind == "line" and arm:
                 raise InputError(display, join(field, "arm"), "line の arm は空文字列です")
+            if kind == "toggle" and arm and not TOGGLE_ARM.match(arm):
+                # Empty selects a declaration kirimasim does not measure (a real, a string ...).
+                raise InputError(display, join(field, "arm"),
+                                 "toggle の arm は rise@<ビット> か fall@<ビット>（未計測の宣言なら空）です")
         else:
             label = _identifier(item["label"], display, join(field, "label"))
             if name != f"{instance}.{label}":

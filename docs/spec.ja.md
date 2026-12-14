@@ -59,7 +59,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
 | `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があり、`kirimasim inspect` でも値の一致を確かめられなければ候補を出さない（PR-02、BMC-01 の照合）。`{}` と申告して `inspect` で値が違えば終了2 |
 | `proof` | U2b。省略可能な節。`routes`（U2b は `["certificate"]` だけ。`induction` は独自版の N2 まで拒否）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
-| `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。U3 のコードの点（`kind` が `line`、`branch`、`toggle`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
+| `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。U3 のコードの点（`kind` が `line`、`branch`、`toggle`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`、`toggle` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言なら空文字列）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
 
@@ -83,7 +83,7 @@ JSON の重複キー、未知の版・計画項目、必須項目の欠落、整
 | `cover-sequence`、bin、cross、`unmeasured` | `UNSUPPORTED` または計画外 | 種類別に件数と理由を残す。未計測・対象外を未達に数えない。選択した bin の扱いは表の下 |
 | 名前不明、同じラベルの別階層、行・列や種類の不一致 | `MAPPING_ERROR` | 当該点の解析とレビューを停止。ファイル番号だけの違いは IN-04 の警告 |
 
-U3 のコードの点は `count > 0` なら `HIT`、`count = 0` なら `MISS` です。`unmeasured` にある点（理由 `loop`、`constant-folded`、`initializer`、`continuous` など）を選んだ場合は `UNSUPPORTED`（理由 `UNMEASURED`）とし、未達に数えません。`toggle` は U4 の対象なので、計測されていても `UNSUPPORTED`（`UNSUPPORTED_KIND`）です。`analyze` はコードの点に対応するフォーマルの目標をまだ作らないので（第7節の生成器）、`MISS` のコードの点は `UNSUPPORTED`（理由 `NO_FORMAL_TARGET`）とし、検証器を起動しません。
+U3 のコードの点は `count > 0` なら `HIT`、`count = 0` なら `MISS` です。`unmeasured` にある点（理由 `loop`、`constant-folded`、`initializer`、`continuous` など）を選んだ場合は `UNSUPPORTED`（理由 `UNMEASURED`）とし、未達に数えません。`toggle`（宣言の1ビットの1方向）も同じ規則で分類します（U4 の入口、2026年12月14日。本体が数えた回数をそのまま使います）。`analyze` はコードの点に対応するフォーマルの目標をまだ作らないので（第7節の生成器）、`MISS` のコードの点は `UNSUPPORTED`（理由 `NO_FORMAL_TARGET`）とし、検証器を起動しません。
 
 計画で選んだ bin・cross は `UNSUPPORTED` とします。カバレッジの bin の行には計画の完全階層名と照合できる欄がありません（covergroup のインスタンスは不透明な ID です）。そのため U0 は、対象がどの行に当たるかを特定せず、その行を計画外の件数に残します。対象と `report.json` には警告 `UNSELECTED_MAY_INCLUDE_TARGET` を出します。bin の照合の規則は U5 で決めます。
 
@@ -340,6 +340,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | U4 の入口。IN-03 で `toggle` の点も回数で分類し、IN-01 に `toggle` の `arm`（`rise@<ビット>`・`fall@<ビット>`、未計測の宣言は空）を追記。PR-01 の6に、環境の仮定を1つずつ外した実行（`without_each`）を追記。BMC-01 の計画と設計の照合を DUT の下の階層全体（`--depth=all`、`HIERARCHY_DIFFERS`）に広げ、駆動できない入力の型を追記。IN-02.3 で入れ子の `--coverage-scope` を受理 |
 | 0.2 追記 | 2026年12月14日 | BMC-01 に「計画と設計の照合」を追加。`analyze` が `kirimasim inspect`（P8 M1）でインスタンスの定義、クロック、`formal.inputs` の名前と幅、パラメーターの値を照らす（D1、K2）。IN-01 と PR-02 のパラメーターの確認に照会の結果を加える |
 | 0.2 追記 | 2026年12月14日 | U3 の入口を実装。IN-01 のコードの点（`line`、`branch`、`toggle`、`ordinal`、`arm`）、IN-02 の `--code-coverage`・`--coverage-scope` と `code` の欄の検査、IN-03 の分類（`UNMEASURED`、`analyze` の `NO_FORMAL_TARGET`）、IN-04 の照合（`ARM_MISMATCH`）とキー、OUT-01 の計画外の件数 `code`・`code_unmeasured`。基準再実行は `code` も比べる。第7節に D6 の決定を記録 |
 | 0.2 追記 | 2026年12月14日 | U2b で、確かめた不変条件を基準再実行と再生の波形に照らす検査を追加（PR-02。破れたら `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）、X なら `FOUR_STATE_GAP`） |

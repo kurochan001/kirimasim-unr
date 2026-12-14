@@ -24,7 +24,7 @@ from .jsonutil import (
     require_uint,
     sha256_hex,
 )
-from .plan import CODE_KINDS, DIRECTIVE_KINDS, SUPPORTED_KIND, Plan, PlanFile, Target
+from .plan import CODE_KINDS, DIRECTIVE_KINDS, SUPPORTED_KIND, TOGGLE_ARM, Plan, PlanFile, Target
 
 RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
@@ -434,6 +434,9 @@ def _check_code(value: Any, src: str) -> tuple[tuple[CodePoint, ...], tuple[str,
             ordinal = require_uint(row["ordinal"], src, join(field_name, "ordinal"), limit=U32)
             if type(row["arm"]) is not str:
                 raise InputError(src, join(field_name, "arm"), "文字列ではありません")
+            if kind == "toggle" and (TOGGLE_ARM.match(row["arm"]) is None if counted else row["arm"] != ""):
+                raise InputError(src, join(field_name, "arm"),
+                                 "toggle の arm は、計測した行なら rise@<ビット> か fall@<ビット>、未計測の行なら空です")
             key = (kind, instance, source, ordinal)
             if key in seen:
                 raise InputError(src, field_name, f"同じ種類・インスタンス・位置・番号の行が重複しています（{instance}）")
@@ -547,7 +550,11 @@ def check_code_selection(run: SimulationRun, coverage: Coverage, src: str) -> No
 
 
 def _classify_code(target: Target, coverage: Coverage) -> PointResult:
-    """A line, branch or toggle point: kind, instance, line, column and ordinal must match (IN-04)."""
+    """A line, branch or toggle point: kind, instance, line, column and ordinal must match (IN-04).
+
+    A toggle point is one direction of one bit of a declaration (``rise@3``): kirimasim counts it,
+    so it is classified like a line (the U4 entry). Searching for it waits for the target generator.
+    """
     where = f"{target.kind} {target.name} の行 {target.source[1]} 列 {target.source[2]} 番号 {target.ordinal}"
     if coverage.code is None:
         return PointResult(target, MAPPING_ERROR, NOT_FOUND,
@@ -575,9 +582,6 @@ def _classify_code(target: Target, coverage: Coverage) -> PointResult:
     if row.count is None:
         result.scan, result.reason = UNSUPPORTED, UNMEASURED
         result.detail = f"kirimasim はこの点を計測していません（理由 {row.reason}）。未達には数えません"
-    elif target.kind == "toggle":
-        result.scan, result.reason = UNSUPPORTED, UNSUPPORTED_KIND
-        result.detail = "toggle は U4 の対象です"
     else:
         result.scan = HIT if row.count > 0 else MISS
     return result

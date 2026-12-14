@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 1010" role="img" aria-labelledby="title description" xml:lang="ja">
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
   <title id="title">scan が調べる順序</title>
-  <desc id="description">scan は、まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめます。どれかに不備があれば終了値2で、出力先を作りません。次に計画の点を1つずつ、上から順に調べます。bin や cross の点は UNSUPPORTED です。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR です（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED です。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）です。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）です。U3 のコードの点（line、branch、toggle）は、この流れの代わりに、種類・インスタンス・行・列・番号（ordinal）で照合します。見つからないか、方向（arm）が違えば MAPPING_ERROR です。未計測の点と toggle（U4 の対象）は UNSUPPORTED、count が1以上なら HIT、0なら MISS です。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。</desc>
+  <desc id="description">scan は、まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめます。どれかに不備があれば終了値2で、出力先を作りません。次に計画の点を1つずつ、上から順に調べます。bin や cross の点は UNSUPPORTED です。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR です（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED です。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）です。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）です。コードの点（U3・U4 の入口。line、branch、toggle）は、この流れの代わりに、種類・インスタンス・行・列・番号（ordinal）で照合します。見つからないか、方向（arm）が違えば MAPPING_ERROR です。未計測の点は UNSUPPORTED、count が1以上なら HIT、0なら MISS です（toggle も U4 の入口から同じ）。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -128,9 +128,9 @@
   <text x="290" y="728.45" class="label" text-anchor="middle"><tspan class="code">NO_ATTEMPT</tspan></text>
   <text x="290" y="749.9" class="detail" text-anchor="middle">試行0回 → 判定 <tspan class="code">NOT_RUN</tspan>（<tspan class="code">NO_ATTEMPT</tspan>）</text>
   <rect x="36" y="788" width="908" height="100" rx="14" class="scope"/>
-  <text x="54" y="814" class="region">U3 のコードの点（<tspan class="code">line</tspan>・<tspan class="code">branch</tspan>・<tspan class="code">toggle</tspan>）は、上の流れの代わりに</text>
+  <text x="54" y="814" class="region">コードの点（U3・U4 の入口。<tspan class="code">line</tspan>・<tspan class="code">branch</tspan>・<tspan class="code">toggle</tspan>）は、上の流れの代わりに</text>
   <text x="54" y="842" class="detail">種類・インスタンス・行・列・番号（<tspan class="code">ordinal</tspan>）で照合 → 見つからないか、方向（<tspan class="code">arm</tspan>）が違えば <tspan class="code">MAPPING_ERROR</tspan></text>
-  <text x="54" y="868" class="detail">未計測の点と <tspan class="code">toggle</tspan>（U4 の対象）は <tspan class="code">UNSUPPORTED</tspan>　　<tspan class="code">count</tspan> が1以上なら <tspan class="code">HIT</tspan>、0なら <tspan class="code">MISS</tspan></text>
+  <text x="54" y="868" class="detail">未計測の点は <tspan class="code">UNSUPPORTED</tspan>　　<tspan class="code">count</tspan> が1以上なら <tspan class="code">HIT</tspan>、0なら <tspan class="code">MISS</tspan></text>
   <rect x="36" y="898" width="908" height="92" rx="14" class="group"/>
   <text x="54" y="924" class="q">終了値（左の条件から先に当てはめる）</text>
   <text x="54" y="952" class="detail"><tspan class="code">MAPPING_ERROR</tspan> がある → 2　　<tspan class="code">NO_ATTEMPT</tspan> か <tspan class="code">UNSUPPORTED</tspan> がある → 4　　それ以外 → 0（<tspan class="code">MISS</tspan> があっても0）</text>

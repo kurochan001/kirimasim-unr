@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import certificates, procs
+from . import certificates, invariant, procs
 from .backends import Problem, remove_unsafe
 from .certificates import INVALID, TIMEOUT, VALID, CheckTools, ModelError
 from .errors import EXIT_FAILURE, EXIT_UNDECIDED
@@ -68,6 +68,7 @@ class ShellProperty:
     model: str | None = None          # prop_N.btor2, the name of the model in work/.
     free_inputs: list[str] = field(default_factory=list)     # Model inputs that are not DUT ports.
     uninitialized: list[str] = field(default_factory=list)   # Model states without an initial value.
+    invariant: dict[str, Any] | None = None  # The checked invariant over RTL names, for the review only.
 
     def record(self) -> dict[str, Any]:
         out: dict[str, Any] = {"status": self.status}
@@ -80,6 +81,8 @@ class ShellProperty:
         if self.model is not None:
             out["free_inputs"] = list(self.free_inputs)
             out["uninitialized_states"] = list(self.uninitialized)
+        if self.invariant is not None:
+            out["invariant"] = self.invariant
         if self.detail:
             out["detail"] = self.detail
         return out
@@ -152,7 +155,7 @@ def run(shell: Path, tools: CheckTools | None, top: str, clock: str, ports: tupl
         return result
     result.problem = _read(result, top, {f"{top}.{p}" for p in ports}, dut, assumptions, disabled, covers, labels)
     if result.problem is None and tools is not None:
-        result.problem = _check_all(result, tools, timeout_s)
+        result.problem = _check_all(result, tools, top, timeout_s)
     return result
 
 
@@ -346,7 +349,7 @@ def _read_certificates(result: ProofRun, top: str, enabled: list[str], ports: se
     return None
 
 
-def _check_all(result: ProofRun, tools: CheckTools, timeout_s: int) -> Problem | None:
+def _check_all(result: ProofRun, tools: CheckTools, top: str, timeout_s: int) -> Problem | None:
     directory = result.directory
     invalid: list[str] = []
     for label, prop in sorted(result.properties.items()):
@@ -363,6 +366,14 @@ def _check_all(result: ProofRun, tools: CheckTools, timeout_s: int) -> Problem |
             outcome = certificates.check_trace(tools, aig, cert, work, timeout_s)
         prop.check, prop.detail = outcome.state, outcome.detail
         _write_steps(work, outcome)
+        if outcome.state == VALID and prop.status == "unreachable":
+            # Only a display: a certificate this cannot read was still checked above.
+            try:
+                model = certificates.read_btor2(directory / "work" / prop.model)
+            except (OSError, certificates.ModelError):
+                model = None
+            if model is not None:
+                prop.invariant = invariant.describe(model, aig, cert, top)
         if outcome.state == INVALID:
             invalid.append(label)
     if invalid:

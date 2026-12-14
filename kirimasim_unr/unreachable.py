@@ -336,6 +336,8 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "without_environment": proof.get("without_environment"),
             # For the review: these start as X in the four-valued simulation (spec PR-02).
             "uninitialized_states": proof.get("uninitialized_states", []),
+            # The invariant read back to RTL names; trusts InFormal's bit order (request F7).
+            "invariant": proof.get("invariant"),
             "evidence": evidence,
             "manifest": "manifest.json",
             "exclude_draft": {

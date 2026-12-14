@@ -73,6 +73,8 @@ class RealProof(ScanCase):
         self.assertEqual([c["id"] for c in review["candidates"]], ["state_11"])
         self.assertEqual(review["candidates"][0]["engine"], "informal-ic3")
         self.assertEqual(review["candidates"][0]["evidence_kind"], "invariant")
+        # The invariant read back to RTL names (U2a section 3): the property !(hi && lo) is inductive.
+        self.assertEqual(review["candidates"][0]["invariant"]["bad"], "lo & hi")
 
     def test_p03_initial_values(self) -> None:
         _, original, _ = self.l0("original")
@@ -114,6 +116,10 @@ class RealProof(ScanCase):
         self.assertEqual(self.verdicts(report), {"gu-deny": REACHED, "gu-stall": REACHED, "gu-guard": CHECKED,
                                                  "gu-test": REACHED})
         self.assertEqual([c["id"] for c in review["candidates"]], ["gu-guard"])
+        # The helper IC3 found: held is below 12 once the reset is over. The reset assumption is the constraint.
+        shown = review["candidates"][0]["invariant"]
+        self.assertTrue(shown["bad"].startswith("(held[3] & held[2] & !at_start)"), shown["bad"])
+        self.assertEqual(shown["constraints"], ["!(at_start & rst_n)"])
 
     def test_l04_functional_mode(self) -> None:
         code, report, review = self.l1("plan-guarded-unit-functional-proof.json")

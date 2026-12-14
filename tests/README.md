@@ -98,7 +98,9 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 
 偽の上流シェル（[fakes/fake_shell.py](fakes/fake_shell.py)）は、`prove.tcl` と `dut.sv` を読み、例題について実際のシェルと同じく `cp_10` を到達（トレース）、`cp_11` を到達不能（不変条件）と答えます。モデルの入力（`fsm.clk`、`fsm.en`）、状態（`fsm.hi`、`fsm.lo`）、初期値も実際の L0 のモデルと同じです。証明書とトレースには `label=<cover>` を書きます。偽の検査器（[fakes/fake_checker.py](fakes/fake_checker.py)）は、その名前で cover ごとに答えを変えられます。どちらも `FAKE_SHELL`、`FAKE_CHECKERS` の JSON で壊し方を指定し、起動を記録します。検査器は `PROOF_TOOLS` の配置（`certifaiger/bin/certifaiger`、`aiger/aigsim` など）で一時ディレクトリに置きます。
 
-`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で7件とも合格しました。
+偽のシェルの証明書は AIGER ではないので、候補の `invariant`（不変条件を RTL の名前で書いたもの）は `null` になります。`test_invariant.py` が、手で書いた AIGER の証明書で、その表示（AND・OR・否定、多ビットの状態、証明書だけのラッチ、2進形式、壊れたファイル、大きな回路の切り詰め）を確かめます。
+
+`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で7件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
 
 ```bash
 tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ

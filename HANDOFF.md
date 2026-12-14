@@ -209,6 +209,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 |---|---|
 | `kirimasim_unr/proof.py` | 上流シェルの Tcl を作って動かし、性質と仮定の一覧、`informal.shell/1` の報告、証明書の要約、Btor2 のモデルを計画とカバレッジに照らす。実行ごとの問題（`PROOF_TIMEOUT`、`PROOF_FAILED`、`PROOF_REPORT_INVALID`、`ASSUMPTIONS_MISMATCH`、`PROPERTY_INVENTORY_MISMATCH`、`CERTIFICATE_MODEL_MISMATCH`、`CERTIFICATE_INVALID`、`INPUT_CHANGED`、`EVIDENCE_UNSAFE`） |
 | `kirimasim_unr/certificates.py` | 検査器の場所（`PROOF_TOOLS` の配置）、Certifaiger・`aigsplit`・`aigtocnf`・Kissat による不変条件の検査、`aigsim` によるトレースの検査、Btor2 と AIGER の見出しの読み取りと数の照合 |
+| `kirimasim_unr/invariant.py` | 確かめた不変条件の証明書（AIGER）を読み、bad と制約を RTL の名前の式にする（候補の `invariant`。レビュー用で判定には使わない） |
 | `kirimasim_unr/unreachable.py` | U1 の答えと証明の組み合わせ、必須の動作と既達の点の検査、適用範囲、候補にしない理由、`review-candidates.json` の候補 |
 | `kirimasim_unr/plan.py` | `formal.assumption_roles`、`formal.required`、`formal.parameter_overrides`、`proof` |
 | `kirimasim_unr/keys.py` | `proof_key`（証明の実行の証拠 `evidence/<proof_key>/`） |
@@ -251,10 +252,11 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 12. 候補は、証明の実行の Tcl、標準出力、報告、要約、証明書、ビットレベルのモデル、Btor2、検査の記録の相対パスと SHA-256 を持つ。`manifest.json` のハッシュは候補に書けない（`manifest.json` が候補のハッシュを持つため）ので、人が写す。
 13. 証拠の配置は `evidence/<proof_key>/` に `dut.sv`、`prove.tcl`、`stdout.txt`、`stderr.txt`、`probe.json`、`work/`、`certs/`、`check/prop_N/`（各手順の出力と `check.json`）、`proof.json`。
 14. 4値と2値の差（PR-02）は点のモデルで見る。DUT のポートでない自由な入力（`informal_x_N` の X・Z リテラル、`<名前>_undriven` の未接続の信号）があるか、他の点の再生が `FOUR_STATE_DIFFERENCE`・`WITNESS_NEEDS_INITIAL_STATE` なら `FOUR_STATE_GAP`。`init` のない状態があって `reset` の役割の仮定がなければ `UNINITIALIZED_STATE`。`init` のない状態は候補の `uninitialized_states` にも並べる（L1 はリセットで与えるので全状態が並ぶ）。どちらも判定は変えず、候補を止めるだけ。
+15. 候補の `invariant` は、Certifaiger と Kissat が認めた不変条件の証明書だけから作る。ビットレベルのモデルの入力・ラッチを、Btor2 の input・state の順（各ビットは下位から）の名前に当て、証明書の記号表（`i0 = 4` など）でその名前を引く。AND の木は平らにし、否定どうしの AND は OR で書く。600字か200節点で切って `…` を付ける。読めない証明書（偽のシェルの証明書を含む）は `null` で、判定や候補には影響しない。
 
 ### 試験結果
 
-`./check.sh` が Python 3.14.7（ツールなし）と 3.12.14（`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` を指定）の両方で通りました。単体試験は212件で、ツールを指定しないときは実ツールの26件（U1 までの19件と U2b の7件）が skip になります。`PROOF_TOOLS` は U2a で作業用のディレクトリに作った固定版の検査器です（リポジトリには入れていません）。その後、[tools/build-proof-tools.sh](tools/build-proof-tools.sh) で新しく作った検査器でも `test_example_proof.py` の6件が通りました。
+`./check.sh` が Python 3.14.7（ツールなし）と 3.12.14（`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` を指定）の両方で通りました。単体試験は218件で、ツールを指定しないときは実ツールの26件（U1 までの19件と U2b の7件）が skip になります。`PROOF_TOOLS` は U2a で作業用のディレクトリに作った固定版の検査器です（リポジトリには入れていません）。その後、[tools/build-proof-tools.sh](tools/build-proof-tools.sh) で新しく作った検査器でも `test_example_proof.py` の6件が通りました。
 
 | ID | 結果 |
 |---|---|
@@ -269,7 +271,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 ### 残課題
 
 - 経路 B（独自版の帰納的検査、要求 N2）と、人が RTL の名前で書く補助不変条件（P12）。独自版は1ビットだけなので、L1 には多ビット対応も要る。
-- 不変条件を RTL の名前に戻した表示（U2a の3節）は候補に入れていない。モデルに記号表がなく、ビット展開の順序を信頼するため。フォークの要求 F7 が入れば加える。
+- 不変条件を RTL の名前に戻した表示（U2a の3節）は、候補の `invariant` にレビュー用として入れた（`kirimasim_unr/invariant.py`）。モデルに記号表がないので、ビット展開の順序を信頼している。判定には使わない。フォークの要求 F7 が入れば、記号表で名前を付け、順序の信頼をやめる。
 - 4値の再生と2値の証明の差（PR-02）は、モデルの自由な入力、初期値のない状態、他の点の再生の3つでだけ機械的に見ている。`reset` の仮定があるときに、リセットされないレジスタを通る X の伝搬（L1 は全状態が `init` なし）は、候補の `uninitialized_states` を見てレビューで判断する。
 - `without_environment` は仮定をまとめて外した1回の結果で、証明書を検査していない。どの仮定に頼るかを1つずつ示すなら、仮定ごとの実行を足す。
 - パラメーターは上書きなし（`{}`）の申告だけ。本体の K2（`kirimasim inspect`）が入れば照合に切り替える。

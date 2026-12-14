@@ -113,9 +113,9 @@ class RealProof(ScanCase):
         self.assertEqual({c["scope"]["kind"] for c in review["candidates"]}, {"reset"})
         # The states have no initial value; the reset assumption sets them, and the review sees the list.
         self.assertIn("command_unit.state", review["candidates"][0]["uninitialized_states"])
-        # The reset sets every one of them: none is X at the last clock of the baseline.
-        at_end = review["candidates"][0]["states_at_end"]
-        self.assertEqual((at_end["state"], at_end["x"], at_end["missing"]), ("CONSISTENT", [], []))
+        # The reset sets every one of them: none is X at a clock of the baseline after the reset.
+        after = review["candidates"][0]["states_after_reset"]
+        self.assertEqual((after["state"], after["x"], after["missing"], after["internal"]), ("CONSISTENT", [], [], []))
 
     def test_l04_guarded_unit(self) -> None:
         # GU_GUARD needs the helper held<LIMIT in the handbook; IC3 finds it on its own.
@@ -189,6 +189,8 @@ class RealProof(ScanCase):
         self.assertEqual({a: r["status"] for a, r in candidates["gu-test"]["without_each"]["runs"].items()},
                          {"as_functional_mode": "covered", "as_b_small": "unreachable"})
         self.assertEqual(candidates["gu-guard"]["without_each"]["leans_on"], [])
+        # Reachable points carry the runs but no leans_on (it describes an unreachability).
+        self.assertNotIn("leans_on", {r["id"]: r for r in report["results"]}["gu-deny"]["proof"]["without_each"])
         self.assertEqual(set(report["analysis"]["proof"]["without_each"]), {"as_functional_mode", "as_b_small"})
 
     def test_l05_overconstrained(self) -> None:
@@ -242,17 +244,21 @@ class RealProof(ScanCase):
                 shutil.rmtree(self.tree.root / "runs" / "xgap")
 
     def test_register_the_reset_leaves_x(self) -> None:
-        # With the reset assumption, s is free in the model and X in the simulation: the reset never sets it.
-        # The idle test misses c_flag, the shell proves it, and kirimasim reaches it with +drive (2026-12-14).
+        # With the reset assumption, s is free in the model and X in the simulation: the reset never sets it,
+        # and the test loads it only late. The idle test misses c_flag, the shell proves it, and kirimasim
+        # reaches it with +drive (2026-12-14). Reading the last clock only would have let it through.
         code, report, review = self.xgap(
-            "xgap_reset", "tb_xgap_reset", inputs=[{"name": "rst_n", "width": 1}, {"name": "en", "width": 1}],
+            "xgap_reset", "tb_xgap_reset", inputs=[{"name": "rst_n", "width": 1}, {"name": "en", "width": 1},
+                                                   {"name": "ld", "width": 1}],
             assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["c_run"], depth=4)
         self.assertEqual(code, 0)
         self.assertEqual(self.verdicts(report), {"flag": CHECKED})
         row = report["results"][0]
         self.assertEqual(row["proof"]["uninitialized_states"], ["xgap.flag", "xgap.s", "xgap.t"])
-        self.assertEqual((row["proof"]["states_at_end"]["state"], row["proof"]["states_at_end"]["x"]),
-                         ("X_AT_END", ["xgap.s"]))
+        after = row["proof"]["states_after_reset"]
+        self.assertEqual((after["state"], after["x"], after["missing"], after["internal"]),
+                         ("X_AFTER_RESET", ["xgap.s"], [], []))
+        self.assertLess(after["first_x"]["xgap.s"], after["last_edge"])  # Loaded before the end.
         # Nothing else holds it back: the invariant holds on every clock, and the model has no free input.
         self.assertEqual(row["proof"]["simulation"]["state"], "CONSISTENT")
         self.assertEqual(row["proof"]["free_inputs"], [])

@@ -323,13 +323,13 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
             simulated[point.target.id] = simcheck.check(prop.certificate, waves, plan.clock)
     unreachable.apply_simulation(outcomes, simulated)
     if "reset" in plan.assumption_roles.values():
-        # The states the reset must set: still X when the test ends, they hold a candidate back (PR-02).
+        # The states the reset must set: X at a clock after the reset, they hold a candidate back (PR-02).
         baseline = next((w for w in waves if w.path == "evidence/baseline/wave.vcd"), None)
         for point in targets:
             prop = main.properties.get(point.target.label) if main.problem is None else None
             outcome = outcomes[point.target.id]
             if prop is not None and prop.uninitialized and isinstance(outcome.get("proof"), dict):
-                outcome["proof"]["states_at_end"] = simcheck.states_at_end(
+                outcome["proof"]["states_after_reset"] = simcheck.states_after_reset(
                     baseline, plan.clock, prop.uninitialized, prop.widths, plan.formal_top)
     states = unreachable.required_state(main, plan.required)
     confirmed = unreachable.required_state(main, tuple(sorted(hits))) if plan.assumptions else {}

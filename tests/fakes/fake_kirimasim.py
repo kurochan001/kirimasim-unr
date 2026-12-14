@@ -44,6 +44,7 @@ SCENARIO = {
     "sleep": 0,
     "baseline_successes_delta": 0,  # baseline: added to the first directive's successes
     "baseline_flip": [],     # baseline with --wave: [{"sample": t, "signal": "hi", "value": "1"}]
+    "baseline_wave_text": None,  # baseline with --wave: write this text instead of the waveform
     "inspect_exit": 0,       # inspect: a non-zero exit, as a kirimasim without the subcommand
     "inspect_definition": None,  # inspect of the simulated instance: another definition
     "inspect_file": None,    # inspect of the simulated instance: another definition file
@@ -134,6 +135,8 @@ def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[
         for flip in data["baseline_flip"]:
             samples[flip["sample"]][flip["signal"]] = flip["value"]
         write_wave(options["wave"], "tb", samples, {"hi": hi, "lo": lo}, ["clk", "en"])
+        if data["baseline_wave_text"] is not None:
+            Path(options["wave"]).write_text(data["baseline_wave_text"], encoding="utf-8")
         files["waveforms"] = [options["wave"]]
     write_json(options["result"], result_document(
         argv, options, "simulation", 0, 40, reports, {"errors": 0, "warnings": 0}, None, files))

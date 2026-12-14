@@ -258,7 +258,9 @@ class Assumptions(ProofCase):
         candidate = docs["review"]["candidates"][0]
         self.assertEqual(candidate["without_environment"]["status"], "covered")
         each = candidate["without_each"]
-        self.assertEqual(each["leans_on"], ["as_en_low"])
+        self.assertEqual((each["leans_on"], each["undecided"]), (["as_en_low"], []))
+        # A cover the main run did not prove unreachable says nothing about leaning on an assumption.
+        self.assertNotIn("leans_on", self.rows(docs)["state_10"]["proof"]["without_each"])
         self.assertEqual({a: r["status"] for a, r in each["runs"].items()},
                          {"as_en_low": "covered", "as_any": "unreachable"})
         self.assertEqual(each["runs"]["as_any"]["disabled_assumptions"], ["as_any"])
@@ -464,24 +466,25 @@ class FourStateGap(ProofCase):
 
     def test_uninitialized_state_with_reset(self) -> None:
         # With a reset assumption the states are listed for the review instead.
-        self.change_dut("as_reset: assume property (@(posedge clk) 1'b1);\n")
-        self.set_formal(assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["cp_10"])
-        self.fork_scenario(report_patch={"assumptions": ["as_reset"]})
+        self.reset_with_uninitialized_states()
         self.shell_scenario(uninitialized=True)
         docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
         candidate = docs["review"]["candidates"][0]
         self.assertEqual(candidate["id"], "state_11")
         self.assertEqual(candidate["uninitialized_states"], ["fsm.hi", "fsm.lo"])
         self.assertEqual(candidate["scope"]["kind"], "reset")
-        self.assertEqual(candidate["states_at_end"], {"state": "CONSISTENT", "wave": "evidence/baseline/wave.vcd",
-                                                      "edge": candidate["states_at_end"]["edge"], "x": [],
-                                                      "missing": []})
+        after = candidate["states_after_reset"]
+        self.assertEqual((after["state"], after["wave"], after["x"], after["missing"], after["internal"]),
+                         ("CONSISTENT", "evidence/baseline/wave.vcd", [], [], []))
 
-    def test_uninitialized_state_still_x_at_the_end(self) -> None:
-        # The reset assumption does not set hi: it is still X at the last clock of the test (PR-02).
+    def reset_with_uninitialized_states(self) -> None:
         self.change_dut("as_reset: assume property (@(posedge clk) 1'b1);\n")
         self.set_formal(assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["cp_10"])
         self.fork_scenario(report_patch={"assumptions": ["as_reset"]})
+
+    def test_uninitialized_state_x_after_the_reset(self) -> None:
+        # The reset assumption does not set hi: it is X at a clock after the reset set lo (PR-02).
+        self.reset_with_uninitialized_states()
         self.shell_scenario(uninitialized=True, cert_bad={"cp_11": "lo"})
         self.sim_scenario(baseline_flip=[{"sample": 3, "signal": "hi", "value": "x"}])
         docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
@@ -489,14 +492,35 @@ class FourStateGap(ProofCase):
         self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
         self.assertEqual([w["code"] for w in state_11["withheld"]], ["UNINITIALIZED_STATE"])
         self.assertIn("fsm.hi", state_11["withheld"][0]["message"])
-        at_end = state_11["proof"]["states_at_end"]
-        self.assertEqual((at_end["state"], at_end["x"], at_end["missing"]), ("X_AT_END", ["fsm.hi"], []))
+        after = state_11["proof"]["states_after_reset"]
+        self.assertEqual((after["state"], after["x"], after["missing"]), ("X_AFTER_RESET", ["fsm.hi"], []))
         self.assertEqual(docs["review"]["candidates"], [])
-        # X only before the last clock: the reset or the test set it in the end.
+        # X after the reset, though the test sets it again before the end: still held back.
         self.sim_scenario(baseline_flip=[{"sample": 1, "signal": "hi", "value": "x"}])
-        docs = self.assert_proved(self.analyze("--rerun-baseline", out="early"), 0, "early")
-        self.assertEqual(self.rows(docs)["state_11"]["proof"]["states_at_end"]["state"], "CONSISTENT")
-        self.assertEqual([c["id"] for c in docs["review"]["candidates"]], ["state_11"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="loaded"), 0, "loaded")
+        after = self.rows(docs)["state_11"]["proof"]["states_after_reset"]
+        self.assertEqual((after["state"], after["x"]), ("X_AFTER_RESET", ["fsm.hi"]))
+        self.assertEqual(docs["review"]["candidates"], [])
+        # X only before the reset (every state X at the first clock): this rule does not hold it back.
+        # (The invariant cannot be read at that clock, so P15 does: FOUR_STATE_GAP.)
+        self.sim_scenario(baseline_flip=[{"sample": 0, "signal": "hi", "value": "x"},
+                                         {"sample": 0, "signal": "lo", "value": "x"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="before"), 0, "before")
+        state_11 = self.rows(docs)["state_11"]
+        after = state_11["proof"]["states_after_reset"]
+        self.assertEqual((after["state"], after["reset_edge"] > 0), ("CONSISTENT", True))
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["FOUR_STATE_GAP"])
+
+    def test_uninitialized_state_not_checked(self) -> None:
+        # The check cannot run (a baseline waveform UNR cannot read): no candidate either (fail closed).
+        self.reset_with_uninitialized_states()
+        self.shell_scenario(uninitialized=True, cert_bad={"cp_11": "lo"})
+        self.sim_scenario(baseline_wave_text="not a waveform\n")
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(state_11["proof"]["states_after_reset"]["state"], "NOT_RUN")
+        self.assertIn("UNINITIALIZED_STATE", [w["code"] for w in state_11["withheld"]])
+        self.assertEqual(docs["review"]["candidates"], [])
 
     def test_hit_not_confirmed_under_assumptions(self) -> None:
         # Every cover the simulation hit must be reached again under the assumptions.

@@ -33,7 +33,7 @@ CONSISTENT = "CONSISTENT"
 VIOLATED = "VIOLATED"
 UNDETERMINED = "UNDETERMINED"
 NOT_RUN = "NOT_RUN"
-X_AT_END = "X_AT_END"
+X_AFTER_RESET = "X_AFTER_RESET"
 LISTED = 5  # Frames listed per wave and kind; the counts cover all of them.
 
 
@@ -222,29 +222,49 @@ def check(certificate: Certificate, waves: list[Wave], clock: str) -> dict[str, 
     return {"state": state, "waves": records}
 
 
-def states_at_end(wave: Wave | None, clock: str, states: list[str], widths: dict[str, int],
-                  top: str) -> dict[str, Any]:
-    """The model states without an initial value, just before the last rising edge of the test (spec PR-02).
+def states_after_reset(wave: Wave | None, clock: str, states: list[str], widths: dict[str, int],
+                       top: str) -> dict[str, Any]:
+    """The model states without an initial value, at every clock after the reset took effect (spec PR-02).
 
     With a reset assumption, the two-valued model leaves a state free until the reset assigns it, and
-    the four-valued simulation leaves it X. A state still X (or Z, or not in the waveform) when the
-    test ends was not set by the reset or the test, so X can travel through it where the proof
-    cannot follow (X_AT_END).
+    the four-valued simulation leaves it X. The reset took effect at the first rising edge where one of
+    these states is no longer X; from there to the end of the test, a state that is X (or Z) just before
+    a rising edge was not set by the reset, so X can travel through it where the proof cannot follow
+    (X_AFTER_RESET), even if the test loads it later. So do a state not in the waveform and a state
+    InFormal made itself (``informal_*``, for ``$past``): nothing shows what the simulation holds there.
+    A wave with no clock edge, or no state ever set, cannot show the reset worked: also X_AFTER_RESET.
     """
     if wave is None:
-        return {"state": NOT_RUN, "detail": "基準再実行の波形がありません"}
+        return {"state": NOT_RUN, "detail": "基準再実行の波形を読めません"}
     clock_vars = [v for v in wave.dump.scope_vars(wave.scope) if v.name == clock and v.width == 1]
     edges = _edges(wave.dump, clock_vars[0].code) if clock_vars else []
     if not edges:
-        return {"state": NOT_RUN, "wave": wave.path, "detail": "クロックの立ち上がりがありません"}
-    short = {name: name[len(top) + 1:] if name.startswith(top + ".") else name for name in states}
-    reader = _Reader(wave, {short[n]: widths.get(n, 0) for n in states})
-    unknown = [n for n in states
-               if reader.var(short[n]) is not None
-               and any(reader.bit(short[n], bit, edges[-1]) == "x" for bit in range(widths.get(n, 0)))]
-    missing = sorted(n for n in states if short[n] in reader.missing)
-    return {"state": X_AT_END if unknown or missing else CONSISTENT, "wave": wave.path, "edge": edges[-1],
-            "x": unknown, "missing": missing}
+        return {"state": NOT_RUN, "wave": wave.path,
+                "detail": f"波形の {'.'.join(wave.scope)} にクロック {clock} の立ち上がりがありません"}
+    internal = sorted(n for n in states if not n.startswith(top + ".") and n.startswith("informal_"))
+    design = [n for n in states if n not in internal]
+    short = {name: name[len(top) + 1:] if name.startswith(top + ".") else name for name in design}
+    reader = _Reader(wave, {short[n]: widths.get(n, 0) for n in design})
+    found = [n for n in design if reader.var(short[n]) is not None]
+    missing = sorted(n for n in design if short[n] in reader.missing)
+
+    def unknown(name: str, time: int) -> bool:
+        return any(reader.bit(short[name], bit, time) == "x" for bit in range(widths.get(name, 0)))
+
+    start = next((i for i, time in enumerate(edges) if any(not unknown(n, time) for n in found)), None)
+    record: dict[str, Any] = {"wave": wave.path, "missing": missing, "internal": internal}
+    if start is None:
+        # Not one state was ever set: the test may have ended in the reset.
+        record.update(state=X_AFTER_RESET, x=sorted(found), detail="どの状態もリセットで決まりませんでした")
+        return record
+    first_x = {}
+    for name in found:
+        time = next((t for t in edges[start:] if unknown(name, t)), None)
+        if time is not None:
+            first_x[name] = time
+    record.update(state=X_AFTER_RESET if first_x or missing or internal else CONSISTENT,
+                  reset_edge=edges[start], last_edge=edges[-1], x=sorted(first_x), first_x=first_x)
+    return record
 
 
 def load_wave(root: Path, relative: str, scope: tuple[str, ...]) -> Wave | None:
@@ -256,5 +276,5 @@ def load_wave(root: Path, relative: str, scope: tuple[str, ...]) -> Wave | None:
     return Wave(relative, dump, scope)
 
 
-__all__ = ["CONSISTENT", "NOT_RUN", "UNDETERMINED", "VIOLATED", "X_AT_END", "Wave", "check", "check_wave",
-           "load_wave", "states_at_end"]
+__all__ = ["CONSISTENT", "NOT_RUN", "UNDETERMINED", "VIOLATED", "X_AFTER_RESET", "Wave", "check", "check_wave",
+           "load_wave", "states_after_reset"]

@@ -1,4 +1,4 @@
-module xgap(input logic clk, rst_n, en);
+module xgap(input logic clk, rst_n, en, ld);
   logic at_start = 1'b1;
   logic [1:0] s;
   logic [1:0] t;
@@ -9,7 +9,7 @@ module xgap(input logic clk, rst_n, en);
       t <= 2'b00;
       flag <= 1'b0;
     end else begin
-      s <= s;
+      if (ld) s <= 2'b00; else s <= s;
       if (en) t <= s;
       case (t)
         2'b00, 2'b01, 2'b10, 2'b11: ;

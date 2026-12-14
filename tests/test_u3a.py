@@ -149,6 +149,11 @@ class TableForm(U3aCase):
             "parentheses": (lambda d: d["targets"][0].update(condition="(en"), "括弧"),
             "same point": (lambda d: d["targets"].append(dict(d["targets"][0], id="again")), "同じ点"),
             "line zero": (lambda d: d["targets"][0].update(line=0), "targets[0].line"),
+            "parent of an arm": (lambda d: d["targets"][1].update(parent="if_10_true"), "line の目標だけ"),
+            "unknown parent": (lambda d: d["targets"][3].update(parent="nothing"), "branch の目標ではありません"),
+            "line as parent": (lambda d: d["targets"][3].update(parent="if_en"), "branch の目標ではありません"),
+            "cycle": (lambda d: (d["targets"][0].update(parent="if_10_true"), d["targets"][5].update(parent="if_en_true")),
+                      "循環"),
         }
         for name, (change, needle) in cases.items():
             with self.subTest(name):
@@ -172,6 +177,30 @@ class TableForm(U3aCase):
                     targets.check_table(table, top, clock, sha, text)
                 self.assertIn(needle, caught.exception.message)
         targets.check_table(table, "fsm_seen", "clk", prep.dut.sha256, dut)
+
+
+class Structure(U3aCase):
+    def test_chains(self) -> None:
+        table = self.table()
+        by_id = table.by_id()
+        chain = lambda i: [s.id for s in table.chain(by_id[i])]
+        self.assertEqual(chain("seen11_set"), ["seen11_set", "if_11"])
+        self.assertEqual(chain("if_11_true"), ["if_11"])
+        self.assertEqual(chain("hi_update"), ["hi_update", "if_en"])
+        self.assertEqual(chain("if_en"), ["if_en"])
+        self.assertEqual(table.affected(by_id["seen11_set"]), {"if_11", "if_11_true", "if_11_false", "seen11_set"})
+        self.assertEqual(table.affected(by_id["if_en"]), {"if_en", "if_en_true", "if_en_false", "hi_update", "lo_update"})
+        self.assertEqual([s.id for s, _, _ in table.checks()],
+                         ["if_en", "hi_update", "lo_update", "if_10", "seen10_set", "if_11", "seen11_set"])
+
+    def test_monitor_conditions(self) -> None:
+        dut = (EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")
+        monitored, _ = targets.monitor_source(dut, self.table(), "clk")
+        # The assignment against its parent arm; the statement against its two arms.
+        self.assertIn("unr_x_seen11_set: cover property (@(posedge clk) "
+                      "((((hi && lo) != 1'b0) != ((hi && lo) != 1'b0))));", monitored)
+        self.assertIn("unr_x_if_11: cover property (@(posedge clk) ((((1'b1) != 1'b0) != "
+                      "(((hi && lo) || (!(hi && lo))) != 1'b0)) || ((hi && lo) && (!(hi && lo)))));", monitored)
 
 
 class Mapping(U3aCase):
@@ -228,7 +257,7 @@ class Monitors(U3aCase):
         directives = [{"name": f"tb.dut.{t.label}", "successes": expected[t.id] if t.condition ==
                        next(u for u in self.table().targets if u.id == t.id).condition else 4 - expected[t.id]}
                       for t in table.targets]
-        directives += [{"name": f"tb.dut.unr_x_{s.id}", "successes": 0} for s, _ in table.decisions()]
+        directives += [{"name": f"tb.dut.unr_x_{s.id}", "successes": 0} for s, _, _ in table.checks()]
         coverage["directives"] = directives
         if change:
             change(coverage)
@@ -264,8 +293,9 @@ class Monitors(U3aCase):
         def change(coverage: dict) -> None:
             next(d for d in coverage["directives"] if d["name"] == "tb.dut.unr_x_if_11")["successes"] = 1
         result = self.counted("drive", self.table(), change)
+        # The statement, its arms and the assignment anchored under its true arm.
         self.assertEqual({k: v[0] for k, v in result.problems.items()},
-                         {i: targets.DECISION_VIOLATED for i in ("if_11", "if_11_true", "if_11_false")})
+                         {i: targets.DECISION_VIOLATED for i in ("if_11", "if_11_true", "if_11_false", "seen11_set")})
 
     def test_no_monitor_run(self) -> None:
         prep = self.prepared("idle")

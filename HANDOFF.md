@@ -2,15 +2,17 @@
 
 2026年12月14日 · Claude Code 向け
 
-**次の開発は行・分岐の UNR 解析（U3a〜U3c）です。** [開発順](docs/development-priorities.ja.md#コードカバレッジの解析手順)と[試験 C01、C06〜C12](docs/acceptance.ja.md#コードカバレッジの解析試験)を参照してください。U3a と U3b は UNR 側を実装しました。生成器はまだないので、計画に手書きの対応表（`code_targets`）がなければ、`analyze` は未達の行・分岐・トグルに `UNSUPPORTED`（`NO_FORMAL_TARGET`）を返します。次は U3c です。
+**行・分岐の UNR 解析（U3a〜U3c）は UNR 側を実装しました。次はトグル（U4a）です。** [開発順](docs/development-priorities.ja.md#コードカバレッジの解析手順)と[試験](docs/acceptance.ja.md#コードカバレッジの解析試験)（行・分岐は C01、C06〜C12、トグルは C02、C07、C13）を参照してください。生成器はまだないので、計画に手書きの対応表（`code_targets`）がなければ、`analyze` は未達の行・分岐・トグルに `UNSUPPORTED`（`NO_FORMAL_TARGET`）を返します。
 
 1. **U3a**（2026年12月14日に UNR 側を実装。[U3a の実装記録](#u3a-の実装記録2026年12月14日)）　手書き cover のない L0 の派生回路を別に用意し、`idle` と `drive` の実測と期待値を照合します。D6 の配置先が決まる前に、元の測定点と生成目標の対応表の例、方向や番号を取り違えた負例を作れます。既存の L0 と固定入力は維持します。
 2. **U3b**（2026年12月14日に UNR 側を実装。[U3b の実装記録](#u3b-の実装記録2026年12月14日)）　生成目標を検証器に渡し、元の DUT の `count` で初回到達を確かめます。`10` の真側と代入文が深さ2では未決着、深さ3ではサンプル2で到達することを確認します。
-3. **U3c**　`11` の真側と代入文に U2b 経路 A を接続します。証明対象との対応、基準再実行、仮定、4値との差を検査し、候補に元の測定点を残します。次はトグル（U4a）、式・条件（U4b）、FSM（U4c）です。
+3. **U3c**（2026年12月14日に UNR 側を実装。[U3c の実装記録](#u3c-の実装記録2026年12月14日)）　`11` の真側と代入文に U2b 経路 A を接続します。証明対象との対応、基準再実行、仮定、4値との差を検査し、候補に元の測定点を残します。次はトグル（U4a）、式・条件（U4b）、FSM（U4c）です。
 
 ## 実装状況
 
-**U3a・U3b（行・分岐の対応表の検査、探索と再生）を UNR 側に実装しました（2026年12月14日）。** cover のない基準回路 [docs/example-u3](docs/example-u3/README.md) と手書きの対応表で、対応表を測定に照らし（U3a）、計画の `code_targets` が指す対応表の目標を、監視を加えた DUT の写しで検証器に探させ、到達例を元の DUT の `count` で確かめます（U3b）。受け入れ試験 C09・C10 は偽のツールと実際のツールで通りました。証明（U3c）と生成器（D6）はまだです（[U3a](#u3a-の実装記録2026年12月14日)、[U3b](#u3b-の実装記録2026年12月14日) の実装記録）。
+**U3c（行・分岐の到達不能の証明とレビュー候補）を UNR 側に実装しました（2026年12月14日）。** 計画に `proof` があると、監視を加えた DUT の写しを上流シェルで証明にかけ、目標の証明書を確かめます。点を `UNREACHABLE` にするのは、対応表の回数を2つ以上の実行で比べ、点の文から `always_ff` の直下の文までの構造の監視（網羅・排他と親の向きとの一致）がすべて証明されたときだけです。基準回路の `seen11` の2点が `UNREACHABLE` になり、元の測定点を持つ候補が2件出ました。`idle` だけでは見分けられない、文ごと入れ替えた対応表は、`drive` の回数で `MAPPING_ERROR` になり、`drive` がなくても `UNREACHABLE` にはなりません。受け入れ試験 C11・C12 は偽のツールと実際のツールで通りました（[U3c の実装記録](#u3c-の実装記録2026年12月14日)）。
+
+**U3a・U3b（行・分岐の対応表の検査、探索と再生）を UNR 側に実装しました（2026年12月14日）。** cover のない基準回路 [docs/example-u3](docs/example-u3/README.md) と手書きの対応表で、対応表を測定に照らし（U3a）、計画の `code_targets` が指す対応表の目標を、監視を加えた DUT の写しで検証器に探させ、到達例を元の DUT の `count` で確かめます（U3b）。受け入れ試験 C09・C10 は偽のツールと実際のツールで通りました。生成器（D6）はまだです（[U3a](#u3a-の実装記録2026年12月14日)、[U3b](#u3b-の実装記録2026年12月14日) の実装記録）。
 
 **U1d（回帰向けの `formal.json`）を実装しました（2026年12月14日）。** 回帰側の M8 の実装が [PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2)（d9702782、未マージ）に入ったので、D8 の推奨案でその形式に合わせました。`analyze --regress-out DIR` が、計画の対象ごとに `cover` のチェックを書きます。回帰の `run/formal.py` で読ませて、規則の判定が期待どおりになることを確かめました（[実装記録](#u1d-の実装記録2026年12月14日)）。
 
@@ -26,7 +28,7 @@
 
 ## 現在地
 
-- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3・U4 の入口（行・分岐・トグルの読み取りと分類）、`kirimasim inspect` による計画と設計の照合、U1d の回帰向けの `formal.json`、U3a・U3b（手書きの対応表による行・分岐の探索と再生）を実装した Python パッケージ `kirimasim_unr` です。経路 B、コードの点の目標の生成器と証明（U3c）、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
+- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3・U4 の入口（行・分岐・トグルの読み取りと分類）、`kirimasim inspect` による計画と設計の照合、U1d の回帰向けの `formal.json`、U3a〜U3c（手書きの対応表による行・分岐の探索、再生、証明）を実装した Python パッケージ `kirimasim_unr` です。経路 B、コードの点の目標の生成器、トグル以降の探索と証明（U4a〜）、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
 - 2026年12月13日に計画をレビューし、仕様を 0.2 にしました。変更の理由と確認した範囲は[レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)にあります。計画の例には `formal.inputs` が加わっています。
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
 - 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。既存の `points` は機能カバレッジの bin です。2026年12月14日の main（93613a0b）には P12 M1〜M3 の `--code-coverage=line,branch,toggle` があり、カバレッジに `code` の欄が加わります（U3・U4 の入口で対応）。P8 M1 の `kirimasim inspect` は 7576f3bf 以降にあり、`analyze` が使います（ない本体では照合を飛ばします）。
@@ -392,13 +394,46 @@ U3b は同じ日に実装しました（[U3b の実装記録](#u3b-の実装記�
 
 ### 試験結果
 
-単体試験は316件で、`./check.sh` が Python 3.14.7（ツールなし、38件が skip）で通りました。Python 3.12.14 の実ツール（`FORK` 2e6dd928、`NATIVE` 78069b3、`PROOF_TOOLS`、`REGRESS` d9702782、`KIRIMASIM` b88a32a6 の作業用ビルド）でも316件すべてが通りました。実ツールでは、基準回路の深さ2で4点とも `INCONCLUSIVE`、深さ3で `seen10` の2点が両方の検証器のサンプル2で `REACHABLE`（`count` は2回で0、3回で1）、`seen11` の2点が `INCONCLUSIVE` でした。狭い目標の対応表では、両方の検証器が `unr_x_if_10` にサンプル2で到達し、`seen10_branch` が `MAPPING_ERROR`（`DECISION_VIOLATED`）になりました。L0 の cover と行・分岐の混在でも、cover の判定は U1 と同じでした。
+単体試験は316件で、`./check.sh` が Python 3.14.7（ツールなし、38件が skip）で通りました。Python 3.12.14 の実ツール（`FORK` 2e6dd928、`NATIVE` 78069b3、`PROOF_TOOLS`、`REGRESS` d9702782、`KIRIMASIM` b88a32a6 の作業用ビルド）でも316件すべてが通りました。実ツールでは、基準回路の深さ2で4点とも `INCONCLUSIVE`、深さ3で `seen10` の2点が両方の検証器のサンプル2で `REACHABLE`（`count` は2回で0、3回で1）、`seen11` の2点が `INCONCLUSIVE` でした。狭い目標の対応表では、両方の検証器が `unr_x_if_10` にサンプル2で到達し、`seen10_branch` が `MAPPING_ERROR`（`DECISION_VIOLATED`）になりました（U3c で親の向きとの一致の監視を加えた後は、`unr_x_seen10_set` にも到達し、`seen10_line` も `MAPPING_ERROR`）。L0 の cover と行・分岐の混在でも、cover の判定は U1 と同じでした。
 
-### 次にすること（U3c）
+U3b の決めごと7（コードの点は証明にかけない）は U3c で変わりました。
 
-1. 証明の実行に、監視を加えた DUT の写しを使い、目標の cover `unr_t_` と監視 `unr_x_` を証明にかける。`unr_x_` が到達不能と証明され、その証明書を検査器が認めた文の目標だけを `UNREACHABLE` の根拠に使う（網羅と排他を検証器で確かめた範囲）。
-2. 点の `UNREACHABLE` は、目標の証明書と、その文の `unr_x_` の証明書の両方を検査器が認めたときだけ。候補には元の測定点（種類、インスタンス、位置、`ordinal`、`arm`）、目標、対応表のハッシュと生成器を残し、`checked_scope` に「生成器が RTL の実行条件を正しく表したことは、対応表の検査（U3a）と `unr_x_` の証明の範囲でしか確かめていない」ことを書く。
-3. 基準回路の `seen11` の2点（C11）。証明書を未検査にした実行は `INCONCLUSIVE` で候補0件。C12 の負例（証明対象の入れ替え、生成器の版・目標・測定定義の変更）。
+## U3c の実装記録（2026年12月14日）
+
+計画に `proof` があると、`analyze` は U3b の探索の後に、監視を加えた DUT の写しを上流シェルで証明にかけ、行と分岐の点の目標の証明書を U2b と同じ検査器で確かめます。点を `UNREACHABLE` にするのは、目標と元の測定点の対応の「錨」がそろったときだけです。仕様は[第7節の U3c の「実装」](docs/spec.ja.md#u3c証明の対象とレビュー候補)、試験は受け入れ試験の C11・C12（`tests/test_u3c.py`）です。
+
+| ファイル | 変更 |
+|---|---|
+| `kirimasim_unr/targets.py` | 目標の `parent`（文を囲む分岐の向き）。`checks`（構造を確かめる文と向きと親）、`chain`（文から根の文まで）、`affected`（構造の監視が成り立ったときに使わない目標）、`structure_condition`（分岐文の網羅と排他に、親の向きとの一致を加えた監視）、`check_definitions`。`check` は `more`（`code_target_runs`）の実行でも監視を再実行して回数を比べる |
+| `kirimasim_unr/plan.py` | 計画の `code_target_runs`（同じ設計の別の実行の結果とカバレッジ） |
+| `kirimasim_unr/analyze.py` | `_prove` は写しを証明にかけ、目標のラベルで答えを引く。`_anchor`（錨の確認と `MAPPING_NOT_PROVEN`、シェルが構造の監視に到達したときの `DECISION_VIOLATED`）、`_code_candidates`（候補に加える欄と証拠）、`_structure_violated`。既達のコードの点の目標も、既達の cover と同じく到達不能と食い違えば所見にする |
+| `kirimasim_unr/unreachable.py` | `CODE_SCOPE`、`proof_record`、`evidence_paths`。`apply_hits` はコードの点を目標のラベルで受け取り、`candidates` はコードの点の欄を加え、`exclude_draft` に位置・`ordinal`・`arm` を書く |
+| `docs/example-u3/plan-proof.json`、`tests/fixtures/u3c/targets-proof-swapped.json` | U3c の計画（`drive` を2つ目の実行に）、文ごと入れ替えた対応表 |
+| `tests/fakes/fake_shell.py`、`tests/test_u3c.py` | 偽のシェルは `endmodule` の行の監視も cover として答え、構造の監視と状態 `11` の目標を到達不能にする。C11、C12、錨、計画の検査、P08、実ツール |
+
+### 仕様に書かれていない点で実装が決めたこと
+
+1. 錨は、(a) 対応表の回数を2つ以上の実行で比べた、(b) 同じ種類の目標の到達例の再生で点の回数が合わなかったことがない（`REACH_TIME_MISMATCH`、`REPLAY_POINT_NOT_FOUND`、`REPLAY_POINT_AMBIGUOUS`、`REPLAY_ARM_MISMATCH`）、(c) 点の文から根の文までの文・向き・親の向きの目標が U3a の検査を通った、(d) その途中の構造の監視がすべて検査器の認めた証明書で到達不能、(e) 根の文の条件が文字どおり `1'b1`。どれかが欠ければ、目標の証明書が確かめられても `INCONCLUSIVE`（`MAPPING_NOT_PROVEN`）。
+2. (a) を入れたのは、`if_10` と `if_11` の向きと代入文の条件を文ごと入れ替えた対応表（`targets-proof-swapped.json`）が、`idle` の回数と構造の監視をすべて通るため。`idle` だけで証明に進むと、到達できる `seen10` の2点の目標（`hi && lo`）が到達不能と証明される。仕様の U3a も複数の実行での比較を求めている。
+3. (b) は仕様の「1点でも違えばその種類の生成器は不合格」を、到達例の再生にも当てはめたもの。目標が成り立った到達例で点が数えられないのは、回数の不一致と同じ。点そのものの判定は C10 のとおり `ERROR` のまま。
+4. 構造の監視 `unr_x_<文>` は、分岐文では網羅と排他、`parent` のある文では文の条件と親の向きの条件の一致。成り立ったときに使わない目標は、文に親があれば親の向きの文の下すべて（親の側の誤りかもしれないため）、なければその文の下すべて。U3b の狭い目標の例では、`seen10_line` も `MAPPING_ERROR` になった（以前は `REACHABLE`）。
+5. シェルの答えの扱いは U2b と同じ。構造の監視の証明書を検査器が認めなければ実行全体が `ERROR`（`CERTIFICATE_INVALID`）。シェルが構造の監視に到達し、トレースを検査器が認めれば、検証器の到達と同じく `DECISION_VIOLATED`（`decision` の `backend` は `proof`）。
+6. 証明は cover の点とコードの点を1回でかける。`proof_key` には写しのハッシュに加えて、対応表のハッシュ・生成器・2つ目以降の実行のハッシュ（`tools.code_targets`）を入れ、対応表や生成器の版が変われば証拠の場所も変わる（C12）。
+7. シミュレーションで回数が1以上の目標（計画外を含む）をシェルが到達不能と答えたら、既達の cover と同じく所見と全点への通知（終了値3）。計画の既達のコードの点なら `DISAGREEMENT`。
+8. 対応表の `definitions` はシミュレーションの測定定義と同じでなければ終了2（`code-2` の実行に `code-1` の対応表は可。`code-2` は `code-1` にトグルを足しただけなので）。`code_target_runs` の実行も、計画の実行と同じ規則で結果とカバレッジを検査し、`design` が同じでなければ終了2。2つ目以降の実行の監視は `evidence/targets/monitors-2/` などに置き、入力として `manifest.json` に記録する。
+9. 候補の `exclude_draft` に `source`・`ordinal`・`arm` を加えた（`point` はインスタンス名だけで、コードの点を指せないため）。候補の `table.count_runs` は回数を比べた実行。`checked_scope` は U2b の範囲に、生成器を信頼した部分（向きの条件そのもの、根の文が立ち上がりごとに実行されること）を足したもの。
+
+### 試験結果
+
+単体試験は345件で、`./check.sh` が Python 3.14.7（ツールなし、42件が skip）で通りました。Python 3.12.14 の実ツール（`FORK` 2e6dd928、`NATIVE` 78069b3、`PROOF_TOOLS`、`REGRESS` d9702782、`KIRIMASIM` b88a32a6 の作業用ビルド）でも345件すべてが通りました。
+実ツールでは、`plan-proof.json` で `seen10` の2点が `REACHABLE`、`seen11` の2点が `UNREACHABLE`（不変条件の bad は `lo & hi`、波形との照合は `CONSISTENT`）、候補2件、終了0でした。構造の監視7つはすべて証明され、`seen11_line` の錨は `unr_x_seen11_set` と `unr_x_if_11` です。`code_target_runs` を外すと `seen11` の2点は `MAPPING_NOT_PROVEN`、基準再実行を外すと `BASELINE_NOT_RERUN` で候補0件。文ごと入れ替えた対応表は、`drive` の回数ですべて `MAPPING_ERROR`（終了2）。`drive` なしでは、`seen11` の2点が入れ替えた目標の到達例の再生で `ERROR`（`REACH_TIME_MISMATCH`）、`seen10` の2点が `MAPPING_NOT_PROVEN`（終了3）。深さ2で `drive` なしでも、`seen10` の2点は `MAPPING_NOT_PROVEN` で、誤った `UNREACHABLE` は出ませんでした。
+
+### 残課題
+
+- 向きの条件そのものが RTL の `if` の条件を正しく書き換えたことは、生成器を信頼し、回数と到達例の再生でだけ確かめている。2つの実行がどの誤りを見分けられるかは試験に依存する。RTL の条件を写した監視で確かめる案は、`always_ff` の中の blocking 代入など、モジュールの末尾で評価した値と文の場所での値が違う場合を断る必要があり、生成器（D6）の検査と合わせて決める。
+- 根の文は「立ち上がりごとに実行する文」と信頼している（条件 `1'b1`）。`always_comb` などの文は回数で落ちる想定。
+- `case` の項目と `default`、DUT の下の階層、同じ行の複数の文は、対応表がまだ受け付けない（C01）。
+- 生成器（D6）。置き場所はそれぞれの保守者の判断を待つ。
 
 ## U1d の実装記録（2026年12月14日）
 

@@ -115,9 +115,10 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | クラス | 確かめること |
 |---|---|
 | `ExpectedValues`（3件） | 手で写したモデルの到達集合が `{00, 01, 10}`。対応表の13点の `idle`・`drive` の回数が、固定入力とモデルで一致。`scan` が `idle` で4点とも `MISS`、`drive` で `seen10` の2点が `HIT` |
-| `TableForm`（2件） | 対応表の形の誤り（17種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
+| `TableForm`（2件） | 対応表の形の誤り（`parent` の4種を含む21種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
+| `Structure`（2件） | `parent` をたどった文の列（`chain`）、構造の監視が成り立ったときに使わない目標（`affected`）、構造の監視の条件（分岐文の網羅・排他と、親の向きとの一致） |
 | `Mapping`（4件） | 例の対応表は通る。番号のずれは `ARM_MISMATCH` でその文の全目標。向きの入れ替えは対応の検査では見つからない。欠けた向き、文の `line` の目標の欠落は `DECISION_INCOMPLETE`、測定にない点は `TARGET_NOT_FOUND` |
-| `Monitors`（6件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
+| `Monitors`（6件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば、その文と向きと代入文が `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
 | `RealMonitors`（2件） | `KIRIMASIM` を指定したときだけ。実行し直した出力が固定入力と同じ。実際に監視を加えて、例と狭い目標は通り、入れ替えと番号のずれは通らない |
 
 2026年12月14日に、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
@@ -129,13 +130,29 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | クラス | 確かめること |
 |---|---|
 | `Search`（5件） | C09。深さ3で `seen10` の2点が `REACHABLE`（サンプル2、`count` は2回で0、3回で1、再生は `--code-coverage=<種類>`）、`seen11` の2点が `INCONCLUSIVE`。深さ2は4点とも `INCONCLUSIVE`。検証器は `evidence/targets/dut.sv` を探し、再生は元の DUT。対応表がなければ `NO_FORMAL_TARGET`、対応表にない点も `NO_FORMAL_TARGET`。`formal.json` に `reached` |
-| `WrongTables`（4件） | 番号のずれ（`ARM_MISMATCH`）、向きの入れ替え（`TARGET_COUNT_MISMATCH`）、狭い目標（検証器が `unr_x_if_10` に到達して `DECISION_VIOLATED`）は `MAPPING_ERROR`。別の DUT の対応表は終了2で何も書かない |
+| `WrongTables`（5件） | 番号のずれ（`ARM_MISMATCH`）、向きの入れ替え（`seen10` の2点は代入文と親の向きの一致の監視で `DECISION_VIOLATED`、`seen11_branch` は `TARGET_COUNT_MISMATCH`）、狭い目標（検証器が `unr_x_if_10` と `unr_x_seen10_set` に到達して、到達例を再生できる代入文も `DECISION_VIOLATED`）、代入文の監視だけの到達（親の文の下の目標をすべて使わない）は `MAPPING_ERROR`。別の DUT の対応表は終了2で何も書かない |
 | `Replay`（4件） | C10。到達時点のずれは `ERROR`（`REACH_TIME_MISMATCH`）、再生で対応する点が2つあれば `REPLAY_POINT_AMBIGUOUS`、向きが違えば `REPLAY_ARM_MISMATCH`。報告に監視がなければ `PROPERTY_INVENTORY_MISMATCH` |
 | `Mixed`（1件） | L0 の cover と `if (en)` の点を混ぜた計画（[targets-fsm.json](fixtures/u3b/targets-fsm.json)）。cover の判定は U1 のまま、コードの点はサンプル0で `REACHABLE`。検証器はそれぞれ1回 |
 | `ReachTime`（3件） | `check_code_reach_time` の単体試験 |
 | `RealSearch`、`RealMixed`（3件） | `FORK` と `KIRIMASIM`（`NATIVE` があれば両方式も）を指定したときだけ。C09、狭い目標、混在の計画を実際のツールで |
 
 2026年12月14日に、フォーク 2e6dd928、独自版 78069b3、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
+
+## U3c の試験
+
+`test_u3c.py` は、行・分岐の目標の証明と、目標と元の測定点の対応の錨（仕様第7節の U3c）を確かめます。計画は [plan-proof.json](../docs/example-u3/plan-proof.json)（`idle` と、回数を比べる2つ目の実行 `drive`）です。偽のシェルは `endmodule` の行の監視も cover として答え、状態 `11` の目標（`unr_t_if_11_true`、`unr_t_seen11_set`）と構造の監視 `unr_x_` をすべて到達不能、他の目標を到達とします。
+
+| クラス | 確かめること |
+|---|---|
+| `Proven`（5件） | C11。`seen11` の2点が `UNREACHABLE` で候補2件（`exclude_draft` に位置・`ordinal`・`arm`、`target`、`table`、`structure`、目標と錨の監視の証明書のハッシュ）。シェルは1回で、検証器と同じ写しを証明する。2つ目の実行の監視は `monitors-2`。証明書がなければ `NO_CERTIFICATE`。C12 の基準再実行なし・4値との差・波形との不一致は候補0件 |
+| `Anchoring`（6件） | 回数を1つの実行でしか比べていない、構造の監視の証明書がない・決着しない、`parent` がなく根の文の条件が `1'b1` でない、同じ種類の目標の到達例の再生で回数が合わない、のどれでも `MAPPING_NOT_PROVEN`。検査器が監視の証明書を認めなければ `CERTIFICATE_INVALID` |
+| `Contradictions`（4件） | シェルが構造の監視に到達したら `DECISION_VIOLATED`。C12 の文ごと入れ替えた対応表は `drive` の回数で `MAPPING_ERROR`、`drive` がなければ再生の食い違いと錨で `UNREACHABLE` にしない。既達の点の目標の到達不能は所見 |
+| `Changes`（3件） | C12。生成器の版や目標を変えると、証明の場所・run_key・対応表のハッシュが変わり、シェルを動かし直す。測定定義の違う対応表は終了2 |
+| `Plans`（3件） | `code_target_runs` の検査（`code_targets` なし、違う設計の実行、同じファイル） |
+| `Assumptions`（1件） | C12 の P08。L0 の `fsm.sv` に `en=0` の仮定を足し、`cp_10` を必須動作にすると、cover とコードの点がすべて `OVERCONSTRAINED` |
+| `Real`（4件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし）を実際のツールで |
+
+2026年12月14日に、フォーク 2e6dd928 と同梱の上流シェル、独自版 78069b3、検査器の固定版、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
 ## U1d の試験
 

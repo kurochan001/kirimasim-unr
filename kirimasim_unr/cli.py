@@ -79,6 +79,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(line)
             if "proof" in analyzed.report.get("analysis", {}):
                 print(f"  レビュー候補 {analyzed.candidates} 件（除外は人がレビューで決めます）")
+            elif analyzed.proof_planned:
+                print("  レビュー候補 0 件（証明にかける点が残りませんでした）")
             else:
                 print("  レビュー候補 0 件（計画に proof がないので、到達不能を判定しません）")
             print(f"  出力: {analyzed.out}")

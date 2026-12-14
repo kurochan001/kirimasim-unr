@@ -16,16 +16,22 @@ is searched or proven, the table must pass these checks:
   DUT, and the test runs again on the copy. Each monitor must succeed as
   often as its point counts, and the DUT's own points must count as
   before (the monitors change nothing).
-- Decisions: for each branch statement a further monitor holds when the
-  arms' conditions are not exactly one of them true while the statement
-  executes, or one is true while it does not (``unr_x_<id>``, named by the
-  statement's line target). It must never succeed in the test. The
-  checkers search and prove it later like any cover.
+- Structure: a line target may name its ``parent``, the branch arm whose
+  block holds the statement. For each line target with arms or a parent a
+  further monitor ``unr_x_<id>`` holds when the arms' conditions are not
+  exactly one of them true while the statement executes, or one is true
+  while it does not, or when the statement's condition differs from its
+  parent arm's. It must never succeed in the test. The checkers search and
+  prove it later like any cover.
 
 What the checks cannot show (a condition wrong only in states no test
-visits) is why the proof later checks the targets with a verifier as well
-(exhaustive and exclusive arms, spec section 7) and why candidates name
-the table in their checked scope.
+visits) is why the proof later checks the structure with a verifier as
+well (spec section 7, U3c): a code point is proven unreachable only when
+every structure monitor from its statement up to a root statement is
+proven unreachable and the root's condition is ``1'b1`` (a statement at
+the top of the clocked block runs at every edge). What remains trusted is
+how the generator splits a statement's condition among its arms (the RTL
+condition of the ``if``); candidates say so in their checked scope.
 """
 
 from __future__ import annotations
@@ -70,6 +76,7 @@ class Target:
     ordinal: int
     arm: str
     condition: str
+    parent: str = ""  # Line targets: the branch arm whose block holds the statement; "" at the top.
 
     @property
     def label(self) -> str:
@@ -99,14 +106,55 @@ class Table:
         return {"sha256": self.sha256, "generator": dict(self.generator), "definitions": self.definitions,
                 "targets": len(self.targets)}
 
-    def decisions(self) -> list[tuple[Target, list[Target]]]:
-        """Each branch statement: its line target and its arms, for statements that have both."""
-        lines = {t.position: t for t in self.targets if t.kind == "line"}
-        arms: dict[tuple[str, int, int], list[Target]] = {}
+    def by_id(self) -> dict[str, Target]:
+        return {t.id: t for t in self.targets}
+
+    def arms(self, statement: Target) -> list[Target]:
+        return [t for t in self.targets if t.kind == "branch" and t.position == statement.position]
+
+    def statement(self, target: Target) -> Target | None:
+        """The line target of the statement a target belongs to: itself for a line, the line at an arm's place."""
+        if target.kind == "line":
+            return target
+        return next((t for t in self.targets if t.kind == "line" and t.position == target.position), None)
+
+    def checks(self) -> list[tuple[Target, list[Target], Target | None]]:
+        """Each line target with a structure to check: its arms (a branch statement) and its parent arm."""
+        by_id = self.by_id()
+        found = []
         for target in self.targets:
-            if target.kind == "branch":
-                arms.setdefault(target.position, []).append(target)
-        return [(lines[p], members) for p, members in arms.items() if p in lines]
+            if target.kind != "line":
+                continue
+            arms = self.arms(target)
+            parent = by_id[target.parent] if target.parent else None
+            if arms or parent is not None:
+                found.append((target, arms, parent))
+        return found
+
+    def chain(self, target: Target) -> list[Target]:
+        """The statements that anchor a target, from its own up to a root (a statement without a parent).
+
+        Empty when an arm has no statement line target. ``load`` refuses cycles.
+        """
+        by_id = self.by_id()
+        found: list[Target] = []
+        statement = self.statement(target)
+        while statement is not None:
+            found.append(statement)
+            parent = by_id[statement.parent] if statement.parent else None
+            statement = self.statement(parent) if parent is not None else None
+        return found
+
+    def affected(self, statement: Target) -> set[str]:
+        """The targets a failed structure monitor of ``statement`` makes unusable.
+
+        A mismatch with the parent arm may be the parent's fault: the
+        parent's whole statement goes, with everything anchored under it.
+        """
+        base = statement
+        if statement.parent:
+            base = self.statement(self.by_id()[statement.parent]) or statement
+        return {t.id for t in self.targets if base in self.chain(t)} | {base.id}
 
 
 def decision_condition(statement: Target, arms: list[Target]) -> str:
@@ -115,6 +163,14 @@ def decision_condition(statement: Target, arms: list[Target]) -> str:
     pairs = [f"(({a.condition}) && ({b.condition}))" for i, a in enumerate(arms) for b in arms[i + 1:]]
     violation = f"((({statement.condition}) != 1'b0) != (({any_arm}) != 1'b0))"
     return " || ".join([violation, *pairs])
+
+
+def structure_condition(statement: Target, arms: list[Target], parent: Target | None) -> str:
+    """True when the arms do not partition the statement's executions, or the statement leaves its parent arm."""
+    parts = [decision_condition(statement, arms)] if arms else []
+    if parent is not None:
+        parts.append(f"((({statement.condition}) != 1'b0) != (({parent.condition}) != 1'b0))")
+    return " || ".join(parts)
 
 
 @dataclass
@@ -188,8 +244,8 @@ def load(path: Path, display: str) -> Table:
     row_keys = {"id", "kind", "instance", "line", "column", "ordinal", "arm", "condition"}
     for i, row in enumerate(rows):
         where = f"targets[{i}]"
-        if not isinstance(row, dict) or set(row) != row_keys:
-            raise InputError(src, where, "欄は " + "、".join(sorted(row_keys)) + " だけです")
+        if not isinstance(row, dict) or not row_keys <= set(row) <= row_keys | {"parent"}:
+            raise InputError(src, where, "欄は " + "、".join(sorted(row_keys)) + " と、省略できる parent だけです")
         target_id = row["id"]
         if not isinstance(target_id, str) or not TARGET_ID.fullmatch(target_id):
             raise InputError(src, f"{where}.id", "識別子（英字か _ で始まる64文字まで）が必要です")
@@ -205,15 +261,34 @@ def load(path: Path, display: str) -> Table:
         if instance:
             # Lower instances need hierarchical names in the monitors: not yet (spec section 7, U3a).
             raise InputError(src, f"{where}.instance", "いまは DUT 直下（空文字列）の点だけを扱います")
+        parent = _text(row.get("parent", ""), src, f"{where}.parent", empty=True)
+        if parent and kind != "line":
+            raise InputError(src, f"{where}.parent", "parent は line の目標だけに書きます（分岐の向きは文の line の目標に従います）")
         target = Target(target_id, kind, instance, _int(row["line"], src, f"{where}.line", 1),
                         _int(row["column"], src, f"{where}.column", 1),
                         _int(row["ordinal"], src, f"{where}.ordinal", 0), arm,
-                        _condition(row["condition"], src, f"{where}.condition"))
+                        _condition(row["condition"], src, f"{where}.condition"), parent)
         if target.key in keys_seen:
             raise InputError(src, where, "同じ点の目標が二度あります")
         ids.add(target_id)
         keys_seen.add(target.key)
         targets.append(target)
+    by_id = {t.id: t for t in targets}
+    for i, target in enumerate(targets):
+        if not target.parent:
+            continue
+        parent = by_id.get(target.parent)
+        if parent is None or parent.kind != "branch" or parent.instance != target.instance:
+            raise InputError(src, f"targets[{i}].parent", f"{target.parent} は同じインスタンスの branch の目標ではありません")
+        seen, current = {target.id}, parent
+        while current is not None:
+            statement = next((t for t in targets if t.kind == "line" and t.position == current.position), None)
+            if statement is None or not statement.parent:
+                break
+            if statement.id in seen:
+                raise InputError(src, f"targets[{i}].parent", "parent がたどると元に戻ります（循環）")
+            seen.add(statement.id)
+            current = by_id[statement.parent]
     top, clock = doc["top"], doc["clock"]
     for name, value in (("top", top), ("clock", clock)):
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", value):
@@ -234,6 +309,17 @@ def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_
     if LABEL_PREFIX in dut_text or DECISION_PREFIX in dut_text:
         raise InputError(src, None, f"DUT に {LABEL_PREFIX} か {DECISION_PREFIX} で始まる名前があり、"
                                     "監視のラベルと衝突しえます")
+
+
+def check_definitions(table: Table, measured: str) -> None:
+    """The table's measurement definitions against the run's (spec section 7: a new definition is a new table).
+
+    code-2 only adds toggle to code-1, so a code-1 table also fits a code-2 run.
+    """
+    if table.definitions != measured and not (table.definitions == "code-1" and measured == "code-2"):
+        raise InputError(table.display, "definitions",
+                         f"{table.definitions} の対応表ですが、シミュレーションの測定定義は {measured} です。"
+                         "測定定義に合わせて生成し直してください")
 
 
 def relative(instance: str, dut: str) -> str | None:
@@ -306,8 +392,8 @@ def monitor_source(dut_text: str, table: Table, clock: str) -> tuple[str, int]:
     if end is None:
         raise InputError(f"対応表 {table.display}", "top", f"DUT に module {table.top} ... endmodule が見つかりません")
     covers = [f"{t.label}: cover property (@(posedge {clock}) ({t.condition}));" for t in table.targets]
-    covers += [f"{DECISION_PREFIX}{s.id}: cover property (@(posedge {clock}) ({decision_condition(s, arms)}));"
-               for s, arms in table.decisions()]
+    covers += [f"{DECISION_PREFIX}{s.id}: cover property (@(posedge {clock}) "
+               f"({structure_condition(s, arms, parent)}));" for s, arms, parent in table.checks()]
     covers = " ".join(covers)
     line = dut_text.count("\n", 0, end.start()) + 1
     return dut_text[:end.start()] + covers + " " + dut_text[end.start():], line
@@ -396,14 +482,15 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
         got = successes.get(f"{dut}.{target.label}")
         if count is None or got != count:
             counts["mismatches"].append({"target": target.id, "count": count, "monitor": got})
-    for statement, arms in table.decisions():
+    by_id = table.by_id()
+    for statement, _, _ in table.checks():
         got = successes.get(f"{dut}.{DECISION_PREFIX}{statement.id}")
         if got != 0:
             counts["decisions"] = counts.get("decisions", []) + [{"statement": statement.id, "monitor": got}]
-            for target in [statement, *arms]:
-                check.fail(target, DECISION_VIOLATED,
-                           f"分岐文 {statement.id} の向きの条件が、試験のどこかで「文を実行するときにちょうど1つ」"
-                           "になりませんでした（網羅か排他が崩れています）")
+            for target_id in sorted(table.affected(statement)):
+                check.fail(by_id[target_id], DECISION_VIOLATED,
+                           f"目標 {statement.id} の構造の監視 {DECISION_PREFIX}{statement.id} が試験で成り立ちました"
+                           "（分岐文の向きが文の実行を網羅・排他していないか、文の条件が親の向きの条件と違います）")
     if counts["changed"]:
         counts["status"] = "CHANGED"
         for target in table.targets:
@@ -432,8 +519,15 @@ def dut_argument(plan: Any, run: Any) -> str:
     raise InputError(plan.display, "formal.source", "simulation.sources に formal.source がありません")
 
 
-def check(table: Table, prep: Any, simulator: Path, work: Path) -> Check:
-    """All checks of the module docstring for the plan's run; the monitor run is left in ``work``."""
+def check(table: Table, prep: Any, simulator: Path, work: Path,
+          more: tuple[tuple[str, Any, tuple[Any, ...]], ...] = ()) -> Check:
+    """All checks of the module docstring for the plan's run; the monitor run is left in ``work``.
+
+    ``more`` are other runs of the same design (name, run, measured code
+    points; the plan's ``code_target_runs``): each is run again with the
+    monitors, in ``work-2``, ``work-3`` and so on, and a target fails if it
+    fails on any run (spec section 7: the counts over several runs).
+    """
     plan = prep.plan
     dut_text = prep.dut.data.decode("utf-8")
     check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
@@ -443,6 +537,18 @@ def check(table: Table, prep: Any, simulator: Path, work: Path) -> Check:
     run = run_monitors(simulator, prep.run.args, prep.run.directory, dut_argument(plan, prep.run), monitored, work)
     result.record["monitor"] = dict(run.record, line=line)
     check_counts(table, result, code, plan.instance, run, line)
+    others = []
+    for n, (name, simulation, measured) in enumerate(more, 2):
+        sub = check_mapping(table, measured, plan.instance)
+        sub_run = run_monitors(simulator, simulation.args, simulation.directory, dut_argument(plan, simulation),
+                               monitored, work.parent / f"{work.name}-{n}")
+        check_counts(table, sub, measured, plan.instance, sub_run, line)
+        for target_id, (reason, message) in sub.problems.items():
+            result.problems.setdefault(target_id, (reason, f"{name} の実行で: {message}"))
+        others.append({"run": name, "evidence": f"{work.name}-{n}/", "monitor": dict(sub_run.record, line=line),
+                       **sub.record})
+    result.record["runs"] = 1 + len(others)
+    result.record["more_runs"] = others
     return result
 
 

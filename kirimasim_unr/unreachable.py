@@ -52,6 +52,14 @@ CHECKED_SCOPE = (
     "ビット展開は InFormal を信頼しています（仕様 PR-01 の経路 A）。その信頼は、シミュレーションがたどった状態に"
     "不変条件を照らす検査（simulation_check）でだけ、試験が通った状態について確かめています"
 )
+# U3c: what a code point's candidate adds to the scope.
+CODE_SCOPE = (
+    "。行・分岐の点の目標は対応表の生成器が作った条件で、UNR は SystemVerilog の式を評価していません。"
+    "目標と測定点の対応（位置・番号・向き）と、試験の実行での回数を確かめ、目標の構造（分岐文の向きが文の実行を"
+    "網羅して排他であること、文の条件がそれを囲む向きの条件と等しいこと、根の文の条件が 1'b1 であること）を、"
+    "構造の監視を到達不能とした証明書で確かめました。向きの条件そのもの（RTL の if の条件を書き換えたもの）と、"
+    "根の文がクロックの立ち上がりごとに実行されることは生成器を信頼しており、試験の実行の回数でだけ確かめています"
+)
 # The keyword, or a parameter port list or override without it (`module m #(int W = 1)`).
 # Comments count too: a false alarm only asks for the declaration.
 PARAMETER = re.compile(r"\bparameter\b|#\s*\(")
@@ -122,6 +130,19 @@ def _record(run: ProofRun, relaxed: ProofRun | None, label: str,
             record["without_each"]["undecided"] = [a for a, r in runs.items()
                                                    if r["status"] not in ("covered", "unreachable")]
     return record
+
+
+def proof_record(run: ProofRun, label: str) -> dict[str, Any]:
+    """What the run says about one cover, as a point's ``proof`` record."""
+    return _record(run, None, label)
+
+
+def evidence_paths(record: dict[str, Any]) -> list[str]:
+    """The files of a proof record, relative to the output: the run's Tcl, output and report, and the cover's own."""
+    base = record["evidence"]
+    names = ["prove.tcl", "stdout.txt", "probe.json"] + ([record["summary"]] if "summary" in record else []) \
+        + list(record.get("files", [])) + ([record["check_dir"] + "check.json"] if "check_dir" in record else [])
+    return [base + name for name in names]
 
 
 def combine(u1: dict[str, Any], run: ProofRun, relaxed: ProofRun | None, label: str,
@@ -207,20 +228,22 @@ def apply_required(outcomes: dict[str, dict[str, Any]], states: dict[str, str], 
 
 
 def apply_hits(outcomes: dict[str, dict[str, Any]], points: list[PointResult], hits: set[str],
-               run: ProofRun) -> list[dict[str, Any]]:
+               run: ProofRun, code: dict[str, PointResult] | None = None) -> list[dict[str, Any]]:
     """Rule 1 for every cover the simulation hit: the shell must not call it unreachable.
 
     ``hits`` are the labels of the instance's covers with successes, selected
-    or not. A selected one becomes a DISAGREEMENT; one outside the plan is a
-    finding and a notice on every selected point, since the same model
-    proved them. Returns the findings.
+    or not, and of the generated targets of hit code points (U3c). A selected
+    one becomes a DISAGREEMENT; one outside the plan is a finding and a
+    notice on every selected point, since the same model proved them.
+    ``code`` maps the labels of generated targets to their code points.
+    Returns the findings.
     """
     if run.problem is not None:
         return []
     message = ("シミュレーションで到達した cover を、上流シェルは到達不能と答えました。"
                "シミュレーションは DUT の仮定を検査して通っているので、どちらかのモデルが違います")
-    # Code points (U3) have no label and are not proved by this run.
-    targets = {p.target.label: p for p in points if p.target.label is not None}
+    # Code points (U3) have no label: they come by their generated targets' labels.
+    targets = {p.target.label: p for p in points if p.target.label is not None} | dict(code or {})
     findings = []
     for label in sorted(hits):
         prop = run.properties.get(label)
@@ -374,8 +397,14 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
 
 def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], out_path: Any,
                scope_record: dict[str, Any], overrides: dict[str, int] | None,
-               parameters_confirmed: bool = False) -> list[dict[str, Any]]:
-    """The review candidates in plan order (spec PR-02)."""
+               parameters_confirmed: bool = False,
+               code: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The review candidates in plan order (spec PR-02).
+
+    ``code`` gives, for a code point (U3c), the fields to add (its generated
+    target, the table, the anchoring, a wider checked scope) and more files
+    for the evidence.
+    """
     result = []
     for row in rows:
         outcome = outcomes[row["id"]]
@@ -383,12 +412,15 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             continue
         proof = outcome["proof"]
         base = proof["evidence"]
-        names = ["prove.tcl", "stdout.txt", "probe.json"] + ([proof["summary"]] if "summary" in proof else []) \
-            + list(proof.get("files", [])) + ([proof["check_dir"] + "check.json"] if "check_dir" in proof else [])
-        paths = [base + name for name in names]
+        extra = (code or {}).get(row["id"], {})
+        paths = evidence_paths(proof) + [path for path in extra.get("paths", []) if path not in evidence_paths(proof)]
+        paths = list(dict.fromkeys(paths))
         if parameters_confirmed:
             paths += [f"{INSPECT_EVIDENCE}{name}.json" for name in ("simulation", "dut")]
         evidence = [{"path": path, "sha256": sha256_hex((out_path / path).read_bytes())} for path in paths]
+        # A code point is more than its instance: its place, ordinal and direction (U3c).
+        point = {"source": row["source"]["coverage"], "ordinal": row["ordinal"], "arm": row["arm"]} \
+            if "ordinal" in row else {}
         result.append({
             "id": row["id"],
             "kind": row["kind"],
@@ -421,10 +453,12 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "exclude_draft": {
                 "kind": row["kind"],
                 "point": row["name"],
+                **point,
                 "reason_class": None,
                 "evidence": base,
                 "note": "理由の分類、承認者、日時は人がレビューで書きます。manifest.json のハッシュも写してください",
             },
             "review": "PENDING",
+            **extra.get("fields", {}),
         })
     return result

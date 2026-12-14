@@ -9,15 +9,15 @@
     {"id": "if_en", "kind": "line", "instance": "", "line": 8, "column": 5, "ordinal": 0, "arm": "", "condition": "1'b1"},
     {"id": "if_en_true", "kind": "branch", "instance": "", "line": 8, "column": 5, "ordinal": 0, "arm": "true", "condition": "en"},
     {"id": "if_en_false", "kind": "branch", "instance": "", "line": 8, "column": 5, "ordinal": 1, "arm": "false", "condition": "!en"},
-    {"id": "hi_update", "kind": "line", "instance": "", "line": 9, "column": 7, "ordinal": 0, "arm": "", "condition": "en"},
-    {"id": "lo_update", "kind": "line", "instance": "", "line": 10, "column": 7, "ordinal": 0, "arm": "", "condition": "en"},
+    {"id": "hi_update", "kind": "line", "instance": "", "line": 9, "column": 7, "ordinal": 0, "arm": "", "condition": "en", "parent": "if_en_true"},
+    {"id": "lo_update", "kind": "line", "instance": "", "line": 10, "column": 7, "ordinal": 0, "arm": "", "condition": "en", "parent": "if_en_true"},
     {"id": "if_10", "kind": "line", "instance": "", "line": 12, "column": 5, "ordinal": 0, "arm": "", "condition": "1'b1"},
     {"id": "if_10_true", "kind": "branch", "instance": "", "line": 12, "column": 5, "ordinal": 0, "arm": "true", "condition": "hi && !lo && en"},
     {"id": "if_10_false", "kind": "branch", "instance": "", "line": 12, "column": 5, "ordinal": 1, "arm": "false", "condition": "!(hi && !lo)"},
-    {"id": "seen10_set", "kind": "line", "instance": "", "line": 12, "column": 20, "ordinal": 0, "arm": "", "condition": "hi && !lo"},
+    {"id": "seen10_set", "kind": "line", "instance": "", "line": 12, "column": 20, "ordinal": 0, "arm": "", "condition": "hi && !lo", "parent": "if_10_true"},
     {"id": "if_11", "kind": "line", "instance": "", "line": 13, "column": 5, "ordinal": 0, "arm": "", "condition": "1'b1"},
     {"id": "if_11_true", "kind": "branch", "instance": "", "line": 13, "column": 5, "ordinal": 0, "arm": "true", "condition": "hi && lo"},
     {"id": "if_11_false", "kind": "branch", "instance": "", "line": 13, "column": 5, "ordinal": 1, "arm": "false", "condition": "!(hi && lo)"},
-    {"id": "seen11_set", "kind": "line", "instance": "", "line": 13, "column": 19, "ordinal": 0, "arm": "", "condition": "hi && lo"}
+    {"id": "seen11_set", "kind": "line", "instance": "", "line": 13, "column": 19, "ordinal": 0, "arm": "", "condition": "hi && lo", "parent": "if_11_true"}
   ]
 }

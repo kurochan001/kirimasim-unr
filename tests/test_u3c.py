@@ -1,0 +1,421 @@
+"""U3c: prove the generated targets of missed lines and branches (route A), and anchor them to the points.
+
+The plan docs/example-u3/plan-proof.json adds a proof, and the drive run as
+a second run for the table's counts (``code_target_runs``), to the U3b plan.
+The shell proves the monitored copy of the DUT. A code point is UNREACHABLE
+only when its target's certificate and those of the structure monitors from
+its statement up to a root statement (condition 1'b1) are checked, and the
+table's counts were matched on two runs or more (spec section 7, acceptance
+tests C11, C12).
+
+The fake shell answers like the real one for the base circuit: the targets of
+state 11 and every structure monitor (unr_x_) unreachable, every other
+target covered. With FORK, KIRIMASIM and PROOF_TOOLS set, Real runs the real
+tools.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import unittest
+from pathlib import Path
+from typing import Any
+
+from support import PLAN as COVER_PLAN
+from support import REPO, sha256_file
+from test_u2b import ProofCase
+from test_u3b import EXAMPLE, U3bCase
+
+PLAN = "docs/example-u3/plan-proof.json"
+FIXTURES = REPO / "tests" / "fixtures" / "u3c"
+CHECKED = ("UNREACHABLE", "CERTIFICATE_CHECKED")
+REACHED = ("REACHABLE", "WITNESS_REPLAYED")
+NOT_ANCHORED = ("INCONCLUSIVE", "MAPPING_NOT_PROVEN")
+EXPECTED = {"seen10_branch": REACHED, "seen10_line": REACHED, "seen11_branch": CHECKED, "seen11_line": CHECKED}
+
+
+class U3cCase(U3bCase, ProofCase):
+    def setUp(self) -> None:
+        super().setUp()
+        shutil.copyfile(EXAMPLE / "plan-proof.json", self.tree.root / PLAN)
+        self.tree.edit(PLAN, lambda doc: (doc["formal"].update(backends=list(self.backends)),
+                                          doc["proof"].update(timeout_s=5)))
+
+    def run_analyze(self, *extra: str, out: str = "analyze") -> Any:
+        return self.analyze(*extra, out=out, plan=PLAN)
+
+    def use_fixture(self, name: str) -> None:
+        shutil.copyfile(FIXTURES / name, self.tree.root / "docs" / "example-u3" / "targets.json")
+
+    def edit_table(self, change: Any) -> None:
+        path = self.tree.root / "docs" / "example-u3" / "targets.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        change(document)
+        path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+
+    def edit_target(self, target_id: str, **fields: Any) -> None:
+        def change(document: dict) -> None:
+            for target in document["targets"]:
+                if target["id"] == target_id:
+                    for key, value in fields.items():
+                        if value is None:
+                            target.pop(key, None)
+                        else:
+                            target[key] = value
+        self.edit_table(change)
+
+    def candidates(self, docs: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {c["id"]: c for c in docs["review"]["candidates"]}
+
+
+class Proven(U3cCase):
+    def test_c11(self) -> None:
+        # C11: the two points of state 10 reached, the two of state 11 proven unreachable, both candidates.
+        before = self.tree.snapshot()
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
+        self.assertEqual(self.verdicts(docs), EXPECTED)
+        out = self.out()
+        candidates = self.candidates(docs)
+        self.assertEqual(list(candidates), ["seen11_branch", "seen11_line"])
+        table_sha = sha256_file(self.tree.root / "docs" / "example-u3" / "targets.json")
+        for point, (goal, ordinal, arm, source, chain) in {
+                "seen11_branch": ("if_11_true", 0, "true", [0, 13, 5], ["if_11"]),
+                "seen11_line": ("seen11_set", 0, "", [0, 13, 19], ["seen11_set", "if_11"])}.items():
+            candidate = candidates[point]
+            self.assertEqual(candidate["review"], "PENDING")
+            # The original point: the instance, its place, ordinal and direction.
+            draft = candidate["exclude_draft"]
+            self.assertEqual((draft["kind"], draft["point"], draft["source"], draft["ordinal"], draft["arm"]),
+                             (point.rpartition("_")[2], "tb.dut", source, ordinal, arm))
+            self.assertEqual(candidate["target"]["id"], goal)
+            self.assertEqual(candidate["table"]["sha256"], table_sha)
+            self.assertEqual(candidate["table"]["generator"], {"name": "hand-written", "version": "example-u3"})
+            self.assertEqual(candidate["table"]["count_runs"], ["../../runs/example-u3/idle-result.json",
+                                                                "../../runs/example-u3/drive-result.json"])
+            structure = candidate["structure"]
+            self.assertEqual((structure["chain"], structure["root_condition"], structure["anchored"]),
+                             (chain, "1'b1", True))
+            self.assertEqual(set(structure["monitors"].values()), {"PROVEN"})
+            self.assertIn("生成器を信頼", candidate["checked_scope"])
+            paths = [e["path"] for e in candidate["evidence"]]
+            self.assertIn("evidence/targets/table.json", paths)
+            self.assertIn("evidence/targets/dut.sv", paths)
+            for item in candidate["evidence"]:
+                self.assertEqual(item["sha256"], sha256_file(out / item["path"]), item["path"])
+            # The certificates of the target and of every monitor on the chain.
+            self.assertEqual(sum(p.endswith(".cert.aig") for p in paths), 1 + len(chain))
+        # One proof of the monitored copy, the same copy the checkers searched.
+        launches = self.launches(self.shell_log)
+        self.assertEqual(len(launches), 1)
+        proof = docs["report"]["analysis"]["proof"]
+        self.assertEqual(set(proof["structure"].values()), {"PROVEN"})
+        dut = (out / proof["run"]["evidence"] / "dut.sv").read_bytes()
+        self.assertEqual(dut, (out / "evidence" / "targets" / "dut.sv").read_bytes())
+        self.assertIn(b"unr_x_seen11_set: cover property", dut)
+        # The table's counts on both runs, the second run's monitors kept beside the first.
+        check = docs["report"]["analysis"]["targets"]["check"]
+        self.assertEqual(check["runs"], 2)
+        self.assertEqual([r["counts"]["status"] for r in check["more_runs"]], ["CONSISTENT"])
+        self.assertTrue((out / "evidence" / "targets" / "monitors-2" / "coverage.json").is_file())
+        roles = [i["role"] for i in docs["manifest"]["inputs"]]
+        self.assertEqual(roles[-2:], ["code-target-result", "code-target-coverage"])
+        self.assertEqual(self.tree.snapshot(), before)
+
+    def test_c11_unchecked_certificates(self) -> None:
+        # C11: without a certificate to check, the targets of state 11 stay undecided.
+        self.shell_scenario(no_certificate=["unr_t_if_11_true", "unr_t_seen11_set"])
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 4)
+        verdicts = self.verdicts(docs)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual(verdicts[point], ("INCONCLUSIVE", "NO_CERTIFICATE"))
+
+    def test_without_the_baseline_rerun(self) -> None:
+        # C12 with P13: proven, but no candidate.
+        docs = self.assert_proved(self.run_analyze(), 0)
+        self.assertEqual(self.verdicts(docs), EXPECTED)
+        self.assertEqual(docs["review"]["candidates"], [])
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual([w["code"] for w in self.results(docs)[point]["withheld"]], ["BASELINE_NOT_RERUN"])
+
+    def test_four_state_gap(self) -> None:
+        # C12 with P14: a free input of the model that is not a port of the DUT.
+        self.shell_scenario(free_inputs=["informal_x_0"])
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
+        self.assertEqual(self.verdicts(docs), EXPECTED)
+        self.assertEqual(docs["review"]["candidates"], [])
+        self.assertIn("FOUR_STATE_GAP", [w["code"] for w in self.results(docs)["seen11_line"]["withheld"]])
+
+    def test_waveform_against_the_invariant(self) -> None:
+        # C12 with P15: the baseline goes through hi = lo = 1, which the invariants exclude.
+        self.sim_scenario(baseline_flip=[{"sample": 1, "signal": "hi", "value": "1"},
+                                         {"sample": 1, "signal": "lo", "value": "1"}])
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual(self.verdicts(docs)[point], ("DISAGREEMENT", "INVARIANT_AGAINST_SIMULATION"))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class Anchoring(U3cCase):
+    def test_one_run(self) -> None:
+        # The counts on the plan's run alone: the spec asks for several runs (U3a). Proven, but not anchored.
+        self.tree.edit(PLAN, lambda doc: doc.pop("code_target_runs"))
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 4)
+        for point in ("seen11_branch", "seen11_line"):
+            row = self.results(docs)[point]
+            self.assertEqual((row["verdict"], row["reason"]), NOT_ANCHORED)
+            self.assertIn("1つの実行", row["message"])
+            self.assertEqual(row["proof"]["status"], "unreachable")
+
+    def test_monitor_without_certificate(self) -> None:
+        # The statement's monitor has no certificate: neither point under it is anchored.
+        self.shell_scenario(no_certificate=["unr_x_if_11"])
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 4)
+        for point in ("seen11_branch", "seen11_line"):
+            row = self.results(docs)[point]
+            self.assertEqual((row["verdict"], row["reason"]), NOT_ANCHORED)
+            self.assertEqual(row["proof"]["structure"]["monitors"]["unr_x_if_11"], "NOT_CHECKED")
+
+    def test_parent_monitor_undecided(self) -> None:
+        # Only the assignment's monitor stays open: the branch point keeps its proof.
+        self.shell_scenario(statuses={"unr_x_seen11_set": "undetermined"})
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["seen11_line"], NOT_ANCHORED)
+        self.assertEqual(self.verdicts(docs)["seen11_branch"], CHECKED)
+        self.assertEqual(list(self.candidates(docs)), ["seen11_branch"])
+
+    def test_without_parent(self) -> None:
+        # The assignment without its parent arm is its own root, and its condition is not 1'b1.
+        self.edit_target("seen11_set", parent=None)
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 4)
+        row = self.results(docs)["seen11_line"]
+        self.assertEqual((row["verdict"], row["reason"]), NOT_ANCHORED)
+        self.assertIn("1'b1", row["message"])
+        self.assertEqual(row["proof"]["structure"]["chain"], ["seen11_set"])
+        self.assertEqual(self.verdicts(docs)["seen11_branch"], CHECKED)
+
+    def test_checker_refuses_a_monitor(self) -> None:
+        # One refused certificate stops the whole run (U2b), the monitors' included.
+        self.checker_scenario(refuse=["unr_x_if_11"])
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 3)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual(self.verdicts(docs)[point], ("ERROR", "CERTIFICATE_INVALID"))
+
+    def test_replay_against_a_target_of_the_kind(self) -> None:
+        # A witness of a line target whose replay does not count the point: the line generator fails.
+        self.sim_scenario(code_count_by_edges={"3": {"line:12:20:0": 0}})
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
+        verdicts = self.verdicts(docs)
+        self.assertEqual(verdicts["seen10_line"], ("ERROR", "REACH_TIME_MISMATCH"))
+        self.assertEqual(verdicts["seen11_line"], NOT_ANCHORED)
+        self.assertIn("seen10_set", self.results(docs)["seen11_line"]["message"])
+        # The branch targets come from another generator kind; the run's error withholds the candidate.
+        self.assertEqual(verdicts["seen11_branch"], CHECKED)
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class Contradictions(U3cCase):
+    def test_shell_reaches_a_monitor(self) -> None:
+        # The shell reaches the statement's monitor with a checked trace: its targets are unusable.
+        self.shell_scenario(statuses={"unr_x_if_11": "covered"})
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 2)
+        for point in ("seen11_branch", "seen11_line"):
+            row = self.results(docs)[point]
+            self.assertEqual((row["verdict"], row["reason"]), ("MAPPING_ERROR", "DECISION_VIOLATED"))
+            self.assertEqual([(d["backend"], d["label"]) for d in row["decision"]], [("proof", "unr_x_if_11")])
+        self.assertEqual(self.verdicts(docs)["seen10_line"], REACHED)
+
+    def test_c12_swapped(self) -> None:
+        # C12: the targets of states 10 and 11 swapped. The idle run cannot tell, the drive run can.
+        self.use_fixture("targets-proof-swapped.json")
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 2)
+        self.assertEqual(set(self.verdicts(docs).values()), {("MAPPING_ERROR", "TARGET_COUNT_MISMATCH")})
+        check = docs["report"]["analysis"]["targets"]["check"]
+        self.assertEqual(check["counts"]["status"], "CONSISTENT")
+        self.assertEqual(check["more_runs"][0]["counts"]["status"], "MISMATCH")
+        self.assertEqual(self.launches(self.shell_log), [])
+
+    def test_c12_swapped_on_one_run(self) -> None:
+        # Without the drive run the swap passes the counts: the replays and the anchoring stop it.
+        self.use_fixture("targets-proof-swapped.json")
+        self.tree.edit(PLAN, lambda doc: doc.pop("code_target_runs"))
+        self.fork_scenario(covered={"unr_t_if_11_true": 2, "unr_t_seen11_set": 2, "unr_t_if_10_true": None,
+                                    "unr_t_seen10_set": None})
+        self.shell_scenario(statuses={"unr_t_if_10_true": "unreachable", "unr_t_seen10_set": "unreachable",
+                                      "unr_t_if_11_true": "covered", "unr_t_seen11_set": "covered"})
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 3)
+        verdicts = self.verdicts(docs)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual(verdicts[point], ("ERROR", "REACH_TIME_MISMATCH"))
+        for point in ("seen10_branch", "seen10_line"):
+            self.assertEqual(verdicts[point], NOT_ANCHORED)
+
+    def test_hit_target_proven_unreachable(self) -> None:
+        # A target whose point the test hit must not be unreachable (U2b rule 1): a finding and a notice.
+        self.shell_scenario(statuses={"unr_t_if_11_false": "unreachable"})
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
+        findings = docs["report"]["analysis"]["findings"]
+        self.assertIn("unr_t_if_11_false", json.dumps(findings))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class Changes(U3cCase):
+    """C12: a new generator version, a changed target or other definitions never reuse the proof."""
+
+    def first(self) -> dict[str, Any]:
+        return self.assert_proved(self.run_analyze("--rerun-baseline", out="first"), 0, "first")
+
+    def assert_new_proof(self, first: dict[str, Any], second: dict[str, Any]) -> None:
+        old, new = self.candidates(first), self.candidates(second)
+        self.assertEqual(list(new), ["seen11_branch", "seen11_line"])
+        for point in new:
+            self.assertNotEqual(old[point]["run_key"], new[point]["run_key"])
+            self.assertNotEqual(old[point]["evidence"][0]["path"], new[point]["evidence"][0]["path"])
+            self.assertNotEqual(old[point]["table"]["sha256"], new[point]["table"]["sha256"])
+        self.assertEqual(len(self.launches(self.shell_log)), 2)
+
+    def test_generator_version(self) -> None:
+        first = self.first()
+        self.edit_table(lambda doc: doc["generator"].update(version="example-u3-2"))
+        second = self.assert_proved(self.run_analyze("--rerun-baseline", out="second"), 0, "second")
+        self.assert_new_proof(first, second)
+        self.assertEqual(self.candidates(second)["seen11_line"]["table"]["generator"]["version"], "example-u3-2")
+
+    def test_target(self) -> None:
+        first = self.first()
+        self.edit_target("seen11_set", condition="lo && hi")
+        second = self.assert_proved(self.run_analyze("--rerun-baseline", out="second"), 0, "second")
+        self.assert_new_proof(first, second)
+        self.assertEqual(self.candidates(second)["seen11_line"]["target"]["condition"], "lo && hi")
+        model = second["report"]["analysis"]["targets"]["model"]["sha256"]
+        self.assertNotEqual(first["report"]["analysis"]["targets"]["model"]["sha256"], model)
+
+    def test_definitions(self) -> None:
+        # A table for the toggle definitions against a run of lines and branches: generate it again.
+        self.edit_table(lambda doc: doc.update(definitions="code-2"))
+        run = self.run_analyze("--rerun-baseline")
+        self.assertEqual(run.code, 2, run.stdout + run.stderr)
+        self.assertIn("測定定義", run.stderr)
+        self.assertFalse(self.out().exists())
+
+
+class Plans(U3cCase):
+    def test_runs_without_a_table(self) -> None:
+        self.tree.edit(PLAN, lambda doc: doc.pop("code_targets"))
+        run = self.run_analyze()
+        self.assertEqual(run.code, 2)
+        self.assertIn("code_targets がない計画", run.stderr)
+
+    def test_run_of_another_design(self) -> None:
+        self.tree.edit("runs/example-u3/drive.json", lambda doc: doc.update(design="0" * 64))
+        run = self.run_analyze()
+        self.assertEqual(run.code, 2)
+        self.assertIn("違う設計", run.stderr)
+
+    def test_same_file_twice(self) -> None:
+        self.tree.edit(PLAN, lambda doc: doc["code_target_runs"][0].update(
+            result="../../runs/example-u3/idle-result.json"))
+        run = self.run_analyze()
+        self.assertEqual(run.code, 2)
+        self.assertIn("同じファイル", run.stderr)
+
+
+class Assumptions(ProofCase):
+    """C12 with P08: the example's own cover cp_10 is the required behaviour, the code points of fsm.sv beside it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for path in sorted((REPO / "tests" / "fixtures" / "u3").glob("*.json")):
+            shutil.copyfile(path, self.tree.runs / path.name)
+        self.tree.path(COVER_PLAN).write_text((REPO / "docs" / "example" / "plan-code.json").read_text(
+            encoding="utf-8"), encoding="utf-8")
+        shutil.copyfile(REPO / "tests" / "fixtures" / "u3b" / "targets-fsm.json",
+                        self.tree.path("docs/example/targets-code.json"))
+        en_low = "as_en_low: assume property (@(posedge clk) !en);\n"
+        with open(self.tree.path("docs/example/fsm.sv"), "a", encoding="utf-8") as handle:
+            handle.write(en_low)
+        sources = [self.tree.path("docs/example/fsm.sv"), self.tree.path("docs/example/tb.sv")]
+        design = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()
+        for name in ("idle-code.json", "drive-code.json"):
+            self.tree.edit(f"runs/example/{name}", lambda doc: doc.update(design=design))
+        dut_sha = sha256_file(self.tree.path("docs/example/fsm.sv"))
+        self.tree.edit("docs/example/targets-code.json", lambda doc: doc.update(source_sha256=dut_sha))
+
+        def change(doc: dict) -> None:
+            doc.update(code_targets="targets-code.json", proof={"routes": ["certificate"], "timeout_s": 5},
+                       code_target_runs=[{"result": "../../runs/example/drive-code-result.json",
+                                          "coverage": "../../runs/example/drive-code.json"}])
+            doc["formal"].update(assumptions=["as_en_low"], assumption_roles={"as_en_low": "environment"},
+                                 required=["cp_10"], backends=["informal"])
+        self.tree.edit(COVER_PLAN, change)
+        undecided = {"status": "INCONCLUSIVE", "sample": None, "vcd": None}
+        self.fork_scenario(report_patch={"assumptions": ["as_en_low"]},
+                           property_patch={"cp_10": undecided},
+                           covered={"unr_t_if_en_true": None, "unr_t_hi_update": None, "unr_t_lo_update": None})
+
+    def test_p08_overconstrained(self) -> None:
+        unreachable = {label: "unreachable" for label in
+                       ("cp_10", "unr_t_if_en_true", "unr_t_hi_update", "unr_t_lo_update")}
+        self.shell_scenario(statuses=unreachable, disabled_statuses={label: "covered" for label in unreachable})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 2)
+        overconstrained = ("INCONSISTENT", "OVERCONSTRAINED")
+        verdicts = self.verdicts(docs)
+        for point in ("state_10", "if_en_true", "hi_update", "lo_update"):
+            self.assertEqual(verdicts[point], overconstrained, point)
+        self.assertEqual(docs["review"]["candidates"], [])
+        self.assertEqual(docs["report"]["analysis"]["proof"]["required"], {"cp_10": "UNREACHABLE"})
+
+
+@unittest.skipUnless(os.environ.get("FORK") and os.environ.get("KIRIMASIM") and os.environ.get("PROOF_TOOLS"),
+                     "FORK、KIRIMASIM、PROOF_TOOLS を指定したときだけ実ツールで確かめます")
+class Real(U3cCase):
+    """C11 and C12 with the real fork, upstream shell, checkers and kirimasim."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("FORK", "NATIVE", "KIRIMASIM", "PROOF_TOOLS"):
+            if os.environ.get(name):
+                self.extra_env[name] = os.environ[name]
+            else:
+                self.extra_env.pop(name, None)
+        backends = ["informal", "native"] if os.environ.get("NATIVE") else ["informal"]
+        self.tree.edit(PLAN, lambda doc: (doc["formal"].update(backends=backends),
+                                          doc["proof"].update(timeout_s=60)))
+
+    def test_c11(self) -> None:
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
+        self.assertEqual(self.verdicts(docs), EXPECTED)
+        candidates = self.candidates(docs)
+        self.assertEqual(list(candidates), ["seen11_branch", "seen11_line"])
+        for candidate in candidates.values():
+            self.assertTrue(candidate["structure"]["anchored"])
+            self.assertEqual(candidate["invariant"]["bad"], "lo & hi")
+            self.assertEqual(candidate["simulation_check"]["state"], "CONSISTENT")
+        self.assertEqual(set(docs["report"]["analysis"]["proof"]["structure"].values()), {"PROVEN"})
+
+    def test_c11_one_run(self) -> None:
+        self.tree.edit(PLAN, lambda doc: doc.pop("code_target_runs"))
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 4)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual(self.verdicts(docs)[point], NOT_ANCHORED)
+
+    def test_c12_swapped(self) -> None:
+        self.use_fixture("targets-proof-swapped.json")
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 2)
+        self.assertEqual(set(self.verdicts(docs).values()), {("MAPPING_ERROR", "TARGET_COUNT_MISMATCH")})
+
+    def test_c12_swapped_on_one_run(self) -> None:
+        self.use_fixture("targets-proof-swapped.json")
+        self.tree.edit(PLAN, lambda doc: doc.pop("code_target_runs"))
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 3)
+        verdicts = self.verdicts(docs)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual(verdicts[point], ("ERROR", "REACH_TIME_MISMATCH"))
+        for point in ("seen10_branch", "seen10_line"):
+            self.assertEqual(verdicts[point], NOT_ANCHORED)
+
+
+if __name__ == "__main__":
+    unittest.main()

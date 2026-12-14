@@ -6,6 +6,8 @@
 
 `u3b/` の `targets-fsm.json` は、例題 L0 の `fsm.sv` の `if (en)` の文・2つの向き・2つの代入を書いた手書きの対応表です。cover と行・分岐を混ぜた計画の U3b の試験で使います。
 
+`u3c/` の `targets-proof-swapped.json` は、基準回路の12行目と13行目の `if` の向きと代入文の条件を、文ごと入れ替えた対応表です。構造は保たれ、`idle` の回数も合うので、2つ目の実行（`drive`）の回数か、到達例の再生でしか見つかりません（U3c の C12）。
+
 `u3a/` は U3a の試験で使う、[cover のない基準回路](../../docs/example-u3/README.md)を `--code-coverage=line,branch` 付きで実行した出力（`idle.json`、`drive.json` とその結果ファイル。kirimasim main の b88a32a6 の作業用ビルドで、`timing` だけを0にした）と、間違った対応表3つ（`targets-swapped.json`、`targets-shifted.json`、`targets-narrow.json`）です。
 
 `u3/` は U3 の入口の試験で使う、例題の手順1を `--code-coverage=line,branch` 付きで実行した出力です（`idle-code.json`、`drive-code.json` とその結果ファイル）。kirimasim 0.6.1 の 7576f3bf でリポジトリのルートから実行し、`timing` だけを0にしました。`tool.commit` は実行した版のままです。main の 93613a0b の出力とも `tool` と `timing` 以外が同じです。`--code-coverage` を付けると `design` は計測情報を含むので、`l0/` の値と違います。

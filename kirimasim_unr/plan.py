@@ -113,6 +113,8 @@ class Plan:
     proof: Proof | None
     # U3b. The table of generated targets for the code points (spec section 7), or None.
     code_targets: PlanFile | None = None
+    # U3c. More runs of the same design (result, coverage) on which the table's counts are compared.
+    code_target_runs: tuple[tuple[PlanFile, PlanFile], ...] = ()
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -140,7 +142,7 @@ def load_plan(path_text: str) -> Plan:
 
 
 def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
-    require_object(data, display, None, ("schema", "simulation", "formal", "targets"), ("proof", "code_targets"))
+    require_object(data, display, None, ("schema", "simulation", "formal", "targets"), ("proof", "code_targets", "code_target_runs"))
     if data["schema"] != PLAN_SCHEMA:
         raise InputError(
             display, "schema", f"未知の版 {data['schema']!r} です（{PLAN_SCHEMA} だけを受理します）"
@@ -198,11 +200,24 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
 
     targets = _targets(data["targets"], display, instance)
     code_targets = None
+    runs: list[tuple[PlanFile, PlanFile]] = []
     if "code_targets" in data:
         code_targets = _plan_file(data["code_targets"], display, "code_targets", base)
+    if "code_target_runs" in data:
+        if code_targets is None:
+            raise InputError(display, "code_target_runs", "code_targets がない計画には書けません")
+        items = require_list(data["code_target_runs"], display, "code_target_runs")
+        for i, item in enumerate(items):
+            where = f"code_target_runs[{i}]"
+            require_object(item, display, where, ("result", "coverage"))
+            runs.append((_plan_file(item["result"], display, f"{where}.result", base),
+                         _plan_file(item["coverage"], display, f"{where}.coverage", base)))
+    if code_targets is not None:
         _check_distinct(display, [("simulation.result", result), ("simulation.coverage", coverage),
                                   ("code_targets", code_targets)]
-                        + [(f"simulation.sources[{i}]", s) for i, s in enumerate(sources)])
+                        + [(f"simulation.sources[{i}]", s) for i, s in enumerate(sources)]
+                        + [(f"code_target_runs[{i}].{name}", f) for i, pair in enumerate(runs)
+                           for name, f in zip(("result", "coverage"), pair)])
 
     return Plan(
         display=display,
@@ -230,6 +245,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         parameter_overrides=overrides,
         proof=proof,
         code_targets=code_targets,
+        code_target_runs=tuple(runs),
     )
 
 

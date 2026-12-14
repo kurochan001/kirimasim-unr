@@ -17,20 +17,24 @@ and branches are searched too: the table is checked against the
 measurement (``targets``), each target becomes a cover in a copy of the
 DUT that the checkers search, and a witness is replayed on the unchanged
 DUT, where the point's own count must first rise at the witness's sample.
+With a proof (U3c) the shell proves the monitored copy: a code point is
+unreachable only when its target's certificate and those of the structure
+monitors from its statement up to a root statement are checked.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__, backends, baseline, certificates, design, proof, regress, replay, screen, simcheck, unreachable
 from . import targets as tables
 from .backends import Backend, BackendRun, Problem
-from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
+from .coverage import (HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, InputFile, PointResult, check_code_selection,
+                       check_coverage, check_result, read_input)
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
 from .jsonutil import dump_document, load_json, sha256_hex
 from .keys import proof_key, search_key
@@ -66,6 +70,7 @@ class AnalyzeOutcome:
     out: str
     report: dict
     candidates: int = 0
+    proof_planned: bool = False
 
 
 @dataclass
@@ -91,11 +96,14 @@ class Generated:
     source: bytes = b""  # The monitored DUT, when code points are searched.
     path: Path | None = None  # Where the checkers read it, in the evidence.
     decisions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # Statement ID → monitors reached.
+    hit: set[str] = field(default_factory=set)  # Targets whose point the simulation hit.
+    more: list[tuple[str, Any, Any, InputFile, InputFile]] = field(default_factory=list)  # code_target_runs.
+    plan_hits: dict[str, PointResult] = field(default_factory=dict)  # Target label → the plan's hit code point.
 
     def labels(self) -> set[str]:
         """Every cover the monitors add to the DUT."""
         return ({t.label for t in self.table.targets}
-                | {tables.DECISION_PREFIX + s.id for s, _ in self.table.decisions()})
+                | {tables.DECISION_PREFIX + s.id for s, _, _ in self.table.checks()})
 
     def code_goal(self, point_id: str) -> CodeGoal | None:
         goal = self.goals.get(point_id)
@@ -249,8 +257,10 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
         tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
         if generated is not None:
-            tools["code_targets"] = {"sha256": generated.table.sha256, "generator": dict(generated.table.generator)}
-        if plan.proof is not None and any(p.code is None for p in targets):
+            tools["code_targets"] = {"sha256": generated.table.sha256, "generator": dict(generated.table.generator),
+                                     "runs": [{"result": r.sha256, "coverage": c.sha256}
+                                              for _, _, _, r, c in generated.more]}
+        if plan.proof is not None:
             shell, check_tools = _proof_tools(executables)
             tools["proof"] = {"informal": sha256_hex(shell.read_bytes()), **check_tools.hashes()}
 
@@ -270,7 +280,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         assert simulator is not None
         generated.work = tables.temporary_directory()
         try:
-            generated.check = tables.check(generated.table, prep, simulator, generated.work / "monitors")
+            generated.check = tables.check(generated.table, prep, simulator, generated.work / "monitors",
+                                           tuple((name, run, cov.code) for name, run, cov, _, _ in generated.more))
         except BaseException:
             tables.remove(generated.work)
             raise
@@ -328,19 +339,22 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             outcomes[point_id]["generated_target"] = {"id": goal.id, "label": goal.label,
                                                       "condition": goal.condition}
     review: list[dict[str, Any]] = []
-    # U3b proves no code point: only the DUT's own covers go to the proof (U3c will add the targets).
-    cover_targets = [p for p in targets if p.code is None]
-    if cover_targets and plan.proof is not None:
+    if targets and plan.proof is not None:
         assert shell is not None and check_tools is not None
-        main = _prove(prep, out, shell, check_tools, tools["proof"], cover_targets, covers, outcomes, analysis)
+        # A generated target's proof belongs to its table: a new table (or generator) never reuses the location.
+        proof_tools = {**tools["proof"], **({"code_targets": tools["code_targets"]} if generated else {})}
+        main = _prove(prep, out, shell, check_tools, proof_tools, targets, covers, outcomes, analysis, generated)
         required_ids = {p.target.id for p in prep.points if p.target.label in plan.required}
         confirmed = inspection is not None and inspection.parameters_confirmed
+        labels = {p.target.id: _label(p, generated) for p in prep.points
+                  if p.target.label is not None or (generated is not None and p.target.id in generated.goals)}
         unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids, main,
-                             {p.target.id: p.target.label for p in prep.points},
-                             "reset" in plan.assumption_roles.values(), confirmed)
+                             labels, "reset" in plan.assumption_roles.values(), confirmed)
         review = unreachable.candidates(outcomes, rows, out.path,
                                         unreachable.scope(plan.assumptions, plan.assumption_roles),
-                                        plan.parameter_overrides, confirmed)
+                                        plan.parameter_overrides, confirmed,
+                                        _code_candidates(generated, main, outcomes, plan.result.text)
+                                        if generated else None)
 
     exit_code = combine([o["exit_code"] for o in outcomes.values()])
     if regress_root is not None:
@@ -357,8 +371,11 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         **({"informal_shell": str(shell), "proof_tools": str(check_tools.directory)} if check_tools else {}),
     }}
     manifest = manifest_base(COMMAND, argv, prep, exit_code, conditions)
+    if generated is not None:
+        manifest["inputs"] += [{"role": f.role, "path": f.text, "sha256": f.sha256}
+                               for _, _, _, r, c in generated.more for f in (r, c)]
     publish(out, documents, manifest)
-    return AnalyzeOutcome(exit_code, out_text, documents.report, len(review))
+    return AnalyzeOutcome(exit_code, out_text, documents.report, len(review), plan.proof is not None)
 
 
 def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTools]:
@@ -379,23 +396,34 @@ def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTool
 
 def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certificates.CheckTools,
            tool_hashes: dict[str, Any], targets: list[PointResult], covers: set[str],
-           outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any]) -> proof.ProofRun:
+           outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any],
+           generated: Generated | None = None) -> proof.ProofRun:
     """Run the proof (and the runs without the environment assumptions) and fold it into ``outcomes``.
 
     With environment assumptions, one run disables them all (``without_environment``). With two or
     more, one more run per assumption disables only that one (``without_each``), so the review sees
     which assumption a proof leans on (spec PR-01). None of them is checked: reference only.
+
+    With generated targets (U3c) the shell proves the monitored copy of the DUT, and a code point
+    keeps UNREACHABLE only when its target is anchored (``_anchor``).
     """
     plan = prep.plan
     assert plan.proof is not None
-    labels = [p.target.label for p in targets]
+    labels = [_label(p, generated) for p in targets]
     ports = (plan.clock, *(i.name for i in plan.inputs))
     hits = _covers_in_instance(prep, hit=True)
+    model, monitors = prep.dut.data, set()
+    if generated is not None and generated.path is not None:
+        model, monitors = generated.source, generated.labels()
+        assert generated.check is not None
+        # The targets whose point the test hit must stay reachable, like the hit covers (rules 1 and 3).
+        hits |= {generated.table.by_id()[i].label for i in generated.hit if i not in generated.check.problems}
+    code_points = {_label(p, generated): p for p in targets if p.code is not None}
 
     def run(disabled: tuple[str, ...], tools: certificates.CheckTools | None) -> proof.ProofRun:
-        key = proof_key(plan, [prep.dut.sha256], tool_hashes, disabled)
-        return proof.run(shell, tools, plan.formal_top, plan.clock, ports, prep.dut.data, plan.assumptions,
-                         disabled, covers, labels, out.path / "evidence" / key, f"evidence/{key}/",
+        key = proof_key(plan, [sha256_hex(model)], tool_hashes, disabled)
+        return proof.run(shell, tools, plan.formal_top, plan.clock, ports, model, plan.assumptions,
+                         disabled, covers | monitors, labels, out.path / "evidence" / key, f"evidence/{key}/",
                          plan.proof.timeout_s)
 
     main = run((), check_tools)
@@ -406,11 +434,12 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
         each = {environment[0]: relaxed}  # One environment assumption: the same run.
     for point in targets:
         outcomes[point.target.id] = unreachable.combine(outcomes[point.target.id], main, relaxed,
-                                                        point.target.label, each)
+                                                        _label(point, generated), each)
+    structure = _anchor(generated, main, targets, outcomes) if generated is not None and monitors else None
     waves = _waves(prep, out, outcomes)
     simulated = {}
     for point in targets:
-        prop = main.properties.get(point.target.label) if main.problem is None else None
+        prop = main.properties.get(_label(point, generated)) if main.problem is None else None
         if prop is not None and prop.certificate is not None:
             simulated[point.target.id] = simcheck.check(prop.certificate, waves, plan.clock)
     unreachable.apply_simulation(outcomes, simulated)
@@ -418,7 +447,7 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
         # The states the reset must set: X at a clock after the reset, they hold a candidate back (PR-02).
         baseline = next((w for w in waves if w.path == "evidence/baseline/wave.vcd"), None)
         for point in targets:
-            prop = main.properties.get(point.target.label) if main.problem is None else None
+            prop = main.properties.get(_label(point, generated)) if main.problem is None else None
             outcome = outcomes[point.target.id]
             if prop is not None and prop.uninitialized and isinstance(outcome.get("proof"), dict):
                 outcome["proof"]["states_after_reset"] = simcheck.states_after_reset(
@@ -433,7 +462,10 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
                     "kind": "required", "id": label, "status": state,
                     "message": "必須の動作に、仮定なしで到達できないと上流シェルが答えました。"
                                "RTL の不具合の候補です（仕様 PR-02）。対象の点の除外には使いません"})
-    analysis["findings"].extend(unreachable.apply_hits(outcomes, prep.points, hits, main))
+    if generated is not None and monitors:
+        # The plan's hit code points too, by their targets' labels.
+        code_points.update(generated.plan_hits)
+    analysis["findings"].extend(unreachable.apply_hits(outcomes, prep.points, hits, main, code_points))
     record: dict[str, Any] = {
         "route": unreachable.ROUTE,
         "engines": list(proof.ENGINES),
@@ -444,6 +476,8 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
         "scope": unreachable.scope(plan.assumptions, plan.assumption_roles),
         "checked_scope": unreachable.CHECKED_SCOPE,
     }
+    if structure is not None:
+        record["structure"] = structure
     if relaxed is not None:
         record["without_environment"] = relaxed.summary()
         record["without_each"] = {label: item.summary() for label, item in each.items()}
@@ -577,8 +611,9 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
                    else "未決着です。") + "到達不能の根拠にはなりません")
         search.points[target.id] = dict(outcome, backend=record)
     if generated is not None and generated.path is not None and usable:
-        # A reached decision monitor shows arms that miss executions of their statement, or overlap.
-        for statement, _ in generated.table.decisions():
+        # A reached structure monitor shows arms that miss executions of their statement or overlap,
+        # or a statement that leaves its parent arm.
+        for statement, _, _ in generated.table.checks():
             label = tables.DECISION_PREFIX + statement.id
             prop = run.properties.get(("cover", label))
             if prop is None or prop["status"] != "COVERED":
@@ -627,7 +662,30 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
     assert plan.code_targets is not None
     table = tables.load(plan.code_targets.path, plan.code_targets.text)
     tables.check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
+    tables.check_definitions(table, "code-2" if "toggle" in prep.coverage.code_kinds else "code-1")
+    more = []
+    for result_file, coverage_file in plan.code_target_runs:
+        # Another run of the same design for the table's counts (spec section 7, U3a: several runs).
+        result_input = read_input("code-target-result", "結果ファイル", result_file)
+        coverage_input = read_input("code-target-coverage", "カバレッジ", coverage_file)
+        run = check_result(replace(plan, result=result_file, coverage=coverage_file), result_input)
+        measured = check_coverage(coverage_input)
+        display = f"カバレッジ {coverage_file.text}"
+        check_code_selection(run, measured, display)
+        if measured.design != prep.coverage.design:
+            raise InputError(display, "design", "計画のシミュレーションと違う設計の実行です"
+                                                "（code_target_runs には同じ設計の別の実行を書きます）")
+        if measured.code is None:
+            raise InputError(display, "code", "--code-coverage を付けていない実行です")
+        tables.check_definitions(table, "code-2" if "toggle" in measured.code_kinds else "code-1")
+        more.append((result_file.text, run, measured, result_input, coverage_input))
     by_key = {t.key: t for t in table.targets}
+    hit = set()
+    for measured in prep.coverage.code or ():
+        relative = tables.relative(measured.instance, plan.instance)
+        target = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal))
+        if target is not None and measured.count:
+            hit.add(target.id)
     goals: dict[str, tables.Target] = {}
     for point in points:
         measured = point.code
@@ -641,7 +699,16 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                 f"対応表 {plan.code_targets.text} にこの点の目標がありません。未達のまま残します")
             continue
         goals[point.target.id] = goal
-    return Generated(table, goals)
+    plan_hits = {}
+    for point in prep.points:
+        measured = point.code
+        if measured is None or point.scan != HIT:
+            continue
+        relative = tables.relative(measured.instance, plan.instance)
+        target = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal))
+        if target is not None:
+            plan_hits[target.label] = point
+    return Generated(table, goals, hit=hit, plan_hits=plan_hits, more=more)
 
 
 def _apply_table_check(generated: Generated, points: list[PointResult],
@@ -666,7 +733,8 @@ def _place_generated(generated: Generated, prep: Prepared, out: OutputDirectory,
     assert generated.work is not None and generated.check is not None
     directory = out.path / TARGETS_EVIDENCE
     directory.mkdir(parents=True)
-    shutil.move(str(generated.work / "monitors"), str(directory / "monitors"))
+    for monitors in sorted(generated.work.iterdir()):
+        shutil.move(str(monitors), str(directory / monitors.name))
     tables.remove(generated.work)
     generated.work = None
     plan = prep.plan
@@ -674,7 +742,9 @@ def _place_generated(generated: Generated, prep: Prepared, out: OutputDirectory,
     write_file(directory / "table.json", plan.code_targets.path.read_bytes())
     record: dict[str, Any] = {"table": plan.code_targets.text, **generated.table.record(),
                               "check": generated.check.record, "evidence": TARGETS_EVIDENCE,
-                              "model": None, "decisions": generated.decisions}
+                              "model": None, "decisions": generated.decisions,
+                              "runs": [{"result": r.text, "result_sha256": r.sha256, "coverage": c.text,
+                                        "coverage_sha256": c.sha256} for _, _, _, r, c in generated.more]}
     if any(p.target.id in generated.goals for p in points):
         generated.source = (directory / "monitors" / "dut.sv").read_bytes()
         generated.path = directory / "dut.sv"
@@ -685,24 +755,158 @@ def _place_generated(generated: Generated, prep: Prepared, out: OutputDirectory,
 
 def _decision_violations(generated: Generated, points: list[PointResult],
                          outcomes: dict[str, dict[str, Any]]) -> None:
-    """Every target of a statement whose decision monitor a checker reached is MAPPING_ERROR (spec section 7, C06)."""
-    for statement, arms in generated.table.decisions():
+    """Every target a reached structure monitor makes unusable is MAPPING_ERROR (spec section 7, C06)."""
+    for statement, _, _ in generated.table.checks():
         found = generated.decisions.get(statement.id)
-        if not found:
+        if found:
+            where = "、".join(f"{f['backend']} のサンプル {f['sample']}" for f in found)
+            _structure_violated(generated, statement, points, outcomes, f"検証器（{where}）", found)
+
+
+def _structure_violated(generated: Generated, statement: tables.Target, points: list[PointResult],
+                        outcomes: dict[str, dict[str, Any]], who: str, found: list[dict[str, Any]]) -> None:
+    affected = generated.table.affected(statement)
+    for point in points:
+        goal = generated.goals.get(point.target.id)
+        if goal is None or goal.id not in affected:
             continue
-        members = {statement.id, *(a.id for a in arms)}
-        where = "、".join(f"{f['backend']} のサンプル {f['sample']}" for f in found)
-        for point in points:
-            goal = generated.goals.get(point.target.id)
-            if goal is None or goal.id not in members:
-                continue
-            old = outcomes[point.target.id]
-            outcomes[point.target.id] = _outcome(
-                "MAPPING_ERROR", tables.DECISION_VIOLATED, EXIT_INPUT,
-                f"検証器が分岐文 {statement.id} の監視 {tables.DECISION_PREFIX}{statement.id} に到達しました（{where}）。"
-                "対応表の向きの条件の論理和が文を実行する条件と等価でないか、2つの向きが同時に成り立ちます。"
-                "その文の目標をすべて使いません（仕様 7 節）",
-                backends=old.get("backends", {}), evidence=old.get("evidence", []), decision=found)
+        old = outcomes[point.target.id]
+        outcomes[point.target.id] = _outcome(
+            "MAPPING_ERROR", tables.DECISION_VIOLATED, EXIT_INPUT,
+            f"{who}が目標 {statement.id} の構造の監視 {tables.DECISION_PREFIX}{statement.id} に到達しました。"
+            "分岐文の向きの条件が文を実行する条件を網羅・排他していないか、文の条件が親の向きの条件と違います。"
+            "その文（親の向きがあれば親の文）の下の目標をすべて使いません（仕様 7 節）",
+            **{k: v for k, v in old.items() if k in ("backends", "evidence", "proof", "search")},
+            decision=list(old.get("decision", [])) + found)
+
+
+def _monitor_state(run: proof.ProofRun, label: str) -> str:
+    """PROVEN (a checked certificate), COVERED (a checked trace), or what else the shell said."""
+    if run.problem is not None:
+        return "NOT_RUN"
+    prop = run.properties.get(label)
+    if prop is None:
+        return "MISSING"
+    if prop.status == "unreachable" and prop.check == certificates.VALID:
+        return "PROVEN"
+    if prop.status == "covered" and prop.check == certificates.VALID:
+        return "COVERED"
+    return prop.status.upper() if prop.status != "unreachable" else "NOT_CHECKED"
+
+
+def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult],
+            outcomes: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """U3c: a code point is UNREACHABLE only when its target is anchored (spec section 7).
+
+    Anchored: the table's counts were compared on two runs or more (spec
+    section 7, U3a), no witness of a target of the same kind failed its
+    replay on the original DUT (a count against the target: the kind's
+    generator fails), every target of its chain (its statement, that
+    statement's arms and parent arm, and so on up to a root statement)
+    passed the table checks, every structure monitor on the chain is proven
+    unreachable with a checked certificate, and the root's condition is
+    1'b1. A monitor the shell reaches with a checked trace makes the
+    targets under it unusable, as a checker's witness does. Returns each
+    monitor's state.
+    """
+    table = generated.table
+    assert generated.check is not None
+    failed = generated.check.problems
+    states = {tables.DECISION_PREFIX + s.id: _monitor_state(run, tables.DECISION_PREFIX + s.id)
+              for s, _, _ in table.checks()}
+    for statement, _, _ in table.checks():
+        label = tables.DECISION_PREFIX + statement.id
+        if states[label] == "COVERED":
+            _structure_violated(generated, statement, points, outcomes, "上流シェル",
+                                [{"backend": "proof", "label": label, "evidence": run.evidence,
+                                  "depth": run.properties[label].depth}])
+    by_id = table.by_id()
+    runs = generated.check.record.get("runs", 1)
+    # A witness of a target whose replay on the original DUT does not count the point: the target holds
+    # where the point does not run. The same generator made the other targets of that kind.
+    replays: dict[str, list[str]] = {}
+    for point in points:
+        goal = generated.goals.get(point.target.id)
+        records = outcomes[point.target.id].get("backends") or {}
+        for name, record in records.items():
+            if goal is not None and isinstance(record, dict) and record.get("witness") in REPLAY_AGAINST_TARGET:
+                replays.setdefault(goal.kind, []).append(f"{goal.id}（{name}、{record['witness']}）")
+    for point in points:
+        goal = generated.goals.get(point.target.id)
+        if goal is None:
+            continue
+        outcome = outcomes[point.target.id]
+        chain = table.chain(goal)
+        record: dict[str, Any] = {
+            "chain": [s.id for s in chain],
+            "monitors": {tables.DECISION_PREFIX + s.id: states[tables.DECISION_PREFIX + s.id]
+                         for s in chain if tables.DECISION_PREFIX + s.id in states},
+            "root": chain[-1].id if chain else None,
+            "root_condition": chain[-1].condition if chain else None,
+        }
+        used = {t.id for s in chain for t in (s, *table.arms(s))} | {s.parent for s in chain if s.parent} | {goal.id}
+        problem = None
+        if runs < 2:
+            problem = ("対応表の回数を1つの実行でしか確かめていません。仕様 7 節の U3a は、向きごとの実行回数が"
+                       "異なる複数の実行で比べます（計画の code_target_runs）")
+        elif goal.kind in replays:
+            problem = (f"同じ種類の目標 {', '.join(replays[goal.kind])} の到達例を元の DUT で再生すると、"
+                       "点の回数が目標と合いませんでした。この種類の生成器は不合格です")
+        elif not chain:
+            problem = f"目標 {goal.id} の文の line の目標がありません"
+        elif sorted(used & set(failed)):
+            problem = f"{', '.join(sorted(used & set(failed)))} が対応表の検査を通っていません"
+        elif any(state != "PROVEN" for state in record["monitors"].values()):
+            open_ = [f"{label}（{state}）" for label, state in record["monitors"].items() if state != "PROVEN"]
+            problem = f"構造の監視 {', '.join(open_)} を、検査した証明書で到達不能と確かめられていません"
+        elif chain[-1].condition.strip() != "1'b1":
+            problem = (f"根の文 {chain[-1].id} の条件が 1'b1 ではありません（クロックの立ち上がりごとに"
+                       "実行する文だけを根にできます）")
+        record["anchored"] = problem is None
+        if problem is not None:
+            record["problem"] = problem
+        if isinstance(outcome.get("proof"), dict):
+            outcome["proof"]["structure"] = record
+        if outcome["verdict"] == "UNREACHABLE" and problem is not None:
+            outcome.update(verdict="INCONCLUSIVE", reason="MAPPING_NOT_PROVEN", exit_code=EXIT_UNDECIDED,
+                           message=f"目標 {goal.id}（{by_id[goal.id].label}）の到達不能の証明書は確かめましたが、"
+                                   f"目標と元の測定点の対応を確かめられません: {problem}。証明は採用しません（仕様 7 節の U3c）")
+    return states
+
+
+# Replays of a target's witness that count the original point against the target (U3b step 5).
+REPLAY_AGAINST_TARGET = frozenset({"REACH_TIME_MISMATCH", "REPLAY_POINT_NOT_FOUND", "REPLAY_POINT_AMBIGUOUS",
+                                   "REPLAY_ARM_MISMATCH"})
+
+
+def _code_candidates(generated: Generated, run: proof.ProofRun, outcomes: dict[str, dict[str, Any]],
+                     result_text: str) -> dict[str, dict[str, Any]]:
+    """What a code point's candidate adds: the target, the table, the anchoring and their evidence."""
+    found = {}
+    for point_id, goal in generated.goals.items():
+        outcome = outcomes[point_id]
+        if outcome["verdict"] != "UNREACHABLE":
+            continue
+        structure = (outcome.get("proof") or {}).get("structure") or {}
+        paths = [f"{TARGETS_EVIDENCE}table.json", f"{TARGETS_EVIDENCE}dut.sv"]
+        for label in structure.get("monitors", {}):
+            paths += unreachable.evidence_paths(unreachable.proof_record(run, label))
+        found[point_id] = {
+            "fields": {
+                "target": {"id": goal.id, "label": goal.label, "condition": goal.condition, "parent": goal.parent,
+                           "instance": goal.instance, "line": goal.line, "column": goal.column,
+                           "ordinal": goal.ordinal, "arm": goal.arm},
+                "table": {"path": f"{TARGETS_EVIDENCE}table.json", "sha256": generated.table.sha256,
+                          "generator": dict(generated.table.generator),
+                          "definitions": generated.table.definitions,
+                          # The runs whose counts the table matched (U3a), the plan's own first.
+                          "count_runs": [result_text, *(name for name, _, _, _, _ in generated.more)]},
+                "structure": structure,
+                "checked_scope": unreachable.CHECKED_SCOPE + unreachable.CODE_SCOPE,
+            },
+            "paths": paths,
+        }
+    return found
 
 
 def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str, Any]:

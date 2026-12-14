@@ -6,6 +6,9 @@ the disabled assumptions from prove.tcl and the labels of the assumptions
 and covers from dut.sv. Without changes it answers like the real shell for
 docs/example/fsm.sv: cp_10 covered at depth 2 with a trace, cp_11
 unreachable with an invariant certificate, every other cover covered.
+The monitors of a target table (U3, on the endmodule line) are covers
+too: by default the structure monitors (unr_x_) and the targets of state
+11 of the U3 base circuit are unreachable, as the real shell answers.
 
 Each certificate and trace file holds ``label=<cover>``, so that the fake
 checkers of fake_checker.py can answer per cover.
@@ -46,9 +49,13 @@ SCENARIO = {
     "cert_bad": {},          # label -> "hi", "lo" or "hi&lo" (the default): the invariant's bad output.
     "sleep": 0,
 }
-COVER = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
+COVER = re.compile(r"(?:^\s*|; )([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
 ASSUME = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*assume\s+property\b", re.M)
-DEFAULT = {"cp_11": "unreachable"}
+DEFAULT = {"cp_11": "unreachable", "unr_t_if_11_true": "unreachable", "unr_t_seen11_set": "unreachable"}
+
+
+def default_status(label: str) -> str:
+    return "unreachable" if label.startswith("unr_x_") else DEFAULT.get(label, "covered")
 
 
 def scenario() -> dict:
@@ -91,7 +98,7 @@ def main() -> int:
     certs.mkdir()
     properties = []
     for n, label in enumerate(covers, 1):
-        status = s["statuses"].get(label, DEFAULT.get(label, "covered"))
+        status = s["statuses"].get(label, default_status(label))
         if disabled:
             status = s["disabled_statuses"].get(label, status)
         for assumption in disabled:

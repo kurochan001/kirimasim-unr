@@ -169,7 +169,7 @@ if (hi &&  lo) seen11 <= 1'b1;
 | U3・U4 の読み取り | E01〜E06。生成器の導入後も、生成器がない構成で E05 を再実施 |
 | U3a | C01、C06〜C08。2026年12月14日の時点では、[基準回路](example-u3/README.md)の手書きの対応表で、C08 の向きの入れ替えと番号のずれ、C07 の回数の比較（`idle` と `drive` の2つの実行）、C06 の実行中の網羅・排他（`unr_x_` の監視）を [tests/test_u3a.py](../tests/test_u3a.py) が確かめる。狭い目標（C06 の後半）はシミュレーションでは見つからず、検証器での探索（U3b）を待つ。C01、乱数刺激、generate のずれは未実施 |
 | U3b | U3a に加えて C09、C10。名前付き cover との混在でも元の点の判定を維持。2026年12月14日の時点では、[基準回路](example-u3/README.md)の手書きの対応表で、C09（深さ2で4点とも `INCONCLUSIVE`、深さ3で `10` の2点がサンプル2で `REACHABLE`、`11` の2点は `INCONCLUSIVE`、候補0件）、C10（到達時点のずれは `ERROR`、再生での対応の曖昧さは `MAPPING_ERROR`）、検証器が見つける狭い目標（C06 の後半、`DECISION_VIOLATED`）、L0 の cover と行・分岐の混在を [tests/test_u3b.py](../tests/test_u3b.py) が偽のツールと実際のツールで確かめる |
-| U3c | U3b に加えて C11、C12。実際の本体・検証器・検査器で基準回路を確認 |
+| U3c | U3b に加えて C11、C12。実際の本体・検証器・検査器で基準回路を確認。2026年12月14日の時点では、[基準回路](example-u3/README.md)の `plan-proof.json`（`idle` と、回数を比べる2つ目の実行 `drive`）で、C11（`10` の2点が `REACHABLE`、`11` の2点が独立検査後に `UNREACHABLE`、元の測定点を持つ候補2件。証明書が未検査なら `INCONCLUSIVE` で候補0件）、C12（文ごと入れ替えた対応表は `drive` の回数で `MAPPING_ERROR`、`drive` がなくても `UNREACHABLE` にしない。生成器の版・目標の変更で証明の場所と run_key が変わる。測定定義の違いは終了2。基準再実行なし・4値との差・波形との不一致は候補0件。仮定の負例は L0 の cover `cp_10` を必須動作にして `OVERCONSTRAINED`）と、目標と測定点の対応の錨（回数を比べた実行の数、構造の監視の証明、根の文の条件）を [tests/test_u3c.py](../tests/test_u3c.py) が偽のツールと実際のツールで確かめる |
 | U4a | C02、C07、C13 をトグルで実施 |
 | U4b | C04、C07、C13 を式・条件で実施 |
 | U4c | C03、C07、C13 を FSM で実施 |

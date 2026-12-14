@@ -144,27 +144,41 @@ class WrongTables(U3bCase):
         self.assertEqual(self.results(docs)["seen10_branch"]["evidence"], ["evidence/targets/"])
 
     def test_swapped(self) -> None:
-        # The counts of the idle run tell the swapped directions; every branch target goes.
+        # The idle run tells the swapped directions: the assignment leaves its parent arm at every edge
+        # (its structure monitor holds), and the counts take every branch target.
         self.use_table("swapped")
         docs = self.assert_analyzed(self.run_analyze(), 2)
-        verdicts = self.verdicts(docs)
-        for point in ("seen10_branch", "seen11_branch"):
-            self.assertEqual(verdicts[point], ("MAPPING_ERROR", "TARGET_COUNT_MISMATCH"))
-        self.assertEqual(verdicts["seen10_line"], ("REACHABLE", "WITNESS_REPLAYED"))
+        self.assertEqual(self.verdicts(docs), {
+            "seen10_branch": ("MAPPING_ERROR", "DECISION_VIOLATED"), "seen10_line": ("MAPPING_ERROR", "DECISION_VIOLATED"),
+            "seen11_branch": ("MAPPING_ERROR", "TARGET_COUNT_MISMATCH"),
+            "seen11_line": ("INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET")})
 
     def test_narrow(self) -> None:
-        # C06: the narrowed arm passes the test runs; the checker reaches the decision monitor.
+        # C06: the narrowed arm passes the test runs. The checker reaches the statement's monitor (the arms
+        # miss state 10 with en=0) and the assignment's (it leaves its narrowed parent arm there).
         self.use_table("narrow")
-        self.fork_scenario(covered={"unr_x_if_10": 2})
+        self.fork_scenario(covered={"unr_x_if_10": 2, "unr_x_seen10_set": 2})
         docs = self.assert_analyzed(self.run_analyze(), 2)
         verdicts = self.verdicts(docs)
+        # The witness of the assignment replays, but the statement's targets are unusable all the same.
         self.assertEqual(verdicts["seen10_branch"], ("MAPPING_ERROR", "DECISION_VIOLATED"))
-        self.assertEqual(verdicts["seen10_line"], ("REACHABLE", "WITNESS_REPLAYED"))
+        self.assertEqual(verdicts["seen10_line"], ("MAPPING_ERROR", "DECISION_VIOLATED"))
+        self.assertEqual(self.results(docs)["seen10_line"]["backends"]["informal"]["witness"], "REPLAYED")
         decision = self.results(docs)["seen10_branch"]["decision"]
         self.assertEqual([(d["backend"], d["label"], d["sample"]) for d in decision],
-                         [("informal", "unr_x_if_10", 2)])
+                         [("informal", "unr_x_if_10", 2), ("informal", "unr_x_seen10_set", 2)])
         self.assertTrue((self.out() / decision[0]["vcd"]).is_file())
-        self.assertEqual(docs["report"]["analysis"]["targets"]["decisions"]["if_10"], decision)
+        decisions = docs["report"]["analysis"]["targets"]["decisions"]
+        self.assertEqual(decisions["if_10"] + decisions["seen10_set"], decision)
+
+    def test_parent_monitor_alone(self) -> None:
+        # Only the assignment's monitor is reached: the parent's whole statement goes with it.
+        self.fork_scenario(covered={"unr_x_seen10_set": 2})
+        docs = self.assert_analyzed(self.run_analyze(), 2)
+        verdicts = self.verdicts(docs)
+        for point in ("seen10_branch", "seen10_line"):
+            self.assertEqual(verdicts[point], ("MAPPING_ERROR", "DECISION_VIOLATED"))
+        self.assertEqual(verdicts["seen11_line"][0], "INCONCLUSIVE")
 
     def test_for_another_design(self) -> None:
         table = self.tree.root / "docs" / "example-u3" / "targets.json"
@@ -345,7 +359,9 @@ class RealSearch(U3bCase):
         docs = self.search(3, self.backend_sets()[-1], "narrow")
         verdicts = self.verdicts(docs)
         self.assertEqual(verdicts["seen10_branch"], ("MAPPING_ERROR", "DECISION_VIOLATED"))
-        self.assertEqual(verdicts["seen10_line"], ("REACHABLE", "WITNESS_REPLAYED"))
+        self.assertEqual(verdicts["seen10_line"], ("MAPPING_ERROR", "DECISION_VIOLATED"))
+        labels = {d["label"] for d in self.results(docs)["seen10_branch"]["decision"]}
+        self.assertEqual(labels, {"unr_x_if_10", "unr_x_seen10_set"})
 
 
 @unittest.skipUnless(available(FORK, KIRIMASIM),

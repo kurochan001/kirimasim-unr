@@ -1,0 +1,28 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-u3/idle-result.json",
+    "coverage": "../../runs/example-u3/idle.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": ["fsm_seen.sv", "tb.sv"]
+  },
+  "formal": {
+    "top": "fsm_seen",
+    "source": "fsm_seen.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [{"name": "en", "width": 1}],
+    "assumptions": [],
+    "depth": 3,
+    "backends": ["informal", "native"],
+    "timeout_s": 45
+  },
+  "targets": [
+    {"id": "seen10_branch", "kind": "branch", "name": "tb.dut", "source": [0, 12, 5], "ordinal": 0, "arm": "true"},
+    {"id": "seen10_line", "kind": "line", "name": "tb.dut", "source": [0, 12, 20], "ordinal": 0, "arm": ""},
+    {"id": "seen11_branch", "kind": "branch", "name": "tb.dut", "source": [0, 13, 5], "ordinal": 0, "arm": "true"},
+    {"id": "seen11_line", "kind": "line", "name": "tb.dut", "source": [0, 13, 19], "ordinal": 0, "arm": ""}
+  ]
+}

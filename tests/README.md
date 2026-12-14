@@ -108,6 +108,20 @@ tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなけれ�
 FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/proof-tools ./check.sh
 ```
 
+## U3a の試験
+
+`test_u3a.py` は、[cover のない基準回路](../docs/example-u3/README.md)と対応表の検査（`kirimasim_unr/targets.py`）を確かめます。
+
+| クラス | 確かめること |
+|---|---|
+| `ExpectedValues`（3件） | 手で写したモデルの到達集合が `{00, 01, 10}`。対応表の13点の `idle`・`drive` の回数が、固定入力とモデルで一致。`scan` が `idle` で4点とも `MISS`、`drive` で `seen10` の2点が `HIT` |
+| `TableForm`（2件） | 対応表の形の誤り（17種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
+| `Mapping`（4件） | 例の対応表は通る。番号のずれは `ARM_MISMATCH` でその文の全目標。向きの入れ替えは対応の検査では見つからない。欠けた向き、文の `line` の目標の欠落は `DECISION_INCOMPLETE`、測定にない点は `TARGET_NOT_FOUND` |
+| `Monitors`（6件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
+| `RealMonitors`（2件） | `KIRIMASIM` を指定したときだけ。実行し直した出力が固定入力と同じ。実際に監視を加えて、例と狭い目標は通り、入れ替えと番号のずれは通らない |
+
+2026年12月14日に、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
+
 ## U1d の試験
 
 `test_u1d.py` は、偽の検証器と偽の kirimasim で、`analyze --regress-out` が書く回帰向けの `formal.json` を確かめます（受け入れ試験 R01、R02）。

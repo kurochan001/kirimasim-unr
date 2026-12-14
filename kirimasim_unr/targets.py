@@ -1,0 +1,454 @@
+"""Generated targets for code points and their checks against the measurement (U3a, spec section 7).
+
+A generator beside the simulator's slang (decision D6) reads the DUT and
+writes a table ``kirimasim-unr.targets/1``. For each line or branch point
+of the DUT it gives a condition, sampled at the clock edge like a cover
+property, under which the point executes. UNR does not evaluate
+SystemVerilog, and it does not trust the table either. Before any target
+is searched or proven, the table must pass these checks:
+
+- Mapping: the table is for this DUT (top, clock, the source's SHA-256).
+  Every target names a measured point of the coverage, by its position
+  in the DUT, ``ordinal`` and ``arm``; an arm that differs is a shifted
+  ordinal or a swapped direction. The arms of a branch statement are all
+  of its measured arms, and the statement itself has a line target.
+- Counts: monitors built from the conditions are added to a copy of the
+  DUT, and the test runs again on the copy. Each monitor must succeed as
+  often as its point counts, and the DUT's own points must count as
+  before (the monitors change nothing).
+- Decisions: for each branch statement a further monitor holds when the
+  arms' conditions are not exactly one of them true while the statement
+  executes, or one is true while it does not (``unr_x_<id>``, named by the
+  statement's line target). It must never succeed in the test. The
+  checkers search and prove it later like any cover.
+
+What the checks cannot show (a condition wrong only in states no test
+visits) is why the proof later checks the targets with a verifier as well
+(exhaustive and exclusive arms, spec section 7) and why candidates name
+the table in their checked scope.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import procs
+from .errors import InputError
+from .jsonutil import JsonError, load_json_strict, sha256_hex
+
+SCHEMA = "kirimasim-unr.targets/1"
+KINDS = ("line", "branch")
+DEFINITIONS = ("code-1", "code-2")
+TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+LABEL_PREFIX = "unr_t_"
+DECISION_PREFIX = "unr_x_"
+# A condition goes into a cover property as it is. These would end or comment out the statement.
+FORBIDDEN = (";", "//", "/*", "*/", "`", "\n", "\r")
+MONITOR_TIMEOUT_S = 600
+
+# Reasons for a point whose target cannot be used (MAPPING_ERROR, spec section 7).
+TARGET_NOT_FOUND = "TARGET_NOT_FOUND"
+ARM_MISMATCH = "ARM_MISMATCH"
+DECISION_INCOMPLETE = "DECISION_INCOMPLETE"
+TARGET_COUNT_MISMATCH = "TARGET_COUNT_MISMATCH"
+DECISION_VIOLATED = "DECISION_VIOLATED"
+MONITOR_CHANGED_DESIGN = "MONITOR_CHANGED_DESIGN"
+
+
+@dataclass(frozen=True)
+class Target:
+    id: str
+    kind: str
+    instance: str  # Relative to the DUT; "" is the DUT itself.
+    line: int
+    column: int
+    ordinal: int
+    arm: str
+    condition: str
+
+    @property
+    def label(self) -> str:
+        return LABEL_PREFIX + self.id
+
+    @property
+    def position(self) -> tuple[str, int, int]:
+        return self.instance, self.line, self.column
+
+    @property
+    def key(self) -> tuple[str, str, int, int, int]:
+        return self.kind, self.instance, self.line, self.column, self.ordinal
+
+
+@dataclass(frozen=True)
+class Table:
+    display: str
+    sha256: str
+    generator: dict[str, str]
+    definitions: str
+    top: str
+    clock: str
+    source_sha256: str
+    targets: tuple[Target, ...]
+
+    def record(self) -> dict[str, Any]:
+        return {"sha256": self.sha256, "generator": dict(self.generator), "definitions": self.definitions,
+                "targets": len(self.targets)}
+
+    def decisions(self) -> list[tuple[Target, list[Target]]]:
+        """Each branch statement: its line target and its arms, for statements that have both."""
+        lines = {t.position: t for t in self.targets if t.kind == "line"}
+        arms: dict[tuple[str, int, int], list[Target]] = {}
+        for target in self.targets:
+            if target.kind == "branch":
+                arms.setdefault(target.position, []).append(target)
+        return [(lines[p], members) for p, members in arms.items() if p in lines]
+
+
+def decision_condition(statement: Target, arms: list[Target]) -> str:
+    """True when the arms do not pick exactly the executions of the statement (spec section 7)."""
+    any_arm = " || ".join(f"({a.condition})" for a in arms)
+    pairs = [f"(({a.condition}) && ({b.condition}))" for i, a in enumerate(arms) for b in arms[i + 1:]]
+    violation = f"((({statement.condition}) != 1'b0) != (({any_arm}) != 1'b0))"
+    return " || ".join([violation, *pairs])
+
+
+@dataclass
+class Check:
+    """The checks' outcome: the problem of each target that failed, by target ID."""
+
+    problems: dict[str, tuple[str, str]] = field(default_factory=dict)
+    record: dict[str, Any] = field(default_factory=dict)
+
+    def fail(self, target: Target, reason: str, message: str) -> None:
+        self.problems.setdefault(target.id, (reason, message))
+
+
+def _text(value: Any, src: str, where: str, empty: bool = False) -> str:
+    if not isinstance(value, str) or not value.isprintable() or len(value) > 1000 or (not value and not empty):
+        raise InputError(src, where, "1000文字までの印字可能な文字列が必要です")
+    return value
+
+
+def _int(value: Any, src: str, where: str, least: int) -> int:
+    if type(value) is not int or value < least:
+        raise InputError(src, where, f"{least} 以上の整数が必要です")
+    return value
+
+
+def _condition(value: Any, src: str, where: str) -> str:
+    text = _text(value, src, where)
+    if any(token in text for token in FORBIDDEN) or not text.isascii():
+        raise InputError(src, where, "条件に ; や注釈、改行、マクロ、ASCII 以外の文字は書けません")
+    depth = 0
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            break
+    if depth != 0:
+        raise InputError(src, where, "括弧が対応していません")
+    return text
+
+
+def load(path: Path, display: str) -> Table:
+    """Read and check the form of a table (exit 2 when it is malformed)."""
+    src = f"対応表 {display}"
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise InputError(src, None, f"読めません（{error.strerror}）") from None
+    try:
+        doc = load_json_strict(data)
+    except JsonError as error:
+        raise InputError(src, None, f"JSON として読めません（{error}）") from None
+    keys = {"schema", "generator", "definitions", "top", "source_sha256", "clock", "targets"}
+    if not isinstance(doc, dict) or set(doc) != keys:
+        raise InputError(src, None, "欄は " + "、".join(sorted(keys)) + " だけです")
+    if doc["schema"] != SCHEMA:
+        raise InputError(src, "schema", f"{SCHEMA} ではありません")
+    generator = doc["generator"]
+    if not isinstance(generator, dict) or set(generator) != {"name", "version"}:
+        raise InputError(src, "generator", "name と version だけを持つオブジェクトが必要です")
+    generator = {k: _text(generator[k], src, f"generator.{k}") for k in ("name", "version")}
+    if doc["definitions"] not in DEFINITIONS:
+        raise InputError(src, "definitions", "code-1 か code-2 です")
+    source_sha256 = doc["source_sha256"]
+    if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
+        raise InputError(src, "source_sha256", "DUT のソースの SHA-256（16進の小文字64桁）が必要です")
+    rows = doc["targets"]
+    if not isinstance(rows, list) or not rows:
+        raise InputError(src, "targets", "空でない配列が必要です")
+    targets: list[Target] = []
+    ids: set[str] = set()
+    keys_seen: set[tuple[str, str, int, int, int]] = set()
+    row_keys = {"id", "kind", "instance", "line", "column", "ordinal", "arm", "condition"}
+    for i, row in enumerate(rows):
+        where = f"targets[{i}]"
+        if not isinstance(row, dict) or set(row) != row_keys:
+            raise InputError(src, where, "欄は " + "、".join(sorted(row_keys)) + " だけです")
+        target_id = row["id"]
+        if not isinstance(target_id, str) or not TARGET_ID.fullmatch(target_id):
+            raise InputError(src, f"{where}.id", "識別子（英字か _ で始まる64文字まで）が必要です")
+        if target_id in ids:
+            raise InputError(src, f"{where}.id", f"{target_id} が二度あります")
+        kind = row["kind"]
+        if kind not in KINDS:
+            raise InputError(src, f"{where}.kind", "line か branch です")
+        arm = _text(row["arm"], src, f"{where}.arm", empty=True)
+        if (kind == "line") != (arm == ""):
+            raise InputError(src, f"{where}.arm", "line の arm は空、branch の arm は空でない文字列です")
+        instance = _text(row["instance"], src, f"{where}.instance", empty=True)
+        if instance:
+            # Lower instances need hierarchical names in the monitors: not yet (spec section 7, U3a).
+            raise InputError(src, f"{where}.instance", "いまは DUT 直下（空文字列）の点だけを扱います")
+        target = Target(target_id, kind, instance, _int(row["line"], src, f"{where}.line", 1),
+                        _int(row["column"], src, f"{where}.column", 1),
+                        _int(row["ordinal"], src, f"{where}.ordinal", 0), arm,
+                        _condition(row["condition"], src, f"{where}.condition"))
+        if target.key in keys_seen:
+            raise InputError(src, where, "同じ点の目標が二度あります")
+        ids.add(target_id)
+        keys_seen.add(target.key)
+        targets.append(target)
+    top, clock = doc["top"], doc["clock"]
+    for name, value in (("top", top), ("clock", clock)):
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", value):
+            raise InputError(src, name, "識別子が必要です")
+    return Table(display, sha256_hex(data), generator, doc["definitions"], top, clock, source_sha256,
+                 tuple(targets))
+
+
+def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_text: str) -> None:
+    """The table must be for this DUT (exit 2 otherwise): its top, clock and source, and free labels."""
+    src = f"対応表 {table.display}"
+    if table.top != formal_top:
+        raise InputError(src, "top", f"{table.top} で、計画の formal.top {formal_top} と違います")
+    if table.clock != clock:
+        raise InputError(src, "clock", f"{table.clock} で、計画の formal.clock {clock} と違います")
+    if table.source_sha256 != dut_sha256:
+        raise InputError(src, "source_sha256", "計画の formal.source と違う DUT の対応表です。生成し直してください")
+    if LABEL_PREFIX in dut_text or DECISION_PREFIX in dut_text:
+        raise InputError(src, None, f"DUT に {LABEL_PREFIX} か {DECISION_PREFIX} で始まる名前があり、"
+                                    "監視のラベルと衝突しえます")
+
+
+def _relative(instance: str, dut: str) -> str | None:
+    if instance == dut:
+        return ""
+    if instance.startswith(dut + "."):
+        return instance[len(dut) + 1:]
+    return None
+
+
+def check_mapping(table: Table, code: tuple[Any, ...], dut: str) -> Check:
+    """Each target against the measured points of the DUT instance ``dut`` (by position, ordinal and arm)."""
+    check = Check()
+    measured: dict[tuple[str, str, int, int, int], Any] = {}
+    arms: dict[tuple[str, int, int], set[int]] = {}
+    for point in code:
+        relative = _relative(point.instance, dut)
+        if relative is None or point.count is None:
+            continue
+        key = (point.kind, relative, point.source[1], point.source[2], point.ordinal)
+        measured[key] = point
+        if point.kind == "branch":
+            arms.setdefault((relative, point.source[1], point.source[2]), set()).add(point.ordinal)
+    lines = {t.position for t in table.targets if t.kind == "line"}
+    for target in table.targets:
+        point = measured.get(target.key)
+        if point is None:
+            check.fail(target, TARGET_NOT_FOUND,
+                       f"対応表の {target.id} が指す {target.kind} の点（行 {target.line}、列 {target.column}、"
+                       f"番号 {target.ordinal}）が測定にありません")
+        elif point.arm != target.arm:
+            check.fail(target, ARM_MISMATCH,
+                       f"対応表の {target.id} は arm {target.arm!r} ですが、測定の点は {point.arm!r} です。"
+                       "番号のずれか、分岐の向きの取り違えです")
+    by_statement: dict[tuple[str, int, int], list[Target]] = {}
+    for target in table.targets:
+        if target.kind == "branch":
+            by_statement.setdefault(target.position, []).append(target)
+    for position, members in by_statement.items():
+        expected = arms.get(position, set())
+        given = {t.ordinal for t in members}
+        problem = None
+        if given != expected:
+            problem = (f"分岐文（行 {position[1]}、列 {position[2]}）の測定の arm は番号 {sorted(expected)} で、"
+                       f"対応表は {sorted(given)} です。すべての向き（暗黙の else を含む）が要ります")
+        elif position not in lines:
+            problem = f"分岐文（行 {position[1]}、列 {position[2]}）自身の line の目標（文を実行する条件）がありません"
+        if problem is not None:
+            for target in members:
+                check.fail(target, DECISION_INCOMPLETE, problem)
+    # One wrong arm makes the whole statement unusable (spec section 7: all targets of the statement).
+    for position, members in by_statement.items():
+        failed = [check.problems[t.id] for t in members if t.id in check.problems]
+        if failed:
+            for target in members:
+                check.fail(target, *failed[0])
+    check.record = {"status": "FAILED" if check.problems else "CHECKED",
+                    "failed": sorted(check.problems)}
+    return check
+
+
+def monitor_source(dut_text: str, table: Table, clock: str) -> tuple[str, int]:
+    """The DUT with a cover property per target, and the line they are on.
+
+    The covers go just before the ``endmodule`` of the table's top, on that
+    line: no earlier or later line moves, so every point keeps its position.
+    """
+    found = re.search(rf"\bmodule\s+{re.escape(table.top)}\b", dut_text)
+    end = re.compile(r"\bendmodule\b").search(dut_text, found.end()) if found else None
+    if end is None:
+        raise InputError(f"対応表 {table.display}", "top", f"DUT に module {table.top} ... endmodule が見つかりません")
+    covers = [f"{t.label}: cover property (@(posedge {clock}) ({t.condition}));" for t in table.targets]
+    covers += [f"{DECISION_PREFIX}{s.id}: cover property (@(posedge {clock}) ({decision_condition(s, arms)}));"
+               for s, arms in table.decisions()]
+    covers = " ".join(covers)
+    line = dut_text.count("\n", 0, end.start()) + 1
+    return dut_text[:end.start()] + covers + " " + dut_text[end.start():], line
+
+
+@dataclass
+class MonitorRun:
+    directory: Path
+    record: dict[str, Any]
+    coverage: dict[str, Any] | None
+
+
+def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_arg: str, monitored: str,
+                 work: Path) -> MonitorRun:
+    """Run the test again with the DUT source replaced by the monitored copy (written to ``work``)."""
+    work.mkdir(parents=True)
+    (work / "dut.sv").write_text(monitored, encoding="utf-8")
+    new_args = []
+    for arg in args:
+        if arg == dut_arg:
+            arg = str(work / "dut.sv")
+        elif arg.startswith("--coverage="):
+            arg = f"--coverage={work / 'coverage.json'}"
+        elif arg.startswith("--result="):
+            arg = f"--result={work / 'result.json'}"
+        new_args.append(arg)
+    display = ["kirimasim", *("<monitors>/dut.sv" if a == str(work / "dut.sv")
+                              else "--coverage=<monitors>/coverage.json" if a.startswith("--coverage=")
+                              else "--result=<monitors>/result.json" if a.startswith("--result=")
+                              else a for a in new_args)]
+    execution = procs.run([str(simulator), *new_args], cwd or work, MONITOR_TIMEOUT_S,
+                          work / "stdout.txt", work / "stderr.txt", display)
+    record: dict[str, Any] = {"execution": execution.record()}
+    coverage = None
+    try:
+        result = load_json_strict((work / "result.json").read_bytes())
+        coverage = load_json_strict((work / "coverage.json").read_bytes())
+    except (OSError, JsonError) as error:
+        record["problem"] = f"監視を加えた実行の結果ファイルかカバレッジを読めません（{error}）"
+        return MonitorRun(work, record, None)
+    if not isinstance(result, dict) or result.get("exit_code") != 0 or (result.get("end") or {}).get("reason") != "finish":
+        record["problem"] = "監視を加えた実行が正常に完走しませんでした"
+    if not isinstance(coverage, dict) or not isinstance(coverage.get("code"), dict):
+        record["problem"] = "監視を加えた実行のカバレッジにコードの点がありません"
+        coverage = None
+    return MonitorRun(work, record, coverage)
+
+
+def _key(row: dict[str, Any]) -> tuple[Any, ...]:
+    source = row.get("source") or [0, 0, 0]
+    return row.get("kind"), row.get("instance"), source[1], source[2], row.get("ordinal"), row.get("arm")
+
+
+def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, run: MonitorRun,
+                 monitor_line: int) -> None:
+    """Each monitor's successes against its point's count, and the DUT's points against the original run."""
+    counts: dict[str, Any] = {"status": "CONSISTENT", "mismatches": [], "changed": []}
+    if run.coverage is None or "problem" in run.record:
+        counts["status"] = "NOT_RUN"
+        counts["message"] = run.record.get("problem", "")
+        for target in table.targets:
+            check.fail(target, TARGET_COUNT_MISMATCH, "監視の回数を確かめられません: " + counts["message"])
+        check.record["counts"] = counts
+        return
+    original = {(p.kind, p.instance, p.source[1], p.source[2], p.ordinal, p.arm): p.count
+                for p in code if p.count is not None}
+    monitored = {}
+    for row in run.coverage["code"].get("points", []):
+        if isinstance(row, dict):
+            monitored[_key(row)] = row.get("count")
+    for key, count in sorted(original.items(), key=repr):
+        if monitored.get(key) != count:
+            counts["changed"].append({"point": list(key), "count": count, "monitored": monitored.get(key)})
+    extra = [k for k in monitored if k not in original
+             and not (k[1] == dut and k[2] == monitor_line)]
+    for key in sorted(extra, key=repr):
+        counts["changed"].append({"point": list(key), "count": None, "monitored": monitored[key]})
+    successes = {}
+    for row in run.coverage.get("directives", []):
+        if isinstance(row, dict) and isinstance(row.get("name"), str):
+            successes[row["name"]] = row.get("successes")
+    for target in table.targets:
+        key = (target.kind, dut + (f".{target.instance}" if target.instance else ""), target.line, target.column,
+               target.ordinal, target.arm)
+        count = original.get(key)
+        got = successes.get(f"{dut}.{target.label}")
+        if count is None or got != count:
+            counts["mismatches"].append({"target": target.id, "count": count, "monitor": got})
+    for statement, arms in table.decisions():
+        got = successes.get(f"{dut}.{DECISION_PREFIX}{statement.id}")
+        if got != 0:
+            counts["decisions"] = counts.get("decisions", []) + [{"statement": statement.id, "monitor": got}]
+            for target in [statement, *arms]:
+                check.fail(target, DECISION_VIOLATED,
+                           f"分岐文 {statement.id} の向きの条件が、試験のどこかで「文を実行するときにちょうど1つ」"
+                           "になりませんでした（網羅か排他が崩れています）")
+    if counts["changed"]:
+        counts["status"] = "CHANGED"
+        for target in table.targets:
+            check.fail(target, MONITOR_CHANGED_DESIGN,
+                       "監視を加えた DUT で、元の点の回数が変わりました。監視が DUT の動作を変えています")
+    elif counts["mismatches"] or counts.get("decisions"):
+        counts["status"] = "MISMATCH"
+        failed_kinds = {t.kind for t in table.targets if t.id in {m["target"] for m in counts["mismatches"]}}
+        for target in table.targets:
+            if target.kind in failed_kinds:
+                # Spec section 7: one wrong count fails the generator for that kind.
+                check.fail(target, TARGET_COUNT_MISMATCH,
+                           f"{target.kind} の目標のどれかで、監視の成立回数と本体の count が違います"
+                           "（生成器を不合格とし、その種類の目標を使いません）")
+    check.record["counts"] = counts
+    check.record["status"] = "FAILED" if check.problems else "CHECKED"
+    check.record["failed"] = sorted(check.problems)
+
+
+def dut_argument(plan: Any, run: Any) -> str:
+    """The recorded source argument of the DUT (``formal.source`` among ``simulation.sources``)."""
+    target = plan.formal_source.path.resolve()
+    for planned, recorded in zip(plan.sources, run.sources):
+        if planned.path.resolve() == target:
+            return recorded
+    raise InputError(plan.display, "formal.source", "simulation.sources に formal.source がありません")
+
+
+def check(table: Table, prep: Any, simulator: Path, work: Path) -> Check:
+    """All checks of the module docstring for the plan's run; the monitor run is left in ``work``."""
+    plan = prep.plan
+    dut_text = prep.dut.data.decode("utf-8")
+    check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
+    code = prep.coverage.code or ()
+    result = check_mapping(table, code, plan.instance)
+    monitored, line = monitor_source(dut_text, table, plan.clock)
+    run = run_monitors(simulator, prep.run.args, prep.run.directory, dut_argument(plan, prep.run), monitored, work)
+    result.record["monitor"] = dict(run.record, line=line)
+    check_counts(table, result, code, plan.instance, run, line)
+    return result
+
+
+def temporary_directory() -> Path:
+    return Path(tempfile.mkdtemp(prefix="kirimasim-unr-targets-"))
+
+
+def remove(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)

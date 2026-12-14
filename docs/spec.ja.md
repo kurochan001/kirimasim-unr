@@ -339,6 +339,19 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 - **回数の一致**　乱数刺激を含む複数の実行で、各監視条件の成立回数と本体の `count` を測定点ごとに比較します。1点でも違えばその種類の生成器は不合格とし、その種類から候補を出しません。
 - **目標の取り違えの検出**　真側と偽側を入れ替えても網羅・排他は成立します。対応表とは独立に、分岐の向きごとの実行回数が異なる入力を使い、各点の `arm` と実測回数を照合します。
 
+**対応表の形式と検査（2026年12月14日、`kirimasim_unr/targets.py`）**　対応表は `schema=kirimasim-unr.targets/1` で、欄は `generator`（`name`、`version`）、`definitions`（`code-1` か `code-2`）、`top`、`clock`、DUT のソースの `source_sha256`、`targets` だけです。目標は `id`（識別子）、`kind`（`line` か `branch`）、`instance`（DUT からの相対。当面は DUT 直下の空文字列だけ）、`line`、`column`、`ordinal`、`arm`、`condition`（クロックの立ち上がりでサンプルした値の式）を持ちます。分岐文には、すべての向き（暗黙の else を含む）と、文そのものの `line` の目標（文を実行する条件）を置きます。形の誤りと、`top`・`clock`・`source_sha256` が計画と違う対応表は入力不備（終了2）です。点ごとの検査は次のとおりで、通らない目標の点は `MAPPING_ERROR` にします。
+
+| 検査 | 理由 | 範囲 |
+|---|---|---|
+| 目標が指す点が、DUT のインスタンスの計測された点にない | `TARGET_NOT_FOUND` | その目標 |
+| 点はあるが `arm` が違う（番号のずれ、向きの取り違え） | `ARM_MISMATCH` | その分岐文の全目標 |
+| 分岐文の向きが測定とそろわない、文の `line` の目標がない | `DECISION_INCOMPLETE` | その分岐文の全目標 |
+| 監視を加えた再実行で、目標の cover の成功数が点の `count` と違う | `TARGET_COUNT_MISMATCH` | その種類の全目標 |
+| 再実行で、分岐文の「実行するときちょうど1つの向き」の監視 `unr_x_<文の目標>` が成り立った | `DECISION_VIOLATED` | その分岐文の全目標 |
+| 再実行で、DUT の元の点の回数が変わった、または再実行できない | `MONITOR_CHANGED_DESIGN`、`TARGET_COUNT_MISMATCH` | 全目標 |
+
+監視は、DUT の写しの `formal.top` の `endmodule` の直前に、同じ行に並べて書きます（ラベルは `unr_t_<目標>` と `unr_x_<文の目標>`。DUT にこの名前があれば入力不備）。他の行は動かないので、元の点の位置は変わりません。再実行は元の実行の引数で、DUT のソースだけを写しに替えます。シミュレーションで通った状態しか見ないので、試験が訪れない状態でだけ狭い目標（[基準回路](example-u3/README.md)の `targets-narrow.json`）は見つかりません。そのため U3b・U3c では、`unr_x_` の監視も検証器で探し、証明にかけます。`analyze` はまだ対応表を読みません。
+
 ### U3b　元の測定点での再生
 
 第5節の構造検査と状態の照合を行い、生成した監視条件を含まない元の DUT に `--code-coverage` を付けて再生します。テストベンチが変わるため、基準実行と再生で DUT の階層名を対応付け、DUT 内の相対階層、位置、種類、`ordinal`、`arm` を照合します。対応が一意に決まらなければ `MAPPING_ERROR` です。
@@ -366,6 +379,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | 第7節の U3a に、対応表の形式（`kirimasim-unr.targets/1`）と検査（`TARGET_NOT_FOUND`、`ARM_MISMATCH`、`DECISION_INCOMPLETE`、`TARGET_COUNT_MISMATCH`、`DECISION_VIOLATED`、`MONITOR_CHANGED_DESIGN`）を追記。`analyze` の判定はまだ変えない |
 | 0.2 追記 | 2026年12月14日 | U1d を実装。CLI-01 に `--regress-out`、OUT-01 の `formal.json` に状態の対応、トレースの場所、道具の版を追記。回帰側の形式は M8 の PR #2（d9702782、未マージ）で確かめた |
 | 0.2 追記 | 2026年12月14日 | 第2節と第7節で U3a〜U3c、U4a〜U4c の計画と完了条件を具体化。現行の CLI・入出力・判定は変更なし |
 | 0.2 追記 | 2026年12月14日 | PR-02 に、`reset` の仮定があるときも、初期値のない状態が基準再実行でリセットが効いた後のクロックに X・Z なら（確かめられない場合も）`UNINITIALIZED_STATE` とする規則（`states_after_reset`）を追記。PR-01 の6の `leans_on` は、本体の実行が到達不能とした点だけに付け、決着しなかった実行を `undecided` に分ける |

@@ -1,6 +1,6 @@
 # UNR とは何か：はじめての人向けの解説
 
-2026年12月13日 · [用語集](glossary.ja.md) · [FAQ](faq.ja.md) · [要求・動作仕様](spec.ja.md) · [FSM の再現手順](example/README.md)
+2026年12月14日 · [用語集](glossary.ja.md) · [FAQ](faq.ja.md) · [要求・動作仕様](spec.ja.md) · [FSM の再現手順](example/README.md)
 
 この文書は、kirimasim-unr（以下 UNR。unreachability、到達不能性の略）が何のためのツールで、何をして何をしないのかを、カバレッジや形式検証にまだ詳しくない人向けに説明します。厳密な規則は[要求・動作仕様](spec.ja.md)に書いてあり、この文書と食い違うときは仕様が正です。分からない言葉は[用語集](glossary.ja.md)を引いてください。
 
@@ -65,6 +65,32 @@ UNR は未達の点ごとに、次の3つのどれかを根拠と一緒に返し
 たとえば、`cp_10` は `+idle` のシミュレーションでは未達（`MISS`）です。深さ2（サンプル0と1）までの探索では到達例が見つからず、未決着（`INCONCLUSIVE`）です。深さ3まで広げると、サンプル2で状態 `10` に届く入力列が見つかります。これを再生して到達を確かめると、判定は `REACHABLE` になります。
 
 未決着の点を到達不能（`UNREACHABLE`）とみなさないことが、UNR のいちばん大事な約束です。未決着の点はカバレッジの分母に残します。
+
+## Covered / Uncovered / UNR / undetermined との対応
+
+カバレッジのツールや解説では、点を **Covered / Uncovered / UNR（Unreachable）/ undetermined** の4つに分けることがよくあります（たとえば[ロジック検証でのカバレッジ駆動開発(CDD)](https://qiita.com/sukimaengineer/items/eb84a78683a8d1605ed5)）。同じ分け方では、人が集計から外した点（Excluded・Ignored）と、最初から測っていない点（Disabled）を、さらに別に扱います。呼び名や細かい扱いはツールによって違います。
+
+この分け方を UNR の判定に当てはめると、次のようになります。
+
+![Covered / Uncovered / UNR / undetermined と UNR の判定。kirimasim のシミュレーションで1回以上通った点は既達（HIT）で Covered です。一度も通っていない未達（MISS）の点は、analyze が到達例を探して元の設計で再生し、証明書を別の検査器で確かめて分けます。再生できた点は REACHABLE で Uncovered、証明書を確かめた点は UNREACHABLE で UNR（Unreachable）、どちらでもない点は INCONCLUSIVE などで undetermined です。この4つの点はどれもカバレッジの分母に残ります。UNREACHABLE の点は人がレビューし、仕様でも起きないはずなら理由・根拠・承認者と一緒に kirimasim-regress の計画に書いて除外し（Excluded、分母から外れるのはこれだけ）、起きるはずなら RTL の不具合として直します。測っていない点（Disabled）は MAPPING_ERROR（NOT_FOUND）か UNSUPPORTED（UNMEASURED）です。](diagrams/coverage-states.ja.svg)
+
+| 一般的な分け方 | 意味 | UNR での扱い |
+|---|---|---|
+| Covered | テストで実際に通った | `scan` の `HIT`（既達）です。`analyze` は探さず、`NOT_RUN`（`ALREADY_HIT`）にします |
+| Uncovered | 到達できるが、テストでは通っていない | 未達（`MISS`）のうち、到達例を元の DUT で再生できた `REACHABLE` の点です。到達例が、テストを足すための材料になります |
+| UNR（Unreachable） | 回路の作りから、どの入力列でも通らない | `UNREACHABLE` です。独立の検査器で確かめた証明書があるときだけ出します（行・分岐・トグルの点は、証明した目標と測定点の対応も確かめます）。レビュー候補として人に渡すだけで、集計からは外しません |
+| undetermined | 上の3つのどれとも決められない | `INCONCLUSIVE` です（深さまでに見つからない、時間切れ、証明書を検査できない、目標と測定点の対応を確かめられない、など）。`NOT_RUN`（`NO_ATTEMPT`）、`UNSUPPORTED`、`MAPPING_ERROR`、`ERROR`、`DISAGREEMENT`、`INCONSISTENT` も、到達できるかを決めていないので、この分け方ではここに入ります。どれも理由が付くので、理由から次の手（深さや時間制限を上げる、仮定や対応表を見直す、計測の設定を直す）を選びます |
+| Excluded・Ignored | 人が「不要」と判断して集計から外した | UNR は除外をしません。人がレビュー候補を確かめ、除外するなら kirimasim-regress の計画に理由・根拠・承認者と一緒に書きます。候補の `exclude_draft` はその下書きです |
+| Disabled | 最初から測っていない | kirimasim の `--code-coverage` で選ばなかった種類の点はカバレッジにないので、照合できず `MAPPING_ERROR`（`NOT_FOUND`）です。本体が数えない点（`unmeasured`。宣言の初期化など）は `UNSUPPORTED`（`UNMEASURED`）で、本体が書いた理由を残します |
+
+一般的な使い方と比べると、UNR には次の違いがあります。
+
+- **シミュレーションだけでは Uncovered と決めません。** シミュレーションのレポートでいう Uncovered は、ふつうは「通っていない」ことしか表さず、到達できるかはまだ分かっていません。UNR はこれを未達（`MISS`）と呼びます。そのうえで `analyze` が、到達例を再生できた点（`REACHABLE`）、証明を確かめた点（`UNREACHABLE`）、未決着の点に分けます。到達できるかを確かめていない未達は、この表では undetermined の側です。
+- **UNR（Unreachable）も、すぐには除外しません。** 到達不能を自動で判定するツールでも、誤判定のおそれがあるので設計者と確かめる、とされます。UNR は、証明書を別の検査器で確かめます。そのうえで、2値の証明が X・Z の動作を取りこぼすおそれや、仮定が強すぎないかも調べ、それでも人のレビューに回します。到達不能が正しくても、仕様では届くはずの点なら RTL の不具合です。
+- **undetermined を他の状態に寄せません。** undetermined を0にすることは検証の目標の1つです。ただし UNR は、決められない点を Uncovered や UNR（Unreachable）に寄せて0にすることはしません。理由を付けたまま残します。
+- **分母を変えません。** Covered・Uncovered・UNR（Unreachable）・undetermined の点は、どれもカバレッジの分母に残ります。分母から外れるのは、人が除外した Excluded の点だけです。
+
+なお、この分け方の「UNR」は点の状態（到達不能）の名前です。このリポジトリの名前の UNR（unreachability）は、未達の点を調べて分ける解析のことです。到達不能（`UNREACHABLE`）は、その解析が出す答えの1つです。
 
 ## 全体の流れ
 

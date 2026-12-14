@@ -1,6 +1,6 @@
 # kirimasim-unr 用語集
 
-2026年12月13日 · [UNR とは何か](what-is-unr.ja.md) · [FAQ](faq.ja.md) · [Z3 の解説](z3.ja.md) · [要求・動作仕様](spec.ja.md)
+2026年12月14日 · [UNR とは何か](what-is-unr.ja.md) · [FAQ](faq.ja.md) · [Z3 の解説](z3.ja.md) · [要求・動作仕様](spec.ja.md)
 
 UNR の文書に出てくる言葉を、はじめての人向けに短く説明します。厳密な定義は[要求・動作仕様](spec.ja.md)にあり、この用語集と食い違うときは仕様が正です。例は、このリポジトリの例題（[fsm.sv](example/fsm.sv)、[tb.sv](example/tb.sv)、[plan.json](example/plan.json)）から取っています。
 
@@ -38,6 +38,8 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | 空虚な成功（`vacuous`） | 含意 `a \|-> b` の前件 `a` が成り立たず、後件を確かめないまま終わった評価の回数です。kirimasim は `successes` とは別に数えます。UNR は2つを足しも引きもせず、空虚な成功しかない点には警告を付けます |
 | 既達・未達 | 一度でも成り立った点が既達、一度も成り立たなかった点が未達です |
 | 到達可能・到達不能 | ある入力列でその点が成り立つなら到達可能、どの入力列でも成り立たないなら到達不能です。未達でも到達可能な点はたくさんあります |
+| Covered・Uncovered・UNR・undetermined | カバレッジのツールや解説でよく使う、点の4つの状態です。テストで通った点（Covered）、到達できるがテストでは通っていない点（Uncovered）、どの入力列でも通らない点（UNR、Unreachable）、どれとも決められない点（undetermined）に分けます。UNR の判定では、順に `HIT`、`REACHABLE`、`UNREACHABLE`、`INCONCLUSIVE` などに当たります（[UNR とは何か](what-is-unr.ja.md#covered--uncovered--unr--undetermined-との対応)）。この分け方の UNR は点の状態の名前で、このリポジトリの名前（unreachability の解析）とは使い方が違います |
+| Excluded・Ignored、Disabled | 上の4つとは別に扱う状態です。Excluded（Ignored）は人が「不要」と判断して集計から外した点で、このシリーズでは下の「カバレッジの除外」に当たります。Disabled は、測る種類として選ばなかったなどの理由で、最初から測っていない点です |
 | カバレッジの除外 | 到達不能などの理由で、ある点をカバレッジの集計から外すことです。理由・根拠・承認者を記録します。このシリーズでは kirimasim-regress の計画の `[[coverage.exclude]]` に人が書きます |
 | 分母 | カバレッジ率を計算するときの点の総数です。除外した点は分母から外れます。UNR は根拠の足りない点を分母から落としません |
 

@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 900" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">Covered / Uncovered / UNR / undetermined と UNR の判定</title>
+  <desc id="description">kirimasim のシミュレーションで、点ごとに回数を数えます。1回以上通った点は既達（HIT）で、Covered です。UNR は探索しません（判定は NOT_RUN、理由 ALREADY_HIT）。一度も通っていない点は未達（MISS）で、到達できるかはまだ分かりません。未達の点は、UNR の analyze が到達例を探して元の設計で再生し、証明書を別の検査器で確かめて分けます。再生できた点は REACHABLE で、Uncovered（到達できるが通っていない）です。到達例をテストに足します。証明書を確かめた点は UNREACHABLE で、UNR（Unreachable、どの入力列でも通らない）です。候補として人に渡します。どちらでもない点は INCONCLUSIVE などで、undetermined（どれとも決められない）です。UNSUPPORTED や ERROR などもここに入り、理由を見て次の手を選びます。この4つの点は、どれもカバレッジの分母に残ります。UNREACHABLE の点は人がレビューし、仕様でも起きないはずなら、理由・根拠・承認者と一緒に kirimasim-regress の計画に書いて除外します（Excluded）。分母から外れるのはこの点だけです。仕様では起きるはずなら RTL の不具合で、設計者に報告して直します。別に、測っていない点（Disabled）があります。測る種類に選ばなかった点は MAPPING_ERROR（NOT_FOUND）、本体が数えない点は UNSUPPORTED（UNMEASURED）です。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+  </style>
+  <rect x="1" y="1" width="978" height="898" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">Covered / Uncovered / UNR / undetermined と UNR の判定</text>
+  <text x="36" y="76" class="note">kirimasim の測定と UNR の解析で、点を4つに分けます。分母から外れるのは、人が除外した点だけです。</text>
+
+  <rect x="330" y="100" width="320" height="66" rx="12" class="sim"/>
+  <text x="490" y="128.45" class="label" text-anchor="middle">kirimasim でシミュレーション</text>
+  <text x="490" y="149.9" class="detail" text-anchor="middle">テストベンチを動かし、点ごとに回数を数える</text>
+  <path d="M 490 166 V 190 H 145 V 212" class="link"/>
+  <path d="M 490 166 V 190 H 605 V 212" class="link"/>
+
+  <rect x="40" y="214" width="210" height="60" rx="12" class="ok"/>
+  <text x="145" y="239" class="q" text-anchor="middle">既達（<tspan class="code">HIT</tspan>）</text>
+  <text x="145" y="260" class="detail" text-anchor="middle">1回以上通った</text>
+  <rect x="270" y="214" width="670" height="60" rx="12" class="miss"/>
+  <text x="605" y="239" class="q" text-anchor="middle">未達（<tspan class="code">MISS</tspan>）</text>
+  <text x="605" y="260" class="detail" text-anchor="middle">テストでは通っていない。到達できるかはまだ分からない</text>
+
+  <path d="M 605 274 V 316" class="link"/>
+  <rect x="270" y="318" width="670" height="72" rx="12" class="unr"/>
+  <text x="605" y="349.45" class="label" text-anchor="middle"><tspan class="code">analyze</tspan> で調べる（UNR）</text>
+  <text x="605" y="370.9" class="detail" text-anchor="middle">到達例を探して元の設計で再生し、証明書を別の検査器で確かめる</text>
+
+  <rect x="28" y="420" width="924" height="202" rx="16" class="scope"/>
+  <text x="44" y="610" class="region">カバレッジの分母：この4つの点はどれも分母に残る</text>
+
+  <path d="M 145 274 V 448" class="link"/>
+  <text x="153" y="438" class="small">探索しない</text>
+  <path d="M 605 390 V 408 H 375 V 448" class="link"/>
+  <path d="M 605 408 V 448" class="link"/>
+  <path d="M 605 408 H 835 V 448" class="link"/>
+  <text x="383" y="438" class="small">再生できた</text>
+  <text x="613" y="438" class="small">証明書を確かめた</text>
+  <text x="843" y="438" class="small">どちらでもない</text>
+
+  <rect x="40" y="450" width="210" height="140" rx="12" class="ok"/>
+  <text x="145" y="478" class="label" text-anchor="middle">Covered</text>
+  <text x="145" y="500" class="detail" text-anchor="middle">テストで通った</text>
+  <text x="145" y="530" class="badge code" text-anchor="middle">HIT</text>
+  <text x="145" y="556" class="small" text-anchor="middle">そのまま（探索しない）</text>
+  <text x="145" y="575" class="small code" text-anchor="middle">NOT_RUN（ALREADY_HIT）</text>
+
+  <rect x="270" y="450" width="210" height="140" rx="12" class="miss"/>
+  <text x="375" y="478" class="label" text-anchor="middle">Uncovered</text>
+  <text x="375" y="500" class="detail" text-anchor="middle">到達できるが通っていない</text>
+  <text x="375" y="530" class="badge code" text-anchor="middle">REACHABLE</text>
+  <text x="375" y="556" class="small" text-anchor="middle">到達例をテストに足す</text>
+  <text x="375" y="575" class="small" text-anchor="middle">元の設計で再生を確認済み</text>
+
+  <rect x="500" y="450" width="210" height="140" rx="12" class="review"/>
+  <text x="605" y="478" class="label" text-anchor="middle">UNR（Unreachable）</text>
+  <text x="605" y="500" class="detail" text-anchor="middle">どの入力列でも通らない</text>
+  <text x="605" y="530" class="badge code" text-anchor="middle">UNREACHABLE</text>
+  <text x="605" y="556" class="small" text-anchor="middle">独立に検査した証明書あり</text>
+  <text x="605" y="575" class="small" text-anchor="middle">候補として人に渡す</text>
+
+  <rect x="730" y="450" width="210" height="140" rx="12" class="undecided"/>
+  <text x="835" y="478" class="label" text-anchor="middle">undetermined</text>
+  <text x="835" y="500" class="detail" text-anchor="middle">どれとも決められない</text>
+  <text x="835" y="530" class="badge" text-anchor="middle"><tspan class="code">INCONCLUSIVE</tspan> など</text>
+  <text x="835" y="556" class="small" text-anchor="middle">理由を見て次の手を選ぶ</text>
+  <text x="835" y="575" class="small" text-anchor="middle"><tspan class="code">UNSUPPORTED</tspan>、<tspan class="code">ERROR</tspan> なども</text>
+
+  <path d="M 605 590 V 666" class="link"/>
+  <text x="613" y="648" class="small">人のレビューへ</text>
+  <rect x="445" y="668" width="320" height="66" rx="12" class="plain"/>
+  <text x="605" y="696.45" class="label" text-anchor="middle">人がレビューする（UNR はしない）</text>
+  <text x="605" y="717.9" class="detail" text-anchor="middle">仕様でも本当に起きないはずかを確かめる</text>
+
+  <path d="M 605 734 V 756 H 475 V 786" class="link"/>
+  <path d="M 605 734 V 756 H 735 V 786" class="link"/>
+  <text x="467" y="776" class="small" text-anchor="end">起きないはず</text>
+  <text x="743" y="776" class="small">起きるはず</text>
+
+  <rect x="345" y="788" width="260" height="86" rx="12" class="box"/>
+  <text x="475" y="815" class="label" text-anchor="middle">Excluded（分母から外す）</text>
+  <text x="475" y="838" class="detail" text-anchor="middle">理由・根拠・承認者と一緒に</text>
+  <text x="475" y="859" class="small" text-anchor="middle">kirimasim-regress の計画に書く</text>
+
+  <rect x="625" y="788" width="240" height="86" rx="12" class="error"/>
+  <text x="745" y="815" class="label" text-anchor="middle">RTL の不具合</text>
+  <text x="745" y="838" class="detail" text-anchor="middle">設計者に報告して直す</text>
+  <text x="745" y="859" class="small" text-anchor="middle">直した後に測り直す</text>
+
+  <rect x="40" y="668" width="280" height="130" rx="12" class="plain planned"/>
+  <text x="180" y="694" class="label" text-anchor="middle">Disabled（測っていない点）</text>
+  <text x="180" y="718" class="detail" text-anchor="middle">測る種類に選ばなかった点</text>
+  <text x="180" y="738" class="small code" text-anchor="middle">MAPPING_ERROR（NOT_FOUND）</text>
+  <text x="180" y="764" class="detail" text-anchor="middle">本体が数えない点</text>
+  <text x="180" y="784" class="small code" text-anchor="middle">UNSUPPORTED（UNMEASURED）</text>
+</svg>

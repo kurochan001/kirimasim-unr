@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 920" role="img" aria-labelledby="title description" xml:lang="en">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">Covered / Uncovered / UNR / undetermined and UNR's verdicts</title>
+  <desc id="description">kirimasim simulates the design and counts each point. A point passed at least once is a hit (HIT) and is Covered; UNR does not search it (verdict NOT_RUN, reason ALREADY_HIT). A point never passed is a miss (MISS), and whether it is reachable is still unknown. UNR's analyze sorts missed points: it searches for witnesses, replays them on the original design, and checks proof certificates with separate checkers. A point whose witness replays is REACHABLE: Uncovered, reachable but not yet passed; add the witness to the tests. A point with a checked certificate is UNREACHABLE: UNR (Unreachable), no input sequence passes it; it becomes a candidate for review. A point that is neither is INCONCLUSIVE or similar: undetermined, none of the above yet; UNSUPPORTED, ERROR and others also belong here, and the reason points to the next step. All four kinds of points stay in the coverage denominator. People review UNREACHABLE points: if the specification rules the point out too, they exclude it by writing the reason, evidence and approver in the kirimasim-regress plan (Excluded); only such points leave the denominator. If the specification needs the point, it is an RTL bug to report and fix. Separately, points that are never measured (Disabled) are MAPPING_ERROR (NOT_FOUND) when their kind was not selected, and UNSUPPORTED (UNMEASURED) when kirimasim does not count them.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+  </style>
+  <rect x="1" y="1" width="978" height="918" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">Covered / Uncovered / UNR / undetermined and UNR's verdicts</text>
+  <text x="36" y="76" class="note">Simulation and UNR's analysis sort points four ways. Only points a person excludes leave the denominator.</text>
+
+  <rect x="330" y="100" width="320" height="66" rx="12" class="sim"/>
+  <text x="490" y="128.45" class="label" text-anchor="middle">Simulate with kirimasim</text>
+  <text x="490" y="149.9" class="detail" text-anchor="middle">Run the testbench and count each point</text>
+  <path d="M 490 166 V 190 H 145 V 212" class="link"/>
+  <path d="M 490 166 V 190 H 605 V 212" class="link"/>
+
+  <rect x="40" y="214" width="210" height="60" rx="12" class="ok"/>
+  <text x="145" y="239" class="q" text-anchor="middle">Hit (<tspan class="code">HIT</tspan>)</text>
+  <text x="145" y="260" class="detail" text-anchor="middle">Passed at least once</text>
+  <rect x="270" y="214" width="670" height="60" rx="12" class="miss"/>
+  <text x="605" y="239" class="q" text-anchor="middle">Missed (<tspan class="code">MISS</tspan>)</text>
+  <text x="605" y="260" class="detail" text-anchor="middle">Never passed in the tests; whether it is reachable is still unknown</text>
+
+  <path d="M 605 274 V 316" class="link"/>
+  <rect x="270" y="318" width="670" height="72" rx="12" class="unr"/>
+  <text x="605" y="349.45" class="label" text-anchor="middle">Examine with <tspan class="code">analyze</tspan> (UNR)</text>
+  <text x="605" y="370.9" class="detail" text-anchor="middle">Replay witnesses on the original design; check certificates with separate checkers</text>
+
+  <rect x="28" y="420" width="924" height="202" rx="16" class="scope"/>
+  <text x="44" y="610" class="region">Coverage denominator: all four kinds of points stay in it</text>
+
+  <path d="M 145 274 V 448" class="link"/>
+  <text x="153" y="438" class="small">not searched</text>
+  <path d="M 605 390 V 408 H 375 V 448" class="link"/>
+  <path d="M 605 408 V 448" class="link"/>
+  <path d="M 605 408 H 835 V 448" class="link"/>
+  <text x="383" y="438" class="small">replayed</text>
+  <text x="613" y="438" class="small">certificate checked</text>
+  <text x="843" y="438" class="small">neither</text>
+
+  <rect x="40" y="450" width="210" height="140" rx="12" class="ok"/>
+  <text x="145" y="478" class="label" text-anchor="middle">Covered</text>
+  <text x="145" y="500" class="detail" text-anchor="middle">Passed in the tests</text>
+  <text x="145" y="530" class="badge code" text-anchor="middle">HIT</text>
+  <text x="145" y="556" class="small" text-anchor="middle">Not searched any further</text>
+  <text x="145" y="575" class="small code" text-anchor="middle">NOT_RUN (ALREADY_HIT)</text>
+
+  <rect x="270" y="450" width="210" height="140" rx="12" class="miss"/>
+  <text x="375" y="478" class="label" text-anchor="middle">Uncovered</text>
+  <text x="375" y="500" class="detail" text-anchor="middle">Reachable, not yet passed</text>
+  <text x="375" y="530" class="badge code" text-anchor="middle">REACHABLE</text>
+  <text x="375" y="556" class="small" text-anchor="middle">Add the witness to the tests</text>
+  <text x="375" y="575" class="small" text-anchor="middle">Confirmed by replay</text>
+
+  <rect x="500" y="450" width="210" height="140" rx="12" class="review"/>
+  <text x="605" y="478" class="label" text-anchor="middle">UNR (Unreachable)</text>
+  <text x="605" y="500" class="detail" text-anchor="middle">No input sequence passes</text>
+  <text x="605" y="530" class="badge code" text-anchor="middle">UNREACHABLE</text>
+  <text x="605" y="556" class="small" text-anchor="middle">Independently checked proof</text>
+  <text x="605" y="575" class="small" text-anchor="middle">A candidate for review</text>
+
+  <rect x="730" y="450" width="210" height="140" rx="12" class="undecided"/>
+  <text x="835" y="478" class="label" text-anchor="middle">undetermined</text>
+  <text x="835" y="500" class="detail" text-anchor="middle">None of the above yet</text>
+  <text x="835" y="530" class="badge" text-anchor="middle"><tspan class="code">INCONCLUSIVE</tspan> etc.</text>
+  <text x="835" y="556" class="small" text-anchor="middle">Pick the next step by reason</text>
+  <text x="835" y="575" class="small" text-anchor="middle">Also <tspan class="code">UNSUPPORTED</tspan>, <tspan class="code">ERROR</tspan></text>
+
+  <path d="M 605 590 V 666" class="link"/>
+  <text x="613" y="648" class="small">to human review</text>
+  <rect x="445" y="668" width="320" height="66" rx="12" class="plain"/>
+  <text x="605" y="696.45" class="label" text-anchor="middle">People review it (UNR does not)</text>
+  <text x="605" y="717.9" class="detail" text-anchor="middle">Does the specification rule it out too?</text>
+
+  <path d="M 605 734 V 756 H 460 V 786" class="link"/>
+  <path d="M 605 734 V 756 H 745 V 786" class="link"/>
+  <text x="452" y="776" class="small" text-anchor="end">rules it out</text>
+  <text x="753" y="776" class="small">needs it</text>
+
+  <rect x="315" y="788" width="290" height="104" rx="12" class="box"/>
+  <text x="460" y="815" class="label" text-anchor="middle">Excluded</text>
+  <text x="460" y="838" class="detail" text-anchor="middle">Leaves the denominator</text>
+  <text x="460" y="859" class="small" text-anchor="middle">Reason, evidence and approver go</text>
+  <text x="460" y="877" class="small" text-anchor="middle">in the kirimasim-regress plan</text>
+
+  <rect x="625" y="788" width="240" height="86" rx="12" class="error"/>
+  <text x="745" y="815" class="label" text-anchor="middle">RTL bug</text>
+  <text x="745" y="838" class="detail" text-anchor="middle">Report it to the designers</text>
+  <text x="745" y="859" class="small" text-anchor="middle">Fix it, then measure again</text>
+
+  <rect x="40" y="668" width="260" height="130" rx="12" class="plain planned"/>
+  <text x="170" y="694" class="label" text-anchor="middle">Disabled (not measured)</text>
+  <text x="170" y="718" class="detail" text-anchor="middle">A kind not selected</text>
+  <text x="170" y="738" class="small code" text-anchor="middle">MAPPING_ERROR (NOT_FOUND)</text>
+  <text x="170" y="764" class="detail" text-anchor="middle">Not counted by kirimasim</text>
+  <text x="170" y="784" class="small code" text-anchor="middle">UNSUPPORTED (UNMEASURED)</text>
+</svg>

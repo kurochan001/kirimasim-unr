@@ -167,13 +167,37 @@ This example proves that `cp_11`, the named cover for state `11`, is unreachable
 
 The [`local-coverage-unreachable` example in lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) does the same classification with SBY and Verilator. UNR follows its classification vocabulary and uses its circuit as the second example. Approved exclusions are applied by [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress).
 
+### Covered / Uncovered / UNR / undetermined
+
+Coverage tools and guides often sort points into four states: **Covered**, **Uncovered**, **UNR (Unreachable)** and **undetermined**. Points that a person takes out of the totals (**Excluded** or **Ignored**) and points that are never measured (**Disabled**) are kept apart (see, for example, [this article, in Japanese](https://qiita.com/sukimaengineer/items/eb84a78683a8d1605ed5)). The names and the details differ from tool to tool. In UNR's terms:
+
+![Covered / Uncovered / UNR / undetermined and UNR's verdicts. A point that kirimasim's simulation passed at least once is a hit (HIT) and is Covered. UNR's analyze sorts the missed points (MISS): a point whose witness replays on the original design is REACHABLE (Uncovered), a point with an independently checked certificate is UNREACHABLE (UNR, Unreachable), and a point that is neither is INCONCLUSIVE or similar (undetermined). All four stay in the coverage denominator. People review UNREACHABLE points: if the specification rules the point out too, they exclude it with the reason, evidence and approver in the kirimasim-regress plan (Excluded, the only points that leave the denominator); otherwise it is an RTL bug to fix. Points never measured (Disabled) are MAPPING_ERROR (NOT_FOUND) or UNSUPPORTED (UNMEASURED).](docs/diagrams/coverage-states.svg)
+
+| Common state | Meaning | In UNR |
+| --- | --- | --- |
+| Covered | Passed in the tests | `HIT` in `scan`. `analyze` does not search it (`NOT_RUN`, `ALREADY_HIT`). |
+| Uncovered | Reachable, but not passed in the tests | A missed point (`MISS`) whose witness replays on the original DUT: `REACHABLE`. The witness is material for a new test. |
+| UNR (Unreachable) | No input sequence passes it | `UNREACHABLE`, only with a certificate checked by independent checkers (for line, branch and toggle points, also with the proven target tied to the measured point). It is handed to people as a review candidate; UNR does not take it out of the totals. |
+| undetermined | Not yet any of the above | `INCONCLUSIVE` (nothing found within the depth, a timeout, a certificate that could not be checked, a target not tied to its point, and so on). `NOT_RUN` (`NO_ATTEMPT`), `UNSUPPORTED`, `MAPPING_ERROR`, `ERROR`, `DISAGREEMENT` and `INCONSISTENT` also fall here, since they decide nothing about reachability. Each comes with a reason that points to the next step: a deeper search, a longer time limit, other assumptions, a corrected target table or measurement settings. |
+| Excluded / Ignored | Taken out of the totals by a person | UNR never excludes. A person reviews the candidate and, to exclude it, writes the reason, the evidence and the approver in the kirimasim-regress plan. The candidate's `exclude_draft` is the draft. |
+| Disabled | Never measured | Points of a kind not selected with kirimasim's `--code-coverage` are missing from the coverage, so they cannot be matched: `MAPPING_ERROR` (`NOT_FOUND`). Points that kirimasim does not count (`unmeasured`, such as declaration initializers) are `UNSUPPORTED` (`UNMEASURED`), with kirimasim's reason. |
+
+UNR differs from common use in four ways:
+
+- **A simulation alone never makes a point Uncovered.** In a simulation report, "uncovered" usually says only that the point was not passed. UNR calls that a miss (`MISS`). A miss stays on the undetermined side until a replayed witness shows that it is reachable or a checked proof shows that it is not.
+- **UNR (Unreachable) is not excluded right away.** Tools that decide unreachability automatically also ask the designers to confirm it, since the tool can be wrong. UNR checks the certificate with separate checkers and looks for four-valued behaviour the two-valued proof may miss and for assumptions that are too strong, and still leaves the decision to people. Even a correct proof can reveal an RTL bug, if the specification says the point should happen.
+- **undetermined points are not moved into another state to bring their count to zero.** They keep their reasons.
+- **The denominator does not change.** Covered, Uncovered, UNR (Unreachable) and undetermined points all stay in the coverage denominator. Only points that a person excludes leave it.
+
+In this classification, "UNR" names a state of a point. The name of this repository, UNR (unreachability), is the analysis that sorts the missed points; `UNREACHABLE` is one of its answers. The [beginner's explainer (Japanese)](docs/what-is-unr.ja.md#covered--uncovered--unr--undetermined-との対応) has the same table.
+
 ## Documents
 
 The design documents are in Japanese for now.
 
 | Document | Contents |
 | --- | --- |
-| [What UNR is, for beginners](docs/what-is-unr.ja.md) | Why points are missed, the three answers UNR gives, the overall flow, what UNR does not do, what works today |
+| [What UNR is, for beginners](docs/what-is-unr.ja.md) | Why points are missed, the three answers UNR gives, how they map to Covered / Uncovered / UNR / undetermined, the overall flow, what UNR does not do, what works today |
 | [Glossary](docs/glossary.ja.md) | Terms of coverage, formal verification, UNR's inputs and outputs, scan classes, verdicts, exit codes and related tools |
 | [FAQ](docs/faq.ja.md) | How verdicts are decided, how to read scan's exit codes and warnings, exclusions and day-to-day use |
 | [Z3 explained](docs/z3.ja.md) | The answers of the SMT solver Z3 (`sat`, `unsat`, `unknown`), where the series uses it, how it serves bounded checks and proofs, and why UNR does not take its answers as given |

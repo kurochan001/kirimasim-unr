@@ -122,6 +122,13 @@ class ExpectedValues(U3aCase):
             self.assertEqual([p["scan"] for p in points], classes, mode)
 
 
+def _unknown_parent_last(document: dict) -> None:
+    rows = document["targets"]
+    row = next(r for r in rows if r["id"] == "if_10")
+    rows.remove(row)
+    rows.append(dict(row, parent="nope"))
+
+
 class TableForm(U3aCase):
     def load_changed(self, change: Any) -> None:
         document = json.loads((EXAMPLE / "targets.json").read_text(encoding="utf-8"))
@@ -154,6 +161,9 @@ class TableForm(U3aCase):
             "line as parent": (lambda d: d["targets"][3].update(parent="if_en"), "branch の目標ではありません"),
             "cycle": (lambda d: (d["targets"][0].update(parent="if_10_true"), d["targets"][5].update(parent="if_en_true")),
                       "循環"),
+            # A later row's unknown parent, met while an earlier row walks up (review of U3c, finding 5).
+            "unknown parent above": (_unknown_parent_last, "branch の目標ではありません"),
+            "case item": (lambda d: d["targets"][1].update(arm="0"), "case の項目"),
         }
         for name, (change, needle) in cases.items():
             with self.subTest(name):
@@ -192,6 +202,13 @@ class Structure(U3aCase):
         self.assertEqual(table.affected(by_id["if_en"]), {"if_en", "if_en_true", "if_en_false", "hi_update", "lo_update"})
         self.assertEqual([s.id for s, _, _ in table.checks()],
                          ["if_en", "hi_update", "lo_update", "if_10", "seen10_set", "if_11", "seen11_set"])
+
+    def test_four_state_constructs(self) -> None:
+        # What a generated two-valued condition could hide (review of U3c, finding 4). Comments aside.
+        text = ("case (en) 1'b0: y <= 0; 1'bx: y <= 1; endcase // 1'bz\n"
+                "if (a === b) q <= 4'hz; casez (s) endcase if ($isunknown(d)) r <= 'x;")
+        self.assertEqual(targets.four_state_constructs(text), ["'bx", "===", "'hz", "casez", "$isunknown"])
+        self.assertEqual(targets.four_state_constructs((EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")), [])
 
     def test_monitor_conditions(self) -> None:
         dut = (EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")

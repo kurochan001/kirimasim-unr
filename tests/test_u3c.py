@@ -67,6 +67,13 @@ class U3cCase(U3bCase, ProofCase):
                             target[key] = value
         self.edit_table(change)
 
+    def repeat_idle(self, runs: Path) -> None:
+        """The idle run again, as runs/example-u3/idle2*.json: the same counts under another name."""
+        shutil.copyfile(runs / "idle.json", runs / "idle2.json")
+        text = (runs / "idle-result.json").read_text(encoding="utf-8")
+        (runs / "idle2-result.json").write_text(
+            text.replace("idle.json", "idle2.json").replace("idle-result.json", "idle2-result.json"), encoding="utf-8")
+
     def candidates(self, docs: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {c["id"]: c for c in docs["review"]["candidates"]}
 
@@ -204,19 +211,75 @@ class Anchoring(U3cCase):
             self.assertEqual(self.verdicts(docs)[point], ("ERROR", "CERTIFICATE_INVALID"))
 
     def test_replay_against_a_target_of_the_kind(self) -> None:
-        # A witness of a line target whose replay does not count the point: the line generator fails.
+        # A witness of a line target whose replay does not count the point: the generator fails. The line
+        # targets are tied to the branch arms by the parent monitors, so the branch points go with them
+        # (independent review of U3c, finding 2).
         self.sim_scenario(code_count_by_edges={"3": {"line:12:20:0": 0}})
         docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
         verdicts = self.verdicts(docs)
         self.assertEqual(verdicts["seen10_line"], ("ERROR", "REACH_TIME_MISMATCH"))
-        self.assertEqual(verdicts["seen11_line"], NOT_ANCHORED)
-        self.assertIn("seen10_set", self.results(docs)["seen11_line"]["message"])
-        # The branch targets come from another generator kind; the run's error withholds the candidate.
-        self.assertEqual(verdicts["seen11_branch"], CHECKED)
+        for point in ("seen11_line", "seen11_branch"):
+            self.assertEqual(verdicts[point], NOT_ANCHORED, point)
+            self.assertIn("seen10_set", self.results(docs)[point]["message"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_target_reached_by_the_shell_alone(self) -> None:
+        # The shell reaches the assignment's target, but no run hits its point and no witness replays:
+        # it may carry another point's condition, so no target of the table is anchored (review, finding 1).
+        self.tree.edit(PLAN, lambda doc: doc.update(targets=[t for t in doc["targets"] if "11" in t["id"]]))
+        self.shell_scenario(statuses={"unr_t_seen11_set": "covered"})
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 4)
+        verdicts = self.verdicts(docs)
+        self.assertEqual(verdicts["seen11_line"], ("INCONCLUSIVE", "SHELL_COVERED"))
+        self.assertEqual(verdicts["seen11_branch"], NOT_ANCHORED)
+        message = self.results(docs)["seen11_branch"]["message"]
+        self.assertIn("seen11_set（COVERED）", message)
+        self.assertIn("code_target_runs", message)
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_unconfirmed_witness_replays_against_the_point(self) -> None:
+        # The checker reaches the same target: its replay does not count the point, and the generator fails.
+        self.tree.edit(PLAN, lambda doc: doc.update(targets=[t for t in doc["targets"] if "11" in t["id"]]))
+        self.fork_scenario(covered={"unr_t_seen11_set": 2})
+        self.shell_scenario(statuses={"unr_t_seen11_set": "covered"})
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
+        verdicts = self.verdicts(docs)
+        self.assertEqual(verdicts["seen11_line"], ("ERROR", "REACH_TIME_MISMATCH"))
+        self.assertEqual(verdicts["seen11_branch"], NOT_ANCHORED)
         self.assertEqual(docs["review"]["candidates"], [])
 
 
+class FourState(U3cCase):
+    def test_x_literal_in_the_dut(self) -> None:
+        # A generated condition is two-valued: with an X literal in the DUT, no candidate (review, finding 4).
+        dut = self.tree.root / "docs" / "example-u3" / "fsm_seen.sv"
+        with open(dut, "a", encoding="utf-8") as handle:
+            handle.write("localparam logic UNKNOWN = 1'bx;\n")
+        sources = [dut, self.tree.root / "docs" / "example-u3" / "tb.sv"]
+        design = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()
+        for name in ("idle.json", "drive.json"):
+            self.tree.edit(f"runs/example-u3/{name}", lambda doc: doc.update(design=design))
+        self.edit_table(lambda doc: doc.update(source_sha256=sha256_file(dut)))
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
+        self.assertEqual(self.verdicts(docs), EXPECTED)
+        self.assertEqual(docs["review"]["candidates"], [])
+        for point in ("seen11_branch", "seen11_line"):
+            withheld = {w["code"]: w["message"] for w in self.results(docs)[point]["withheld"]}
+            self.assertIn("'bx", withheld["FOUR_STATE_GAP"])
+
+
 class Contradictions(U3cCase):
+    def test_hit_in_another_run(self) -> None:
+        # The drive run (code_target_runs) hits state 10; a wrong proof calls its targets unreachable
+        # (independent review of U3c, finding 3).
+        self.fork_scenario(covered={"unr_t_if_10_true": None, "unr_t_seen10_set": None})
+        self.shell_scenario(statuses={"unr_t_if_10_true": "unreachable", "unr_t_seen10_set": "unreachable"})
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
+        verdicts = self.verdicts(docs)
+        for point in ("seen10_branch", "seen10_line"):
+            self.assertEqual(verdicts[point], ("DISAGREEMENT", "PROOF_AGAINST_SIMULATION"), point)
+        self.assertEqual(docs["review"]["candidates"], [])
+
     def test_shell_reaches_a_monitor(self) -> None:
         # The shell reaches the statement's monitor with a checked trace: its targets are unusable.
         self.shell_scenario(statuses={"unr_x_if_11": "covered"})
@@ -251,6 +314,26 @@ class Contradictions(U3cCase):
             self.assertEqual(verdicts[point], ("ERROR", "REACH_TIME_MISMATCH"))
         for point in ("seen10_branch", "seen10_line"):
             self.assertEqual(verdicts[point], NOT_ANCHORED)
+
+    def test_c12_swapped_on_a_repeated_run(self) -> None:
+        # Two runs with the same counts, only the points of state 10 selected: the targets of state 11 carry
+        # reachable conditions that nothing confirms (review of U3c, finding 1).
+        self.use_fixture("targets-proof-swapped.json")
+        runs = self.tree.root / "runs" / "example-u3"
+        self.repeat_idle(runs)
+        self.tree.edit(PLAN, lambda doc: doc.update(
+            targets=[t for t in doc["targets"] if "10" in t["id"]],
+            code_target_runs=[{"result": "../../runs/example-u3/idle2-result.json",
+                               "coverage": "../../runs/example-u3/idle2.json"}]))
+        self.fork_scenario(covered={"unr_t_if_11_true": 2, "unr_t_seen11_set": 2, "unr_t_if_10_true": None,
+                                    "unr_t_seen10_set": None})
+        self.shell_scenario(statuses={"unr_t_if_10_true": "unreachable", "unr_t_seen10_set": "unreachable",
+                                      "unr_t_if_11_true": "covered", "unr_t_seen11_set": "covered"})
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 4)
+        for point in ("seen10_branch", "seen10_line"):
+            self.assertEqual(self.verdicts(docs)[point], NOT_ANCHORED, point)
+            self.assertIn("if_11_true（COVERED）", self.results(docs)[point]["message"])
+        self.assertEqual(docs["review"]["candidates"], [])
 
     def test_hit_target_proven_unreachable(self) -> None:
         # A target whose point the test hit must not be unreachable (U2b rule 1): a finding and a notice.
@@ -359,11 +442,14 @@ class Assumptions(ProofCase):
         unreachable = {label: "unreachable" for label in
                        ("cp_10", "unr_t_if_en_true", "unr_t_hi_update", "unr_t_lo_update")}
         self.shell_scenario(statuses=unreachable, disabled_statuses={label: "covered" for label in unreachable})
-        docs = self.assert_proved(self.analyze("--rerun-baseline"), 2)
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
         overconstrained = ("INCONSISTENT", "OVERCONSTRAINED")
         verdicts = self.verdicts(docs)
-        for point in ("state_10", "if_en_true", "hi_update", "lo_update"):
-            self.assertEqual(verdicts[point], overconstrained, point)
+        self.assertEqual(verdicts["state_10"], overconstrained)
+        # The drive run of code_target_runs hit the code points against the proof: a disagreement outranks.
+        # (The fake simulator does not check the assumption; the real one would refuse the drive run.)
+        for point in ("if_en_true", "hi_update", "lo_update"):
+            self.assertEqual(verdicts[point], ("DISAGREEMENT", "PROOF_AGAINST_SIMULATION"), point)
         self.assertEqual(docs["review"]["candidates"], [])
         self.assertEqual(docs["report"]["analysis"]["proof"]["required"], {"cp_10": "UNREACHABLE"})
 
@@ -415,6 +501,23 @@ class Real(U3cCase):
             self.assertEqual(verdicts[point], ("ERROR", "REACH_TIME_MISMATCH"))
         for point in ("seen10_branch", "seen10_line"):
             self.assertEqual(verdicts[point], NOT_ANCHORED)
+
+    def test_c12_swapped_on_a_repeated_run(self) -> None:
+        # The idle run again as the second run: the same counts. The swapped targets of state 11 are reached
+        # by the formal but confirmed by nothing, so state 10 is never UNREACHABLE (review of U3c, finding 1).
+        self.use_fixture("targets-proof-swapped.json")
+        runs = self.tree.root / "runs" / "example-u3"
+        self.repeat_idle(runs)
+        self.tree.edit(PLAN, lambda doc: doc.update(
+            targets=[t for t in doc["targets"] if "10" in t["id"]],
+            code_target_runs=[{"result": "../../runs/example-u3/idle2-result.json",
+                               "coverage": "../../runs/example-u3/idle2.json"}]))
+        run = self.run_analyze("--rerun-baseline")
+        docs = self.assert_analyzed(run, run.code)
+        self.assertIn(run.code, (3, 4))
+        for verdict in self.verdicts(docs).values():
+            self.assertNotEqual(verdict[0], "UNREACHABLE")
+        self.assertEqual(docs["review"]["candidates"], [])
 
 
 if __name__ == "__main__":

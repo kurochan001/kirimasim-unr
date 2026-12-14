@@ -53,6 +53,9 @@ DEFINITIONS = ("code-1", "code-2")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LABEL_PREFIX = "unr_t_"
 DECISION_PREFIX = "unr_x_"
+IF_ARMS = ("true", "false")
+# Four-valued constructs in a DUT: X/Z literals, wildcards, case equality, casex/casez, $isunknown.
+FOUR_STATE = re.compile(r"'[sS]?[bBoOhHdD]?[0-9a-fA-F_]*[xXzZ?]|===|!==|==\?|!=\?|\bcase[xz]\b|\$isunknown\b")
 # A condition goes into a cover property as it is. These would end or comment out the statement.
 FORBIDDEN = (";", "//", "/*", "*/", "`", "\n", "\r")
 MONITOR_TIMEOUT_S = 600
@@ -257,6 +260,9 @@ def load(path: Path, display: str) -> Table:
         arm = _text(row["arm"], src, f"{where}.arm", empty=True)
         if (kind == "line") != (arm == ""):
             raise InputError(src, f"{where}.arm", "line の arm は空、branch の arm は空でない文字列です")
+        if kind == "branch" and arm not in IF_ARMS:
+            # case items (arms 0, 1, ..., default) and their X/Z items: not yet (spec section 7, C01).
+            raise InputError(src, f"{where}.arm", "いまは if 文の向き（true か false）だけを扱います。case の項目はまだです")
         instance = _text(row["instance"], src, f"{where}.instance", empty=True)
         if instance:
             # Lower instances need hierarchical names in the monitors: not yet (spec section 7, U3a).
@@ -275,12 +281,13 @@ def load(path: Path, display: str) -> Table:
         targets.append(target)
     by_id = {t.id: t for t in targets}
     for i, target in enumerate(targets):
+        parent = by_id.get(target.parent) if target.parent else None
+        if target.parent and (parent is None or parent.kind != "branch" or parent.instance != target.instance):
+            raise InputError(src, f"targets[{i}].parent", f"{target.parent} は同じインスタンスの branch の目標ではありません")
+    for i, target in enumerate(targets):
         if not target.parent:
             continue
-        parent = by_id.get(target.parent)
-        if parent is None or parent.kind != "branch" or parent.instance != target.instance:
-            raise InputError(src, f"targets[{i}].parent", f"{target.parent} は同じインスタンスの branch の目標ではありません")
-        seen, current = {target.id}, parent
+        seen, current = {target.id}, by_id[target.parent]
         while current is not None:
             statement = next((t for t in targets if t.kind == "line" and t.position == current.position), None)
             if statement is None or not statement.parent:
@@ -309,6 +316,20 @@ def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_
     if LABEL_PREFIX in dut_text or DECISION_PREFIX in dut_text:
         raise InputError(src, None, f"DUT に {LABEL_PREFIX} か {DECISION_PREFIX} で始まる名前があり、"
                                     "監視のラベルと衝突しえます")
+
+
+def four_state_constructs(dut_text: str) -> list[str]:
+    """The DUT's four-valued constructs, comments aside (at most five, as written).
+
+    A generated condition is two-valued as the generator wrote it: an X item
+    of a case, or an ``=== 1'bx``, may be hidden in it, and the proven model
+    of the target then shows no free input for the X (spec PR-02).
+    """
+    found = []
+    for match in FOUR_STATE.finditer(re.sub(r"/\*.*?\*/|//[^\n]*", " ", dut_text, flags=re.S)):
+        if match.group(0) not in found:
+            found.append(match.group(0))
+    return found[:5]
 
 
 def check_definitions(table: Table, measured: str) -> None:

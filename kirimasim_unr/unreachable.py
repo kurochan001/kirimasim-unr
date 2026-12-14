@@ -39,7 +39,7 @@ import re
 from typing import Any
 
 from .certificates import TIMEOUT, VALID
-from .coverage import HIT, PointResult
+from .coverage import PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
 from .jsonutil import sha256_hex
 from .proof import NONE, ProofRun
@@ -250,7 +250,9 @@ def apply_hits(outcomes: dict[str, dict[str, Any]], points: list[PointResult], h
         if prop is None or prop.status != "unreachable":
             continue
         point = targets.get(label)
-        if point is not None and point.scan == HIT:
+        # A selected cover is in hits when the plan's run hit it; a code point's target also when
+        # another run of code_target_runs hit its point (U3c).
+        if point is not None:
             outcome = outcomes[point.target.id]
             outcome.update(verdict="DISAGREEMENT", reason="PROOF_AGAINST_SIMULATION", exit_code=EXIT_FAILURE,
                            message=message.replace("cover", "点", 1), proof=_record(run, None, label))
@@ -324,8 +326,11 @@ def apply_simulation(outcomes: dict[str, dict[str, Any]], results: dict[str, dic
 
 def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
              overrides: dict[str, int] | None, required_ids: set[str], run: ProofRun,
-             labels: dict[str, str], reset_assumed: bool, parameters_confirmed: bool = False) -> None:
+             labels: dict[str, str], reset_assumed: bool, parameters_confirmed: bool = False,
+             code_gaps: dict[str, str] | None = None) -> None:
     """Mark each UNREACHABLE point with ``candidate`` and the missing checks (spec PR-02, P07, P13).
+
+    ``code_gaps``: code points whose generated target may hide a four-valued case (U3c).
 
     ``parameters_confirmed``: kirimasim inspect found the simulated instance's parameters equal to
     the DUT's own (requirement K2), so no declaration is needed.
@@ -359,6 +364,8 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
                         "未接続の信号を、2値のモデルは任意の値に置き換えます）")
         if four_state:
             gaps.append(f"点 {', '.join(four_state)} の再生で、4値のシミュレーションが2値の到達例と食い違いました")
+        if code_gaps and point_id in code_gaps:
+            gaps.append(code_gaps[point_id])
         simulated = (outcome.get("proof") or {}).get("simulation") or {}
         if simulated.get("state") == UNDETERMINED:
             frames = [f"{w['wave']} のクロック {', '.join(map(str, w['undetermined']))}"

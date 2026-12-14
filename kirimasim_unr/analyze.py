@@ -348,8 +348,12 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         confirmed = inspection is not None and inspection.parameters_confirmed
         labels = {p.target.id: _label(p, generated) for p in prep.points
                   if p.target.label is not None or (generated is not None and p.target.id in generated.goals)}
+        constructs = tables.four_state_constructs(dut_text) if generated is not None else []
+        # A generated condition may hide an X item of the DUT: no model input shows it (spec PR-02).
+        code_gaps = {i: f"DUT に4値の書き方（{', '.join(constructs)}）があり、生成した目標の2値の条件が"
+                        "X・Z の場合を取りこぼしていないことを確かめられません" for i in (generated.goals if constructs else {})}
         unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids, main,
-                             labels, "reset" in plan.assumption_roles.values(), confirmed)
+                             labels, "reset" in plan.assumption_roles.values(), confirmed, code_gaps)
         review = unreachable.candidates(outcomes, rows, out.path,
                                         unreachable.scope(plan.assumptions, plan.assumption_roles),
                                         plan.parameter_overrides, confirmed,
@@ -681,7 +685,8 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
         more.append((result_file.text, run, measured, result_input, coverage_input))
     by_key = {t.key: t for t in table.targets}
     hit = set()
-    for measured in prep.coverage.code or ():
+    # A target whose point any of the runs hit (the plan's and code_target_runs): it must stay reachable.
+    for measured in [*(prep.coverage.code or ()), *(m for _, _, c, _, _ in more for m in c.code or ())]:
         relative = tables.relative(measured.instance, plan.instance)
         target = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal))
         if target is not None and measured.count:
@@ -799,9 +804,13 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
     """U3c: a code point is UNREACHABLE only when its target is anchored (spec section 7).
 
     Anchored: the table's counts were compared on two runs or more (spec
-    section 7, U3a), no witness of a target of the same kind failed its
-    replay on the original DUT (a count against the target: the kind's
-    generator fails), every target of its chain (its statement, that
+    section 7, U3a), no witness of a line or branch target failed its
+    replay on the original DUT (a count against the target: the generator
+    fails; line targets are tied to their parent arms, so both kinds go
+    together), every line and branch target of the table is accounted for
+    (its point counted in a run, a witness of it replayed, or its
+    certificate checked: a target that the formal reaches but nothing
+    confirms may carry another point's condition), every target of its chain (its statement, that
     statement's arms and parent arm, and so on up to a root statement)
     passed the table checks, every structure monitor on the chain is proven
     unreachable with a checked certificate, and the root's condition is
@@ -825,12 +834,22 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
     # A witness of a target whose replay on the original DUT does not count the point: the target holds
     # where the point does not run. The same generator made the other targets of that kind.
     replays: dict[str, list[str]] = {}
+    replayed: set[str] = set()
     for point in points:
         goal = generated.goals.get(point.target.id)
         records = outcomes[point.target.id].get("backends") or {}
         for name, record in records.items():
             if goal is not None and isinstance(record, dict) and record.get("witness") in REPLAY_AGAINST_TARGET:
-                replays.setdefault(goal.kind, []).append(f"{goal.id}（{name}、{record['witness']}）")
+                replays.setdefault(_family(goal.kind), []).append(f"{goal.id}（{name}、{record['witness']}）")
+            if goal is not None and isinstance(record, dict) and record.get("witness") == "REPLAYED":
+                replayed.add(goal.id)
+    # Every target of a family: counted in a run, replayed, or proven unreachable with a checked certificate.
+    unconfirmed: dict[str, list[str]] = {}
+    for target in table.targets:
+        if target.id not in generated.hit and target.id not in replayed \
+                and _monitor_state(run, target.label) != "PROVEN":
+            unconfirmed.setdefault(_family(target.kind), []).append(
+                f"{target.id}（{_monitor_state(run, target.label)}）")
     for point in points:
         goal = generated.goals.get(point.target.id)
         if goal is None:
@@ -849,9 +868,15 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
         if runs < 2:
             problem = ("対応表の回数を1つの実行でしか確かめていません。仕様 7 節の U3a は、向きごとの実行回数が"
                        "異なる複数の実行で比べます（計画の code_target_runs）")
-        elif goal.kind in replays:
-            problem = (f"同じ種類の目標 {', '.join(replays[goal.kind])} の到達例を元の DUT で再生すると、"
-                       "点の回数が目標と合いませんでした。この種類の生成器は不合格です")
+        elif _family(goal.kind) in replays:
+            problem = (f"目標 {', '.join(replays[_family(goal.kind)])} の到達例を元の DUT で再生すると、"
+                       "点の回数が目標と合いませんでした。この生成器は不合格です")
+        elif _family(goal.kind) in unconfirmed:
+            problem = (f"目標 {', '.join(unconfirmed[_family(goal.kind)][:LISTED_TARGETS])}"
+                       + (" ほか" if len(unconfirmed[_family(goal.kind)]) > LISTED_TARGETS else "")
+                       + " は、試験の実行でその点に到達せず、到達例の再生もなく、到達不能の証明書もありません。"
+                       "別の点の条件を持っていないことを確かめられません（その点を計画に入れて到達例を再生させるか、"
+                       "到達する試験を code_target_runs に加えてください）")
         elif not chain:
             problem = f"目標 {goal.id} の文の line の目標がありません"
         elif sorted(used & set(failed)):
@@ -872,6 +897,14 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
                            message=f"目標 {goal.id}（{by_id[goal.id].label}）の到達不能の証明書は確かめましたが、"
                                    f"目標と元の測定点の対応を確かめられません: {problem}。証明は採用しません（仕様 7 節の U3c）")
     return states
+
+
+LISTED_TARGETS = 5
+
+
+def _family(kind: str) -> str:
+    """Targets that one rule checks together: line and branch are tied by the parent monitors."""
+    return "statement" if kind in ("line", "branch") else kind
 
 
 # Replays of a target's witness that count the original point against the target (U3b step 5).

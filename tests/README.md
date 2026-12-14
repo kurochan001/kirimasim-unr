@@ -115,8 +115,8 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | クラス | 確かめること |
 |---|---|
 | `ExpectedValues`（3件） | 手で写したモデルの到達集合が `{00, 01, 10}`。対応表の13点の `idle`・`drive` の回数が、固定入力とモデルで一致。`scan` が `idle` で4点とも `MISS`、`drive` で `seen10` の2点が `HIT` |
-| `TableForm`（2件） | 対応表の形の誤り（`parent` の4種を含む21種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
-| `Structure`（2件） | `parent` をたどった文の列（`chain`）、構造の監視が成り立ったときに使わない目標（`affected`）、構造の監視の条件（分岐文の網羅・排他と、親の向きとの一致） |
+| `TableForm`（2件） | 対応表の形の誤り（`parent` の5種と `case` の項目を含む23種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
+| `Structure`（3件） | `parent` をたどった文の列（`chain`）、構造の監視が成り立ったときに使わない目標（`affected`）、構造の監視の条件（分岐文の網羅・排他と、親の向きとの一致）、DUT の4値の書き方の検出 |
 | `Mapping`（4件） | 例の対応表は通る。番号のずれは `ARM_MISMATCH` でその文の全目標。向きの入れ替えは対応の検査では見つからない。欠けた向き、文の `line` の目標の欠落は `DECISION_INCOMPLETE`、測定にない点は `TARGET_NOT_FOUND` |
 | `Monitors`（6件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば、その文と向きと代入文が `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
 | `RealMonitors`（2件） | `KIRIMASIM` を指定したときだけ。実行し直した出力が固定入力と同じ。実際に監視を加えて、例と狭い目標は通り、入れ替えと番号のずれは通らない |
@@ -145,12 +145,13 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | クラス | 確かめること |
 |---|---|
 | `Proven`（5件） | C11。`seen11` の2点が `UNREACHABLE` で候補2件（`exclude_draft` に位置・`ordinal`・`arm`、`target`、`table`、`structure`、目標と錨の監視の証明書のハッシュ）。シェルは1回で、検証器と同じ写しを証明する。2つ目の実行の監視は `monitors-2`。証明書がなければ `NO_CERTIFICATE`。C12 の基準再実行なし・4値との差・波形との不一致は候補0件 |
-| `Anchoring`（6件） | 回数を1つの実行でしか比べていない、構造の監視の証明書がない・決着しない、`parent` がなく根の文の条件が `1'b1` でない、同じ種類の目標の到達例の再生で回数が合わない、のどれでも `MAPPING_NOT_PROVEN`。検査器が監視の証明書を認めなければ `CERTIFICATE_INVALID` |
-| `Contradictions`（4件） | シェルが構造の監視に到達したら `DECISION_VIOLATED`。C12 の文ごと入れ替えた対応表は `drive` の回数で `MAPPING_ERROR`、`drive` がなければ再生の食い違いと錨で `UNREACHABLE` にしない。既達の点の目標の到達不能は所見 |
+| `Anchoring`（8件） | 回数を1つの実行でしか比べていない、構造の監視の証明書がない・決着しない、`parent` がなく根の文の条件が `1'b1` でない、行か分岐の目標の到達例の再生で回数が合わない（行と分岐の両方の点が止まる）、シェルだけが到達し何も確かめていない目標がある（錨 (b2)）、のどれでも `MAPPING_NOT_PROVEN`。検査器が監視の証明書を認めなければ `CERTIFICATE_INVALID` |
+| `FourState`（1件） | DUT に X のリテラルがあれば、コードの点は `UNREACHABLE` のまま候補0件（`FOUR_STATE_GAP`） |
+| `Contradictions`（6件） | シェルが構造の監視に到達したら `DECISION_VIOLATED`。C12 の文ごと入れ替えた対応表は `drive` の回数で `MAPPING_ERROR`、`drive` がなければ再生の食い違いと錨で `UNREACHABLE` にしない。`idle` をもう一度流した同じ回数の実行と `seen10` の2点だけでも、錨 (b2) で `UNREACHABLE` にしない。既達の点の目標の到達不能は所見、`code_target_runs` で到達した計画の点なら `DISAGREEMENT` |
 | `Changes`（3件） | C12。生成器の版や目標を変えると、証明の場所・run_key・対応表のハッシュが変わり、シェルを動かし直す。測定定義の違う対応表は終了2 |
 | `Plans`（3件） | `code_target_runs` の検査（`code_targets` なし、違う設計の実行、同じファイル） |
-| `Assumptions`（1件） | C12 の P08。L0 の `fsm.sv` に `en=0` の仮定を足し、`cp_10` を必須動作にすると、cover とコードの点がすべて `OVERCONSTRAINED` |
-| `Real`（4件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし）を実際のツールで |
+| `Assumptions`（1件） | C12 の P08。L0 の `fsm.sv` に `en=0` の仮定を足し、`cp_10` を必須動作にすると、cover の点が `OVERCONSTRAINED`。コードの点は `drive`（`code_target_runs`）で到達しているので `DISAGREEMENT`（偽の kirimasim は仮定を検査しない。実際の本体なら `drive` の実行が仮定に反して断られる） |
+| `Real`（5件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし・同じ回数の2つ目の実行）を実際のツールで |
 
 2026年12月14日に、フォーク 2e6dd928 と同梱の上流シェル、独自版 78069b3、検査器の固定版、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 

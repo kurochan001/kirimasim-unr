@@ -108,6 +108,23 @@ tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなけれ�
 FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/proof-tools ./check.sh
 ```
 
+## U1d の試験
+
+`test_u1d.py` は、偽の検証器と偽の kirimasim で、`analyze --regress-out` が書く回帰向けの `formal.json` を確かめます（受け入れ試験 R01、R02）。
+
+| クラス | 確かめること |
+|---|---|
+| `R01Statuses`（5件） | フォーク単独の深さ3で `state_10` が `reached`（深さ、エンジン、秒数、`out/` からの相対の再生の波形）、`state_11` が `unknown`。両方式では `state_11` が深さ3の `unreached`（エンジン `native`）。フォークに到達例がなければ独自版の再生の波形。時間切れは `timeout`、`DISAGREEMENT` は `error`、既達の点は `unknown`。道具の一覧。指定しなければ書かない |
+| `R01Refused`（3件） | `--regress-out` がない、出力先がその下にない、ID が回帰のチェックの名前にならない（101文字）なら、終了2で何も書かず、検証器も起動しない |
+| `R02SameAsReport` | 証明で `UNREACHABLE` になり候補が出た実行でも、チェックの名前と順序は `report.json` と同じで、`state_11` は探索の答え（`unreached`）。証明・候補・除外の語を書かない |
+| `R01RegressReader` | `REGRESS` に M8 のある kirimasim-regress（[PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2) の d9702782）のチェックアウトを指定したときだけ。回帰の試行の `out/` の下に出力し、回帰の `run/formal.py` で読み、`reached` と `min_depth` 3 の `unreached` の規則が合格、`min_depth` 4 なら不合格、`min_depth` のない `unreached` の規則は回帰の計画が拒む |
+
+2026年12月14日に、PR #2 の d9702782 の `run/formal.py` で合格しました。実ツールでは `test_example_formal.py` の B02 が `--regress-out` を付けて `formal.json` の状態とトレースを確かめます。
+
+```bash
+REGRESS=/path/to/kirimasim-regress ./check.sh
+```
+
 ## 計画と設計の照合の試験
 
 `test_inspect.py` は、偽の kirimasim の `inspect` で、受け入れ試験 I01〜I06（`analyze` が `kirimasim inspect` で計画をインスタンスと DUT 単独の展開に照らすこと）を確かめます。偽の kirimasim はソースの ANSI のポート宣言から照会の出力を作り、`FAKE_KIRIMASIM` の `inspect_exit`、`inspect_definition`、`inspect_file`、`inspect_ports`、`inspect_parameters` で1か所ずつ変えられます。`inspect_children` は、`--depth=all` の照会に下位のインスタンス（`defparam` の届いた `u`、`bind` の `c` など）を加えます。照会は `FAKE_KIRIMASIM_LOG` に `-inspect` を付けたファイルに記録します。B13 と P13 の一部は、`inspect_exit` で照会を止めて、照会できない本体での振る舞いを確かめます。

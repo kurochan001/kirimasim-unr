@@ -51,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="証明書の検査器（certifaiger/bin/certifaiger、aiger/aigsim・aigsplit・aigtocnf、"
                                       "kissat/build/kissat）を置いたディレクトリ（省略時は環境変数 PROOF_TOOLS）。"
                                       "計画に proof があるときだけ使います")
+            command.add_argument("--regress-out", metavar="DIR",
+                                 help="kirimasim-regress の試行の out/。指定すると、出力先に回帰向けの formal.json"
+                                      "（kirimasim-regress.formal/1）も書き、トレースのパスを DIR からの相対にします（U1d）。"
+                                      "出力先は DIR の下に置きます")
     return parser
 
 
@@ -68,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if options.command == "analyze":
             executables = Executables(informal=options.informal, native=options.native,
                                       kirimasim=options.kirimasim, rerun_baseline=options.rerun_baseline,
-                                      proof_tools=options.proof_tools)
+                                      proof_tools=options.proof_tools, regress_out=options.regress_out)
             analyzed = run_analyze(options.plan, options.out, args_list, executables)
             print(f"analyze を終えました（終了値 {analyzed.exit_code}）")
             for line in summary_lines(analyzed.report):

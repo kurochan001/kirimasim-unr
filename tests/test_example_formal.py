@@ -49,6 +49,14 @@ class RealAnalyze(ScanCase):
 
     backends = ["informal"]
 
+    def formal_statuses(self, name: str) -> dict[str, str]:
+        """U1d: formal.json's status of each check, with every trace inside out/ (the --regress-out)."""
+        formal = json.loads((self.out(name) / "formal.json").read_text(encoding="utf-8"))
+        for check in formal["checks"]:
+            if "trace" in check:
+                self.assertTrue((self.tree.root / "out" / check["trace"]).is_file(), check["trace"])
+        return {c["name"]: c["status"] for c in formal["checks"]}
+
     def example_plan(self, depth: int) -> None:
         self.simulate("runs/example/idle.json", "runs/example/idle-result.json", "docs/example/fsm.sv",
                       "docs/example/tb.sv", ["+idle"])
@@ -63,10 +71,12 @@ class RealAnalyze(ScanCase):
 
     def test_b02_depth_three_and_b15_baseline(self) -> None:
         self.example_plan(3)
-        code, verdicts = self.analyze(PLAN, "b02", "--rerun-baseline")
+        (self.tree.root / "out").mkdir(exist_ok=True)
+        code, verdicts = self.analyze(PLAN, "b02", "--rerun-baseline", "--regress-out", "out")
         self.assertEqual(code, 4)
         self.assertEqual(verdicts["state_10"], ("REACHABLE", "WITNESS_REPLAYED"))
         self.assertEqual(verdicts["state_11"], ("INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET"))
+        self.assertEqual(self.formal_statuses("b02"), {"state_10": "reached", "state_11": "unknown"})  # R01
         report = verdicts[""]
         self.assertEqual(report["results"][0]["backends"]["informal"]["sample"], 2)
         self.assertEqual(report["analysis"]["baseline"]["differences"], [])
@@ -141,10 +151,12 @@ class RealBoth(RealAnalyze):
 
     def test_b02_depth_three_and_b15_baseline(self) -> None:
         self.example_plan(3)
-        code, verdicts = self.analyze(PLAN, "b02", "--rerun-baseline")
+        (self.tree.root / "out").mkdir(exist_ok=True)
+        code, verdicts = self.analyze(PLAN, "b02", "--rerun-baseline", "--regress-out", "out")
         self.assertEqual(code, 4)
         self.assertEqual(verdicts["state_10"], ("REACHABLE", "WITNESS_REPLAYED"))
         self.assertEqual(verdicts["state_11"], ("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH"))
+        self.assertEqual(self.formal_statuses("b02"), {"state_10": "reached", "state_11": "unreached"})  # R01
         state_10 = verdicts[""]["results"][0]
         self.assertEqual({n: (r["sample"], r["witness"]) for n, r in state_10["backends"].items()},
                          {"informal": (2, "REPLAYED"), "native": (2, "REPLAYED")})

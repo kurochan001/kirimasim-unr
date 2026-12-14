@@ -87,6 +87,8 @@ L1 は名前付き cover とカバレッジの実測を kirimasim で行い、�
 | R01 | L0 の深さ3の結果から `formal.json` を出力し、kirimasim-regress のランナースクリプトのテストで読む | `state_10` は `reached` とトレース、`state_11` は独自版が探索を完了した場合だけ深さ付きの `unreached`、フォーク単独では `unknown`。回帰側は `min_depth` のない規則で `unreached` を合格にしない |
 | R02 | `formal.json` を出力した実行の `report.json` と比較 | 点の数と ID が一致。`UNREACHABLE`、候補、除外に関する情報は `formal.json` に出さない |
 
+U1d（2026年12月14日）は、偽のツールで [tests/test_u1d.py](../tests/test_u1d.py)、実際の検証器と kirimasim で [tests/test_example_formal.py](../tests/test_example_formal.py) の B02 が確かめています。R01 の「回帰のランナースクリプトのテストで読む」は、環境変数 `REGRESS` に M8 のある kirimasim-regress（[PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2) の d9702782）を指定したとき、その `run/formal.py` の読み取りと規則の判定にかけて確かめます。ランナーのテスト全体（回帰の計画、JUnit、報告書）までは動かしていません。
+
 ## U2　証明とレビュー
 
 U2b の経路 A（2026年12月14日）は、偽のシェルと偽の検査器で [tests/test_u2b.py](../tests/test_u2b.py)、実際のツールで [tests/test_example_proof.py](../tests/test_example_proof.py) が確かめています。どの試験がどこまで通ったかは[実装記録](../HANDOFF.md#u2b-の実装記録2026年12月14日)にあります。P04 の「拒否」は自動では判断できず、`formal.required`（P08）と人のレビューに頼ります。同じ日の独立レビューで見つかった、誤った候補に至る5つの経路と3つの異常終了も `Soundness` の試験で確かめています。P14 はそのとき加えました。P06 の後半（承認後の変更で適用を止める）は回帰側との受け渡し（U5）、P12 は人が書く補助不変条件を扱う経路 B の後です。

@@ -41,7 +41,7 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
-| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d は回帰側の M8 の実装待ち |
+| U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d（回帰向けの `formal.json`）は、回帰側の M8 の PR（未マージ）の形式で実装 |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。人が書く補助不変条件と独自版の帰納的検査（経路 B）、U2c は未着手 |
 | U3a〜U3c | 行・分岐の目標生成、元の DUT での再生、証明の独立検査 | [行と分岐の分類](docs/example/plan-code.json)まで実装済み。次は U3a の目標生成 |
 | U4a〜U4c | トグル、式・条件、FSM の順で解析を拡張 | トグルの分類まで実装済み |
@@ -127,6 +127,12 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 | 3 | 検証器の失敗や壊れた報告、到達例の構造検査・再生・到達時点の確認の失敗（`ERROR`）、2つの検証器の不一致（`DISAGREEMENT`） |
 | 4 | `INCONCLUSIVE`、`UNSUPPORTED`、試行0回、時間切れの点や検証器が残る |
 | 130 | 割り込み |
+
+`--regress-out DIR` を付けると、[kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) のランナーのテスト（M8）が読む `formal.json`（`kirimasim-regress.formal/1`）も出力先に書きます（U1d）。`DIR` は回帰の試行の `out/` で、出力先はその下に置きます。計画の対象ごとに `cover` のチェックが1件あり、`REACHABLE` は `reached` と再生の波形、独自版が深さまで探した未達は深さ付きの `unreached`、時間切れは `timeout`、エラーや食い違いは `error`、それ以外は `unknown` です。証明の結果とレビュー候補は書きません（回帰の形式に到達不能の証明を表す状態がないため）。回帰の計画では、たとえば `formal = { manifest = "unr/formal.json", rules = [{ check = "state_11", expect = ["unreached"], min_depth = 3 }] }` と書きます。
+
+```bash
+python3 -m kirimasim_unr analyze docs/example/plan.json --out "$ATTEMPT_OUT/unr" --regress-out "$ATTEMPT_OUT"
+```
 
 判定と理由の一覧、仕様の範囲内で実装が決めたことは [HANDOFF.md](HANDOFF.md#u1-の実装記録2026年12月14日) にあります。検証器なしで動く試験の説明は [tests/README.md](tests/README.md) にあります。
 

@@ -15,7 +15,7 @@
 | [kirimasim-formal-native 550c7ce](https://github.com/kurochan001/kirimasim-formal-native/tree/550c7ce6ee02d6ef308b1ed1d1f9120aa4948566) | C++ 版 slang と Z3 で1ビット同期制御回路の BMC を実行します。到達例は JSON の `trace` です。 |
 | [kirimasim-formal-tests 606d314](https://github.com/kurochan001/kirimasim-formal-tests/tree/606d314e9ff8b2c6c7efff9ff8da571b50715e07) | [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/606d314e9ff8b2c6c7efff9ff8da571b50715e07/docs/spec.ja.md) と両方式の期待値を管理します。UNR 固有の入力・集計・レビュー試験は本リポジトリに置きます。 |
 | kirimasim-unr | 未達点の抽出、検証目標との対応付け、検証器の呼び出し、証拠の検算、結果とレビュー候補の生成を担当します。 |
-| [kirimasim-regress d0baa33](https://github.com/kurochan001/kirimasim-regress/tree/d0baa336ffc52929b920576d766c4ee283c209ee) | 回帰連携先です。複数実行の管理や承認済み除外の適用は別の責務です。除外は計画の `[[coverage.exclude]]`（理由・根拠・承認者）に人が書き、フォーマルの結果はランナーが書く `kirimasim-regress.formal/1` で受け取ります（M8、2026年12月13日承認）。UNR から元の DB を更新しません。 |
+| [kirimasim-regress d0baa33](https://github.com/kurochan001/kirimasim-regress/tree/d0baa336ffc52929b920576d766c4ee283c209ee) | 回帰連携先です。複数実行の管理や承認済み除外の適用は別の責務です。除外は計画の `[[coverage.exclude]]`（理由・根拠・承認者）に人が書き、フォーマルの結果はランナーが書く `kirimasim-regress.formal/1` で受け取ります（M8、2026年12月13日承認）。UNR から元の DB を更新しません。M8 の実装は [PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2)（[d9702782](https://github.com/kurochan001/kirimasim-regress/tree/d9702782551b652db0959f7e8e5dda61b5cfcb13)、2026年12月14日の時点で未マージ）にあり、U1d はその `run/formal.py` の形式に合わせました。 |
 | [lsi-verification-handbook 7293e38](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) | 同じ分類を SBY と Verilator で行う教材 `local-coverage-unreachable` です。分類の規則、除外の台帳の検査、負例をこの仕様の参照元にし、例題 L1 の独立した期待値に使います。教材の RTL を複製するときは元のライセンス表示（Apache-2.0 WITH LLVM-exception）を残し、変更点を注記します。 |
 
 設計根拠は本体の [カバレッジ仕様](https://github.com/kurochan001/kirimasim/blob/2772e55f59805d366c3e7621301860683f3605ea/docs/spec/ASSERTION_COVERAGE_SPEC.md)、[出力処理](https://github.com/kurochan001/kirimasim/blob/2772e55f59805d366c3e7621301860683f3605ea/src/driver/coverage_file.cpp)、[マージ処理](https://github.com/kurochan001/kirimasim/blob/2772e55f59805d366c3e7621301860683f3605ea/tools/merge_coverage.py) です。行・分岐・トグルの定義は本体の[カバレッジ仕様（P12 M1〜M3）](https://github.com/kurochan001/kirimasim/blob/93613a0bab7017faf62542c51fb9b3b937dffcbc/docs/spec/ASSERTION_COVERAGE_SPEC.md)を参照します。
@@ -124,6 +124,8 @@ kirimasim-unr scan docs/example/plan.json --out runs/scan-01
 kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
+`analyze` に `--regress-out DIR` を付けると、出力先に回帰向けの `formal.json` も書きます（U1d）。`DIR` は kirimasim-regress の試行の `out/` で、存在するディレクトリでなければならず、出力先はその下に置きます。トレースのパスは `DIR` からの相対です。どちらかを満たさない場合と、対象の ID が回帰のチェックの名前（英数字と `_`・`.`・`-` で100文字まで、先頭は英数字か `_`）にならない場合は、何も起動せずに終了2です。
+
 `scan` は U0 から利用できる抽出専用処理です。結果の読み取りと照合だけを行います。`analyze` は U1 以降に同じ検査を行い、`MISS` の点に対して解析を追加します。証明は計画の `proof` の節で明示的に有効にします（U2b）。そのときは `--proof-tools DIR`（省略時は環境変数 `PROOF_TOOLS`）に、証明書の検査器（`certifaiger/bin/certifaiger`、`aiger/aigsim`・`aigsplit`・`aigtocnf`、`kissat/build/kissat`）を置いたディレクトリを指定します。上流シェルはフォークの `kirimasim-formal` と同じディレクトリの `informal` を使います。共通 CLI に非有界モードがあると仮定して呼び出してはいけません。
 
 出力先は新規ディレクトリです。出力先が既に存在する場合は書き込み前に停止します。入力として渡されたファイルを上書きしません。処理中は一時ファイルに書き、全成果物の確定後に `manifest.json` を最後に公開します。途中終了で完成印のない出力は再利用できません。
@@ -137,7 +139,7 @@ kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 | `report.json` | `schema=kirimasim-unr.report/1`、`mode`、`exit_code`、`selected`、`unselected`、`scan_counts`、`verdict_counts`、`results` 配列。各 ID に判定、理由、証拠の相対パス、検証器別の生ステータスを記録 |
 | `review-candidates.json` | `schema=kirimasim-unr.review/1` と `candidates` 配列。U0、U1 と `proof` のない計画は常に空。U2b 以降は第6節を満たす候補だけ。各候補は ID、種類、完全階層名、3つのキー、`verdict=UNREACHABLE`、経路、確かめた範囲（`checked_scope`）、適用範囲（`scope`、仮定と役割）、補助不変条件、パラメーターの申告、証明エンジンと証拠の種類、環境の仮定を外した結果（まとめて外した `without_environment` と、1つずつ外した `without_each`）、根拠ファイルの相対パスと SHA-256、回帰の除外の行の下書き（`exclude_draft`、理由の分類は空）、`review=PENDING` を持つ |
 | `evidence/<run_key>/` | U1 以降。検証器ごとの実行引数、版、標準出力・エラー、終了値、生 JSON、トレース、検算・再生結果。U2 ではモデルと証明の検査記録も保持 |
-| `formal.json` | U1d 以降、指定したときだけ。`schema=kirimasim-regress.formal/1`。計画の対象ごとに種類 `cover` のチェックを1件。`REACHABLE` は `reached` とトレースの相対パス、探索を完了した有界の未達は深さ付きの `unreached`、時間切れは `timeout`、その他の未決着は `unknown`、エラーは `error`。`UNREACHABLE` の表し方は回帰側の形式に無いので、決まるまで出力しない |
+| `formal.json` | U1d。`--regress-out` を指定したときだけ。`schema=kirimasim-regress.formal/1` で、欄は `schema`、`tools`、`checks` だけ。`tools` は名前と版（UNR の版、元の実行の kirimasim の版とコミット、検証器と再生用の kirimasim は実行ファイルの `sha256:<ハッシュ>`）。計画の対象ごとに、計画順で、名前が対象の ID、種類とモードが `cover` のチェックを1件。判定が `ERROR`、`MAPPING_ERROR`、`INCONSISTENT`、`DISAGREEMENT` なら `error`。それ以外は探索の答え（証明が判定を決めた点は `search` に残した U1 の答え）で、`REACHABLE` は `reached`、深さ、エンジン（再生できた最初の検証器）、秒数と、その到達例の再生の波形 `evidence/<run_key>/<検証器>/replay/replay-<サンプル+1>/wave.vcd` のパス、探索を完了した有界の未達（`NOT_REACHED_WITHIN_DEPTH`）は深さ・エンジン・秒数付きの `unreached`、時間切れは `timeout`、その他は `unknown`（既達の点、試行0回、コードの点を含む）。`UNREACHABLE` の表し方は回帰側の形式に無いので、決まるまで出力しない（証明、候補、除外に関する情報を書かない）。`manifest.json` のハッシュの一覧に入る |
 
 `selected` は計画の対象数、`unselected` は計画外の測定項目数です。後者の内訳は `directives`、`points`、`unmeasured` の各配列と、U3 の `code`（計測したコードの点）、`code_unmeasured`（未計測のコードの点）で種類別に記録します。コードの点の `points.json` の行は `label` が `null` で、`ordinal`、`arm` と、カウンター `{"count": n}`（未計測なら `null`）を持ちます。`instances` は二重集計しません。各対象は一度だけ数え、`scan_counts` と `verdict_counts` はそれぞれ合計が `selected` になります。対象の文字列をファイル名として実行・展開しません。
 
@@ -364,6 +366,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | U1d を実装。CLI-01 に `--regress-out`、OUT-01 の `formal.json` に状態の対応、トレースの場所、道具の版を追記。回帰側の形式は M8 の PR #2（d9702782、未マージ）で確かめた |
 | 0.2 追記 | 2026年12月14日 | 第2節と第7節で U3a〜U3c、U4a〜U4c の計画と完了条件を具体化。現行の CLI・入出力・判定は変更なし |
 | 0.2 追記 | 2026年12月14日 | PR-02 に、`reset` の仮定があるときも、初期値のない状態が基準再実行でリセットが効いた後のクロックに X・Z なら（確かめられない場合も）`UNINITIALIZED_STATE` とする規則（`states_after_reset`）を追記。PR-01 の6の `leans_on` は、本体の実行が到達不能とした点だけに付け、決着しなかった実行を `undecided` に分ける |
 | 0.2 追記 | 2026年12月14日 | U4 の入口。IN-03 で `toggle` の点も回数で分類し、IN-01 に `toggle` の `arm`（`rise@<ビット>`・`fall@<ビット>`、未計測の宣言は空）を追記。PR-01 の6に、環境の仮定を1つずつ外した実行（`without_each`）を追記。BMC-01 の計画と設計の照合を DUT の下の階層全体（`--depth=all`、`HIERARCHY_DIFFERS`）に広げ、駆動できない入力の型を追記。IN-02.3 で入れ子の `--coverage-scope` を受理 |

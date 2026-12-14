@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backends, baseline, certificates, design, proof, replay, screen, simcheck, unreachable
+from . import __version__, backends, baseline, certificates, design, proof, regress, replay, screen, simcheck, unreachable
 from .backends import Backend, BackendRun, Problem
 from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
@@ -46,6 +46,7 @@ class Executables:
     kirimasim: str | None = None
     rerun_baseline: bool = False
     proof_tools: str | None = None
+    regress_out: str | None = None  # U1d: the attempt's out/ of kirimasim-regress; write formal.json.
 
     def given(self, backend: Backend) -> str | None:
         return getattr(self, backend.name)
@@ -139,8 +140,11 @@ def _write_json(path: Path, document: Any) -> None:
 def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Executables) -> AnalyzeOutcome:
     out = OutputDirectory(out_text)
     out.check_absent()  # Stop before reading anything (CLI-01).
+    regress_root = regress.root(executables.regress_out, out_text) if executables.regress_out is not None else None
     prep = prepare(plan_text)
     plan = prep.plan
+    if regress_root is not None:
+        regress.check_names([p.target.id for p in prep.points])
 
     outcomes: dict[str, dict[str, Any]] = {}
     try:
@@ -257,6 +261,12 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                                         plan.parameter_overrides, confirmed)
 
     exit_code = combine([o["exit_code"] for o in outcomes.values()])
+    if regress_root is not None:
+        seconds = {s.backend.name: s.run.execution.duration_s
+                   for s in searches if s.run is not None and s.run.execution is not None}
+        _write_json(out.path / regress.MANIFEST, regress.manifest(
+            [p.target.id for p in prep.points], outcomes, out.path, regress_root, plan.depth,
+            regress.tool_list(__version__, prep.run.tool, tools), seconds))
     documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,
                                 simulation_record(prep), outcomes, {"analysis": analysis}, review)
     conditions = {"executables": {

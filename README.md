@@ -41,7 +41,7 @@ The next priority is to analyze lines and branches without hand-written covers i
 | Stage | Scope | Status |
 | --- | --- | --- |
 | U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
-| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d waits for M8 in kirimasim-regress |
+| U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d (a `formal.json` for regression) is implemented to the form of kirimasim-regress's M8 pull request, not yet merged |
 | U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a ([investigation, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)) done. U2b implements the certificate route (the upstream shell's certificates checked by the pinned checkers), tested on L0 and L1. Hand-written helper invariants, the native induction check (route B) and U2c are not started |
 | U3a–U3c | Generate targets for lines and branches, replay witnesses on the original DUT and check proofs independently | [Line and branch classification](docs/example/plan-code.json) is available. Target generation comes next in U3a |
 | U4a–U4c | Extend analysis to toggles, expressions and conditions, then FSMs | Toggle classification is available |
@@ -127,6 +127,12 @@ Besides the four JSON files of `scan`, the output directory keeps the evidence u
 | 3 | Checker failure or broken report, a witness that fails the structural check, the replay or the reach-time check (`ERROR`), or the checkers disagree (`DISAGREEMENT`) |
 | 4 | `INCONCLUSIVE`, `UNSUPPORTED`, no attempts, or a timed-out point or checker remains |
 | 130 | Interrupted |
+
+With `--regress-out DIR`, the output also gets a `formal.json` (`kirimasim-regress.formal/1`) for the runner tests of [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) (M8, U1d). `DIR` is the regression attempt's `out/`, and the output directory goes under it. There is one `cover` check per planned target: `REACHABLE` is `reached` with the replay's waveform, a miss that the native checker searched to the full depth is `unreached` with the depth, a timeout is `timeout`, errors and disagreements are `error`, and everything else is `unknown`. Proof results and review candidates are left out, because the regression's form has no state for a proven unreachable cover. In the regression plan, write for example `formal = { manifest = "unr/formal.json", rules = [{ check = "state_11", expect = ["unreached"], min_depth = 3 }] }`.
+
+```bash
+python3 -m kirimasim_unr analyze docs/example/plan.json --out "$ATTEMPT_OUT/unr" --regress-out "$ATTEMPT_OUT"
+```
 
 The verdicts and reasons, and the choices the implementation made within the specification, are in [HANDOFF.md (Japanese)](HANDOFF.md#u1-の実装記録2026年12月14日). [tests/README.md (Japanese)](tests/README.md) describes the tests that run without a checker.
 

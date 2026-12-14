@@ -105,6 +105,10 @@ UNR は未達の点ごとに、次の3つのどれかを根拠と一緒に返し
 
 計画に `proof` の節を書くと、見つからない点の証明も試します（U2b）。上流シェルが到達不能と答えた点は、その証明書を Certifaiger、AIGER ツール、SAT ソルバー Kissat という InFormal とは別のツールで確かめられたときだけ `UNREACHABLE` にし、レビュー候補として出します。例題の `cp_11` と、例題 L1 で教材が到達不能とした3項目が `UNREACHABLE` になります。仮定を使う証明では、計画で必須とした動作が同じ仮定の下でも到達することを確かめ、届かなければ仮定が強すぎるとして `OVERCONSTRAINED` にします。
 
+![経路 A の証明書の検査。UNR は計画の top、clock、仮定のラベルから Tcl を作り、DUT（dut.sv）をフォークに同梱の上流シェル informal shell --certificate にかけます。ここから先の SV の展開と証明は InFormal の中で行われ、UNR はその部分を信頼します。シェルは cover ごとに、Btor2 のモデル（prop_N.btor2）、ビットレベルのモデル（prop_N.btor2.model.aig）、証明書（不変条件の回路、prop_N.btor2.cert.aig）を出します。UNR はまずモデルを照合します。bad は1つで top.label の名前、constraint は有効な仮定と同じ、AIGER の入力・ラッチ・bad・制約の数が Btor2 と同じ、実行の前後で DUT のハッシュが同じ、であることを確かめ、どれかが違えば実行の全点を ERROR にします。次に、InFormal とコードを共有しない検査器で証明書を確かめます。Certifaiger がモデルと証明書から条件の回路を作り、aigsplit が条件ごとに分け、aigtocnf で CNF にして、Kissat がどの条件も満たせない（unsat）ことを確かめます。すべて unsat なら UNREACHABLE（CERTIFICATE_CHECKED）で、レビュー候補になりえます。検査が時間切れなら INCONCLUSIVE（CERTIFICATE_CHECK_TIMEOUT）、どれかの条件を満たせたり Certifaiger が拒否したりすれば ERROR（CERTIFICATE_INVALID）で、その実行の全点が ERROR になります。検査器が確かめるのはビットレベルのモデルについての証明で、SV の展開とビット展開は InFormal を信頼します。この範囲は候補の checked_scope に書きます。到達した cover のトレースは aigsim で確かめ、必須の動作の確認に使います。](diagrams/certificate-check.ja.svg)
+
+証明書の検査器が確かめるのは、InFormal が SystemVerilog から作ったビットレベルのモデルについての証明です。モデルが本当にこの DUT・この cover・この仮定のものかは、UNR が名前と数とハッシュで照合します。SystemVerilog の展開そのものは InFormal を信頼していて、候補の `checked_scope` にそう書きます。展開も共有しない検査（経路 B）は、独自版に帰納的検査が入ってから加えます。
+
 ## 試してみる
 
 Python 3.12 以降があれば、シミュレータも検証器もなしで試験を動かせます。

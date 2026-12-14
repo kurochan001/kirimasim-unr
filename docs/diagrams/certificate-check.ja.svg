@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 930" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">経路 A：証明書を独立に検査する</title>
+  <desc id="description">UNR は計画の top、clock、仮定のラベルから Tcl を作り、DUT（dut.sv）をフォークに同梱の上流シェル informal shell --certificate にかけます。ここから先の SV の展開と証明は InFormal の中で行われ、UNR はその部分を信頼します。シェルは cover ごとに、Btor2 のモデル（prop_N.btor2）、ビットレベルのモデル（prop_N.btor2.model.aig）、証明書（不変条件の回路、prop_N.btor2.cert.aig）を出します。UNR はまずモデルを照合します。bad は1つで top.label の名前、constraint は有効な仮定と同じ、AIGER の入力・ラッチ・bad・制約の数が Btor2 と同じ、実行の前後で DUT のハッシュが同じ、であることを確かめ、どれかが違えば実行の全点を ERROR にします。次に、InFormal とコードを共有しない検査器で証明書を確かめます。Certifaiger がモデルと証明書から条件の回路を作り、aigsplit が条件ごとに分け、aigtocnf で CNF にして、Kissat がどの条件も満たせない（unsat）ことを確かめます。すべて unsat なら UNREACHABLE（CERTIFICATE_CHECKED）で、レビュー候補になりえます。検査が時間切れなら INCONCLUSIVE（CERTIFICATE_CHECK_TIMEOUT）、どれかの条件を満たせたり Certifaiger が拒否したりすれば ERROR（CERTIFICATE_INVALID）で、その実行の全点が ERROR になります。検査器が確かめるのはビットレベルのモデルについての証明で、SV の展開とビット展開は InFormal を信頼します。この範囲は候補の checked_scope に書きます。到達した cover のトレースは aigsim で確かめ、必須の動作の確認に使います。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="928" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">経路 A：証明書を独立に検査する</text>
+  <text x="36" y="76" class="note">上流シェルが出した証明書を、InFormal とコードを共有しない検査器で確かめます。</text>
+  <rect x="290" y="100" width="400" height="62" rx="12" class="sim"/>
+  <text x="490" y="126.45" class="label" text-anchor="middle"><tspan class="code">dut.sv</tspan> と DUT の中の仮定</text>
+  <text x="490" y="147.9" class="detail" text-anchor="middle">計画の top・clock・仮定のラベルから Tcl を作る</text>
+  <rect x="36" y="192" width="908" height="226" rx="14" class="group"/>
+  <path d="M 490 162 V 220" class="link"/>
+  <text x="56" y="216" class="tag muted">InFormal の中（UNR はここを信頼する）</text>
+  <rect x="240" y="222" width="500" height="66" rx="12" class="box"/>
+  <text x="490" y="250.45" class="label" text-anchor="middle">上流シェル <tspan class="code">informal shell --certificate</tspan></text>
+  <text x="490" y="271.9" class="detail" text-anchor="middle">SV を展開し、IC3 で cover ごとに証明する</text>
+  <path d="M 490 288 V 308 H 190 V 332" class="link"/>
+  <path d="M 490 288 V 332" class="link"/>
+  <path d="M 490 308 H 790 V 332" class="link"/>
+  <rect x="60" y="334" width="260" height="64" rx="12" class="plain"/>
+  <text x="190" y="361.1" class="q" text-anchor="middle">Btor2 のモデル</text>
+  <text x="190" y="382.4" class="detail" text-anchor="middle"><tspan class="code">prop_N.btor2</tspan></text>
+  <rect x="360" y="334" width="260" height="64" rx="12" class="plain"/>
+  <text x="490" y="361.1" class="q" text-anchor="middle">ビットレベルのモデル</text>
+  <text x="490" y="382.4" class="detail" text-anchor="middle"><tspan class="code">prop_N.btor2.model.aig</tspan></text>
+  <rect x="660" y="334" width="260" height="64" rx="12" class="plain"/>
+  <text x="790" y="361.1" class="q" text-anchor="middle">証明書（不変条件の回路）</text>
+  <text x="790" y="382.4" class="detail" text-anchor="middle"><tspan class="code">prop_N.btor2.cert.aig</tspan></text>
+  <path d="M 190 398 V 454" class="link"/>
+  <path d="M 430 398 V 454" class="link"/>
+  <rect x="36" y="456" width="520" height="196" rx="14" class="unr"/>
+  <text x="56" y="486" class="label">UNR がモデルを照合する</text>
+  <text x="56" y="518" class="detail">・<tspan class="code">bad</tspan> は1つで、名前は <tspan class="code">&lt;top&gt;.&lt;label&gt;</tspan></text>
+  <text x="56" y="544" class="detail">・<tspan class="code">constraint</tspan> は有効な仮定と同じ</text>
+  <text x="56" y="570" class="detail">・AIGER の入力・ラッチ・bad・制約の数が Btor2 と同じ</text>
+  <text x="56" y="596" class="detail">・実行の前後で DUT のハッシュが同じ</text>
+  <text x="56" y="634" class="detail red">どれかが違えば、その実行の全点が <tspan class="code">ERROR</tspan></text>
+  <rect x="580" y="440" width="364" height="296" rx="14" class="scope"/>
+  <text x="596" y="464" class="region">独立の検査器</text>
+  <path d="M 580 398 V 426 H 700 V 474" class="link"/>
+  <path d="M 790 398 V 474" class="link"/>
+  <rect x="600" y="476" width="324" height="62" rx="12" class="box"/>
+  <text x="762" y="502.45" class="label" text-anchor="middle">Certifaiger</text>
+  <text x="762" y="523.9" class="detail" text-anchor="middle">モデルと証明書から条件の回路を作る</text>
+  <path d="M 762 538 V 556" class="link"/>
+  <rect x="600" y="558" width="324" height="62" rx="12" class="box"/>
+  <text x="762" y="584.45" class="label" text-anchor="middle"><tspan class="code">aigsplit</tspan></text>
+  <text x="762" y="605.9" class="detail" text-anchor="middle">条件ごとに分ける（Reset、Safety など）</text>
+  <path d="M 762 620 V 638" class="link"/>
+  <rect x="600" y="640" width="324" height="62" rx="12" class="box"/>
+  <text x="762" y="666.45" class="label" text-anchor="middle"><tspan class="code">aigtocnf</tspan> と Kissat</text>
+  <text x="762" y="687.9" class="detail" text-anchor="middle">どの条件も満たせない（<tspan class="code">unsat</tspan>）か</text>
+  <path d="M 762 736 V 756 H 186 V 786" class="link"/>
+  <path d="M 762 756 H 486 V 786" class="link"/>
+  <path d="M 762 736 V 786" class="link"/>
+  <text x="194" y="778" class="small">すべて <tspan class="code">unsat</tspan></text>
+  <text x="494" y="778" class="small">時間切れ</text>
+  <text x="770" y="778" class="small">満たせた・拒否</text>
+  <rect x="36" y="788" width="300" height="72" rx="12" class="review"/>
+  <text x="186" y="819.45" class="label" text-anchor="middle"><tspan class="code">UNREACHABLE</tspan></text>
+  <text x="186" y="840.9" class="detail" text-anchor="middle"><tspan class="code">CERTIFICATE_CHECKED</tspan>。候補になりうる</text>
+  <rect x="356" y="788" width="260" height="72" rx="12" class="undecided"/>
+  <text x="486" y="819.45" class="label" text-anchor="middle"><tspan class="code">INCONCLUSIVE</tspan></text>
+  <text x="486" y="840.9" class="detail" text-anchor="middle"><tspan class="code">CERTIFICATE_CHECK_TIMEOUT</tspan></text>
+  <rect x="636" y="788" width="308" height="72" rx="12" class="error"/>
+  <text x="790" y="819.45" class="label" text-anchor="middle"><tspan class="code">ERROR</tspan></text>
+  <text x="790" y="840.9" class="detail" text-anchor="middle"><tspan class="code">CERTIFICATE_INVALID</tspan>。実行の全点</text>
+  <text x="36" y="892" class="small">確かめるのはビットレベルのモデルについての証明です。SV の展開とビット展開は InFormal を信頼します（<tspan class="code">checked_scope</tspan>）。</text>
+</svg>

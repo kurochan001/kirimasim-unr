@@ -110,7 +110,7 @@ print("OK: 2 simulations, 6 bounded runs, 1 upstream probe")
 PY
 ```
 
-2026年12月13日に [仕様書の固定版](../spec.ja.md) で確認した結果です。上流の IC3 が `cp_11` に `unreachable` を返しました。これは独自の不変条件と整合します。上流の生 JSON を直接、除外許可として扱うことはできません。証明器の採用条件とレビューは仕様書を参照してください。
+2026年12月13日に [仕様書の固定版](../spec.ja.md) で確認した結果です。上流の IC3 が `cp_11` に `unreachable` を返しました。これは独自の不変条件と整合します。上流の生 JSON を直接、除外許可として扱うことはできません。UNR は U2b で、上流シェルの証明書を独立の検査器で確かめてから判定します（手順5）。証明器の採用条件とレビューは仕様書を参照してください。
 
 ### 4. UNR で解析する
 
@@ -123,6 +123,18 @@ python3 -m kirimasim_unr analyze docs/example/plan-informal.json --out runs/anal
 ```
 
 `scan` は2点とも `MISS`、終了値0です。`analyze` は `KIRIMASIM`、`FORK`、`NATIVE`（`plan-informal.json` では `NATIVE` は不要）を使います。深さ3では、どちらの計画でも `state_10` がサンプル2で `REACHABLE`、`state_11` が `INCONCLUSIVE`、終了値4です。`state_11` の理由は、両方式では独自版が深さ3まで探し終えたことを示す `NOT_REACHED_WITHIN_DEPTH`、フォークだけでは `NO_WITNESS_WITHIN_BUDGET` です。到達例の検査と再生の記録は `runs/analyze-01/evidence/` にあります。深さを2にすると2点とも `INCONCLUSIVE` です。
+
+### 5. 到達不能を証明する（U2b）
+
+[plan-proof.json](plan-proof.json) は、`plan.json` に `formal.assumption_roles`（仮定がないので `{}`）と `proof` の節を足した計画です。`PROOF_TOOLS` に証明書の検査器を置いたディレクトリを指定します（[README](../../README.ja.md#u2b-の証明を動かす)）。
+
+```bash
+python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-01 --rerun-baseline
+```
+
+2026年12月14日、フォーク 2e6dd928、kirimasim 0.6.1（7576f3bf）、固定版の検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で、`state_10` が `REACHABLE`、`state_11` が `UNREACHABLE`（`CERTIFICATE_CHECKED`）、終了値0、レビュー候補1件でした。上流シェルの IC3 が `cp_11` の不変条件の証明書を出し、Certifaiger の9つの条件を Kissat がすべて充足不能と答えました。不変条件は `!(hi && lo)` そのものです（[U2a の調査記録](../notes/u2a-investigation-2026-12-14.ja.md#3-不変条件を-rtl-の名前に戻す)）。証拠は `runs/proof-01/evidence/<proof_key>/` にあります。
+
+宣言初期値を外した DUT（`logic hi;`）では、2値のモデルが `11` から始まれるので、シェルは `cp_11` を到達と答え、`state_11` は `UNREACHABLE` になりません（受け入れ試験 P03）。
 
 ## 確認記録
 

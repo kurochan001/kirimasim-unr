@@ -1,0 +1,71 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-l1/guarded_unit_overconstrained-result.json",
+    "coverage": "../../runs/example-l1/guarded_unit_overconstrained.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": ["guarded_unit_overconstrained.sv", "tb_guarded_unit.sv"]
+  },
+  "formal": {
+    "top": "guarded_unit",
+    "source": "guarded_unit_overconstrained.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {"name": "rst_n", "width": 1},
+      {"name": "test_mode", "width": 1},
+      {"name": "req_valid", "width": 1},
+      {"name": "enable", "width": 1},
+      {"name": "authorized", "width": 1},
+      {"name": "a", "width": 4},
+      {"name": "b", "width": 4},
+      {"name": "resp_ready", "width": 1}
+    ],
+    "assumptions": ["as_initial_reset", "as_always_permitted"],
+    "depth": 24,
+    "backends": ["informal"],
+    "timeout_s": 120,
+    "assumption_roles": {
+      "as_initial_reset": "reset",
+      "as_always_permitted": "environment"
+    },
+    "required": ["g_add", "g_deny", "g_wait", "g_stall"],
+    "parameter_overrides": {}
+  },
+  "targets": [
+    {
+      "id": "gu-deny",
+      "kind": "cover-property",
+      "name": "tb.dut.gu_deny",
+      "source": [0, 54, 2],
+      "label": "gu_deny"
+    },
+    {
+      "id": "gu-stall",
+      "kind": "cover-property",
+      "name": "tb.dut.gu_stall",
+      "source": [0, 55, 2],
+      "label": "gu_stall"
+    },
+    {
+      "id": "gu-guard",
+      "kind": "cover-property",
+      "name": "tb.dut.gu_guard",
+      "source": [0, 56, 2],
+      "label": "gu_guard"
+    },
+    {
+      "id": "gu-test",
+      "kind": "cover-property",
+      "name": "tb.dut.gu_test",
+      "source": [0, 57, 2],
+      "label": "gu_test"
+    }
+  ],
+  "proof": {
+    "routes": ["certificate"],
+    "timeout_s": 60
+  }
+}

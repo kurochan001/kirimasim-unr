@@ -1,4 +1,4 @@
-# U0 と U1 の試験
+# U0〜U2b の試験
 
 標準ライブラリの `unittest` だけを使います。リポジトリのルートで実行します。
 
@@ -7,7 +7,7 @@ python3 -m unittest discover -s tests -v   # 単体試験
 ./check.sh                                 # 単体試験と例題の scan
 ```
 
-検証器もシミュレータも要りません。`analyze` の試験は、[tests/fakes](fakes) の偽のフォーク、偽の独自版、偽の kirimasim を使います（下の「偽の検証器とシミュレータ」）。
+検証器もシミュレータも要りません。`analyze` の試験は、[tests/fakes](fakes) の偽のフォーク、偽の独自版、偽の kirimasim、偽の上流シェルと検査器を使います（下の「偽の検証器とシミュレータ」と「U2b の試験」）。
 
 各試験は一時ディレクトリに例題（`docs/example`）と[固定入力](fixtures/README.md)を複製して実行します。実行の前後で入力ファイルの SHA-256 が変わらないことも毎回検査します。リポジトリの `runs/` には書き込みません（`check.sh` の出力を除く）。
 
@@ -77,6 +77,30 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 | `VectorRanges`（2件） | VCD の `[7:0]`・`[0:3]` のような幅全体の範囲は変数名から外し、`[2]` のような選択は名前に残す。値の左への拡張 |
 
 `test_example_l1.py` は、環境変数 `FORK` と `KIRIMASIM` を指定したときだけ、[例題 L1](../docs/example-l1/README.md) の4つの計画を実際のフォークと kirimasim で実行します（L01〜L03）。基礎試験のシミュレーションも試験の中で行います。2026年12月14日に、フォーク 2e6dd928 と kirimasim 0.6.1 の 7576f3bf で4件とも合格しました。
+
+## U2b の試験
+
+`test_u2b.py` は、偽の上流シェルと偽の検査器で、証明の経路 A の判定を確かめます。計画には `formal.assumption_roles` と `proof`（`timeout_s` は5秒）を加えます。
+
+| 試験 | ID | 確かめること |
+|---|---|---|
+| `Proven`（3件） | P02、P11、P13 | `cp_11` の証明書を確かめて `UNREACHABLE`、候補1、`PENDING`、3つのキー、`checked_scope`、根拠のハッシュ、入力は不変。シェルの起動1回、Certifaiger 1回、`aigsim` 1回。基準再実行なしと、`parameter` のある DUT で申告がないときは候補にしない |
+| `NotProven`（3件） | P01 | 証明書のない到達不能は `NO_CERTIFICATE`。シェルが到達と答えた点は `SHELL_COVERED`、決着しない点は `NOT_PROVEN`。U1 の答えは `search` に残る |
+| `WrongProofs`（4件） | P05 | 条件が充足可能、Certifaiger の拒否、到達のトレースの不一致は `CERTIFICATE_INVALID`（終了3、既達の `state_10` には `notices`）。検査の時間切れは `CERTIFICATE_CHECK_TIMEOUT` |
+| `Contradictions`（3件） | P06、P09 | 再生できた到達例、再生に失敗した検証器の到達例、シミュレーションの既達と、シェルの到達不能は `DISAGREEMENT`。同じ実行の他の点は `RUN_HAS_PROBLEMS` で候補にしない |
+| `Assumptions`（4件） | P04、P08 | DUT に `en=0` の仮定（`environment`）を足し、必須の `cp_10` が到達不能なら `OVERCONSTRAINED`、終了2。仮定を外した2回目の実行（`assume -disable`）で `cp_10` は到達。確かめられなければ `REQUIRED_NOT_CONFIRMED`。条件付きの候補の適用範囲。`environment` の仮定で `formal.required` が空なら終了2 |
+| `RequiredWithoutAssumptions` | P07 | 仮定なしで必須の cover が到達不能なら所見に残し、その点は `REQUIRED_BEHAVIOUR` で候補にしない |
+| `ModelIdentity`（7件） | P10 | 別の cover・DUT にない名前の `bad`、別の制約、数の合わないビットレベルのモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違いは `ERROR` |
+| `ShellFailures`（4件） | — | シェルの終了値、報告の欠落、一覧の欠落、時間切れ |
+| `PlanChecks`（8件） | — | 役割の欠落、経路 `induction`、cover でない必須の動作、空でない `parameter_overrides`、`proof` の未知の欄、検査器の欠落は終了2で何も書かない。`proof` のない計画では証明しない |
+
+偽の上流シェル（[fakes/fake_shell.py](fakes/fake_shell.py)）は、`prove.tcl` と `dut.sv` を読み、例題について実際のシェルと同じく `cp_10` を到達（トレース）、`cp_11` を到達不能（不変条件）と答えます。証明書とトレースには `label=<cover>` を書きます。偽の検査器（[fakes/fake_checker.py](fakes/fake_checker.py)）は、その名前で cover ごとに答えを変えられます。どちらも `FAKE_SHELL`、`FAKE_CHECKERS` の JSON で壊し方を指定し、起動を記録します。検査器は `PROOF_TOOLS` の配置（`certifaiger/bin/certifaiger`、`aiger/aigsim` など）で一時ディレクトリに置きます。
+
+`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 を実際の上流シェルと固定版の検査器で確かめます（P02、P03、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で6件とも合格しました。
+
+```bash
+FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to/tools ./check.sh
+```
 
 ## 偽の検証器とシミュレータ
 

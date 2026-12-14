@@ -55,8 +55,10 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | 帰納的不変条件 | 初期状態で成り立ち、成り立っている状態から1回遷移しても成り立ち続ける不変条件です。帰納的不変条件が目標と両立しないことを示せれば、目標が到達不能だと証明できます |
 | 証明 | どの入力列でも目標に届かないことの根拠です。UNR は、有界の探索ではなく、すべての時点にわたる証明だけを到達不能の根拠にします |
 | IC3／PDR、k 帰納法 | 帰納的不変条件を自動で探し、深さに限りのない証明をする手法です。例題の参考実験では、上流の InFormal の IC3 が `cp_11` を `unreachable` と答えました |
-| 証明書 | 検証器が証明と一緒に出す、別のツールで検査できる記録です。上流の InFormal は AIGER 形式の証明回路を出せます。使えるかどうかは U2a で調べます |
-| 独立検査 | 証明を出したツールとは別の仕組みで、その証明が正しいかを確かめることです。UNR は独立検査を通った証明だけを使います |
+| 証明書 | 検証器が証明と一緒に出す、別のツールで検査できる記録です。上流の InFormal のシェルは、到達不能の cover には AIGER 形式の証明回路（不変条件）を、到達した cover にはトレースを出します。UNR は U2b でこれを使います |
+| Certifaiger、AIGER ツール、Kissat | 証明書を InFormal とは独立に検査するツールです。Certifaiger が証明回路から条件の回路を作り、AIGER ツールの `aigsplit`・`aigtocnf` で論理式（CNF）にし、SAT ソルバー Kissat がすべて満たせない（`unsat`）ことを確かめます。トレースは AIGER ツールの `aigsim` で確かめます。版はフォークの third-party.md の固定版です |
+| 経路 A、経路 B | 到達不能の証明を確かめる2つの方法です（[仕様の PR-01](spec.ja.md#pr-01証明の採用条件)）。経路 A は上流シェルの証明書を独立の検査器で確かめる方法で、U2b で実装しました。確かめる対象は InFormal が作ったビットレベルのモデルなので、SystemVerilog の展開は InFormal を信頼します。経路 B は独自版の帰納的検査で、SV の展開も共有しません（独自版の要求 N2 を待つ） |
+| 独立検査 | 証明を出したツールとは別の仕組みで、その証明が正しいかを確かめることです。UNR は独立検査を通った証明だけを使い、どこまで確かめたかを候補の `checked_scope` に書きます |
 | ソルバー | 論理式を満たす値があるかを調べるプログラムです。SAT ソルバー（CaDiCaL、Kissat など）や SMT ソルバー（Z3 など）があります |
 | Z3 | SMT ソルバーです。条件を満たす値の組があれば `sat` とその一例（モデル）を、なければ `unsat` を、結論を出せなければ `unknown` を返します。このシリーズでは kirimasim-formal-native の BMC と、kirimasim 本体の制約付きランダム化が使います。UNR 自身は直接使いません。詳しくは [Z3 の解説](z3.ja.md)にあります |
 | `sat`、`unsat`、`unknown` | ソルバーの3つの答えです。`unknown` は時間切れなどで結論が出なかったという意味で、`unsat` として扱ってはいけません |
@@ -70,7 +72,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | 結果ファイル | kirimasim が `--result=<file>` で書く JSON です。終了理由、診断、アサーションの失敗数、実行時の引数などが入ります |
 | カバレッジファイル | kirimasim が `--coverage=<file>` で書く JSON です。各点の `attempts`、`successes` などが入ります |
 | `scan` | 結果ファイルとカバレッジを読み、計画の点を照合して分けるコマンドです。U0 で実装済みで、検証器は起動しません |
-| `analyze` | `scan` の検査に加えて、未達の点の到達例を検証器で探し、kirimasim で再生して確かめるコマンドです。U1a でフォーク、U1b で独自版を加えた形を実装しました。`UNREACHABLE` はまだ出しません |
+| `analyze` | `scan` の検査に加えて、未達の点の到達例を検証器で探し、kirimasim で再生して確かめるコマンドです。U1a でフォーク、U1b で独自版を加えた形を実装しました。計画に `proof` の節があれば、U2b の証明も行い、証明書を確かめた点を `UNREACHABLE` にします |
 | 照合（対応付け） | 計画の点とカバレッジの行を、種類・完全階層名・行・列で1対1に結び付けることです |
 | ファイル番号 | カバレッジの `source` の先頭の数で、kirimasim 内部のソース表の番号です。テストベンチを変えただけでも変わることがあります。UNR は番号を計画の `sources` の並びと結び付けず、不透明な値として扱います。番号だけの違いは警告 `SOURCE_FILE_NUMBER_CHANGED` にとどめます |
 | 再生 | 到達例の入力を、元の DUT に kirimasim の4値のシミュレーションで与え直し、本当にその点が成り立つかを確かめることです（U1a で実装） |
@@ -79,15 +81,18 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | 基準再実行 | 結果ファイルに記録された引数で元のシミュレーションをやり直し、同じ結果になるかを確かめることです。シミュレーションの後で RTL が変わっていないことの確認に使います。`analyze` の `--rerun-baseline` で行います（U1a） |
 | 初回リセットの仮定 | 最初のクロックでリセットがかかっていることを、形式検証の仮定として書いたものです。例題 L1 では `as_initial_reset: assume property (@(posedge clk) !at_start \|\| !rst_n);` と書きます。仮定なので、計画の `formal.assumptions` にも書きます |
 | `initial_unknown` | 到達例の検査記録（`check.json`）の欄です。再生の時点0で X だった信号を並べます。リセットで上書きされ、時点1以降が到達例と一致したので `REACHABLE` を妨げなかった信号です |
-| レビュー候補 | 独立に検査した証明があり、矛盾のない到達不能の点です。`review-candidates.json` に `review=PENDING` で出します。除外するかどうかは人が決めます。U0 と U1 では常に0件です |
+| レビュー候補 | 独立に検査した証明があり、矛盾のない到達不能の点です。`review-candidates.json` に `review=PENDING` で出します。除外するかどうかは人が決めます。U0、U1 と `proof` のない計画では常に0件です。基準再実行をしていない、同じ実行にエラーや食い違いがある、などの点は `UNREACHABLE` でも候補にせず、理由を `withheld` に記録します |
+| 仮定の役割 | 計画の `formal.assumption_roles` で、仮定ごとに `reset`（初期化）か `environment`（契約などの環境）を決めます。`environment` の仮定に頼る到達不能は「指定した環境の下で到達不能」という条件付きの結果になり、仮定を外した実行の結果も並べます |
+| 必須の動作 | 計画の `formal.required` に並べる、仮定の下でも必ず到達しなければならない cover です。1つでも到達不能になれば、仮定が強すぎるとして `OVERCONSTRAINED` にします。教材の `goals` と同じものです |
 | `point_key`、`model_key`、`run_key` | 点、形式検証のモデル、実行の条件をそれぞれ表すハッシュ（SHA-256）です。別の設計や条件で得た判定を、誤って使い回さないために使います |
+| `proof_key` | 上流シェルの証明の1回の実行を表すハッシュです。`analyze` はその証拠（Tcl、報告、証明書、検査の記録）を `evidence/<proof_key>/` に置きます |
 | `search_key` | 検証器の1回の実行を表すハッシュです。同じモデルの cover は検証器ごとにまとめて1回で探すので、対象を除いたモデル、深さ、時間制限、検証器の種類と実行ファイルのハッシュから作ります。`analyze` はその実行の証拠を `evidence/<search_key>/` に置きます |
 | 証拠（evidence） | `analyze` が判定の根拠として出力先の `evidence/` に残すファイルです。検証器の出力、到達例の検査記録（`check.json`）、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形があり、`manifest.json` が全部のハッシュを持ちます |
 | 内部予算 | 検証器が内部で決めている時間の上限です。フォークはプロパティ1つに3秒、全体で25秒、独自版は Z3 への問い合わせ1回に3秒です。計画の `timeout_s` は外から止めるための上限で、内部予算は延びません |
 | `NOT_REACHED` | 独自版が、決めた深さまでのすべてのサンプルを調べて到達例がなかったと報告する状態です。UNR は `INCONCLUSIVE`（理由 `NOT_REACHED_WITHIN_DEPTH`）にします。深さの先で届くかもしれないので、到達不能とは言いません。フォークにはこの状態がなく、見つからなければ `INCONCLUSIVE` です |
 | 通知（notices） | 到達例で `REACHABLE` と決まった点で、もう一方の検証器が時間切れになったり壊れた出力を返したりしたことの記録です。判定は変えず、`report.json` の点の `notices` に残して終了値を上げます |
 | `manifest.json` | 出力先に最後に書くファイルです。入力と生成物のハッシュ、実行条件、終了値を記録します。これがない出力先は未完成です |
-| 段階（U0〜U5） | UNR の開発段階です。U0 で読み、U1 で到達例を探して再生し、U2 で証明を検査してレビュー候補を出し、U3〜U5 でコードカバレッジなどに広げます。詳しくは[仕様の第2節](spec.ja.md#2-開発段階)にあります |
+| 段階（U0〜U5） | UNR の開発段階です。U0 で読み、U1 で到達例を探して再生し、U2 で証明を検査してレビュー候補を出し（U2b の経路 A は実装済み）、U3〜U5 でコードカバレッジなどに広げます。詳しくは[仕様の第2節](spec.ja.md#2-開発段階)にあります |
 | 例題（L0〜L3） | 段階ごとに使う回路です。L0 は2ビットの FSM、L1 は教材 `local-coverage-unreachable` の回路です。詳しくは[開発の優先順位](development-priorities.ja.md#例題のはしご)にあります |
 
 ## scan の分類
@@ -118,13 +123,13 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | `NOT_RUN` | 解析していません。`scan` では `HIT` と `MISS` の点がこれで、理由は `SCAN_ONLY` です。試行0回の点も、理由 `NO_ATTEMPT` でこれになります |
 | `MAPPING_ERROR` | 照合できなかった点です |
 
-いまの `scan` が出す判定は `NOT_RUN`、`UNSUPPORTED`、`MAPPING_ERROR` の3つだけです。`analyze`（U1）はこれに `REACHABLE`、`INCONCLUSIVE`、`INCONSISTENT`、`ERROR`、`DISAGREEMENT` を加えます。既達の点は `NOT_RUN`（理由 `ALREADY_HIT`）です。`UNREACHABLE` はまだ出しません。
+いまの `scan` が出す判定は `NOT_RUN`、`UNSUPPORTED`、`MAPPING_ERROR` の3つだけです。`analyze`（U1）はこれに `REACHABLE`、`INCONCLUSIVE`、`INCONSISTENT`、`ERROR`、`DISAGREEMENT` を加えます。既達の点は `NOT_RUN`（理由 `ALREADY_HIT`）です。計画に `proof` があれば、U2b の証明で `UNREACHABLE`（理由 `CERTIFICATE_CHECKED`）も出します。
 
 ## 終了値
 
 | 値 | 意味 |
 |---:|---|
-| 0 | 正常に終わりました。`scan` では、選んだ点がすべて `HIT` か `MISS` です。`analyze` では、選んだ点がすべて既達か `REACHABLE` です |
+| 0 | 正常に終わりました。`scan` では、選んだ点がすべて `HIT` か `MISS` です。`analyze` では、選んだ点がすべて既達か `REACHABLE` か `UNREACHABLE` です |
 | 2 | 計画・入力・照合の誤り、仮定の矛盾（`INCONSISTENT`）、基準再実行の不一致、または出力先が既にあります |
 | 3 | 実行の失敗や内部エラーです。`analyze` では、検証器の失敗、壊れた報告、到達例の検査や再生の失敗（`ERROR`）もこれです |
 | 4 | 試行0回の点、対応範囲外の点、時間切れや未決着の点が残っています |
@@ -141,5 +146,5 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) | 検証計画に沿って回帰テストを実行するツールです。承認した除外はこちらの計画に書きます |
 | [kirima-meta](https://github.com/kurochan001/kirima-meta) | シリーズのリポジトリの版をまとめて管理します。kirimasim-unr も管理対象です |
 | [lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook) | LSI 検証の手引きです。例 `local-coverage-unreachable` は UNR と同じ分類を SBY と Verilator で行う教材で、UNR は分類の言葉をこれに合わせています |
-| InFormal | kirimasim-formal の上流の形式検証ツールです。`informal shell` から IC3 などを使えます |
+| InFormal | kirimasim-formal の上流の形式検証ツールです。`informal shell` から IC3 などを使えます。UNR は U2b で、フォークに同梱のこのシェルに証明書を出させます |
 | slang | SystemVerilog のコンパイラのフロントエンドです。kirimasim と kirimasim-formal-native が使います |

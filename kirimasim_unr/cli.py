@@ -29,7 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
                                      parser_class=_Parser)
     for name, summary in (
         ("scan", "結果ファイルとカバレッジを読み、計画の点を照合・分類します（検証器は起動しません）"),
-        ("analyze", "scan の照合に加えて、未達の点の到達例を検証器で探し、元の DUT で再生して確かめます（U1）"),
+        ("analyze", "scan の照合に加えて、未達の点の到達例を検証器で探し、元の DUT で再生して確かめます（U1）。"
+                    "計画に proof があれば、上流シェルの証明書を独立の検査器で確かめて到達不能を判定します（U2b）"),
     ):
         command = commands.add_parser(name, help=summary, description=summary)
         command.add_argument("plan", help="検証計画の JSON ファイル")
@@ -45,7 +46,11 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="到達例の再生に使う kirimasim の実行ファイル（省略時は環境変数 KIRIMASIM）")
             command.add_argument("--rerun-baseline", action="store_true",
                                  help="元のシミュレーションを同じ引数と種で再実行し、design とカバレッジが"
-                                      "一致することを確かめてから解析します（仕様 IN-02.5）")
+                                      "一致することを確かめてから解析します（仕様 IN-02.5）。レビュー候補に必要です")
+            command.add_argument("--proof-tools", metavar="DIR",
+                                 help="証明書の検査器（certifaiger/bin/certifaiger、aiger/aigsim・aigsplit・aigtocnf、"
+                                      "kissat/build/kissat）を置いたディレクトリ（省略時は環境変数 PROOF_TOOLS）。"
+                                      "計画に proof があるときだけ使います")
     return parser
 
 
@@ -62,12 +67,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if options.command == "analyze":
             executables = Executables(informal=options.informal, native=options.native,
-                                      kirimasim=options.kirimasim, rerun_baseline=options.rerun_baseline)
+                                      kirimasim=options.kirimasim, rerun_baseline=options.rerun_baseline,
+                                      proof_tools=options.proof_tools)
             analyzed = run_analyze(options.plan, options.out, args_list, executables)
             print(f"analyze を終えました（終了値 {analyzed.exit_code}）")
             for line in summary_lines(analyzed.report):
                 print(line)
-            print(f"  レビュー候補 0 件（U1 は到達不能を判定しません）")
+            if "proof" in analyzed.report.get("analysis", {}):
+                print(f"  レビュー候補 {analyzed.candidates} 件（除外は人がレビューで決めます）")
+            else:
+                print("  レビュー候補 0 件（計画に proof がないので、到達不能を判定しません）")
             print(f"  出力: {analyzed.out}")
             return analyzed.exit_code
         outcome = run_scan(options.plan, options.out, args_list)

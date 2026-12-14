@@ -22,11 +22,11 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 
 ### いま使えるのは何ですか？
 
-U0 の `scan` と、U1a〜U1c の `analyze` です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。到達不能（`UNREACHABLE`）の判定はまだ出しません。
+U0 の `scan`、U1a〜U1c の `analyze`、U2b の証明（経路 A）です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の点の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。計画に `proof` の節があれば、見つからない点の証明も試し、上流シェルの証明書を独立の検査器で確かめた点だけを到達不能（`UNREACHABLE`）にして、レビュー候補を出します。
 
 ### 何を用意すれば動きますか？
 
-Python 3.12 以降だけです。標準ライブラリ以外の依存はありません。`./check.sh` は、リポジトリに入っている固定の入力で試験を実行するので、シミュレータも検証器も要りません。自分のシミュレーション結果を `scan` するには、kirimasim 0.6.1 で `--result` と `--coverage` を付けて実行した出力が必要です。`analyze` には、さらに kirimasim 0.6.1 の実行ファイル（再生に使います）と、計画の `formal.backends` で選んだ検証器（フォークの `kirimasim-formal` と `informal`、独自版の `kirimasim-formal-native`）が要ります。`./check.sh` の `analyze` の試験は、`tests/fakes` の偽の検証器と偽のシミュレータで動くので、どちらも要りません。
+Python 3.12 以降だけです。標準ライブラリ以外の依存はありません。`./check.sh` は、リポジトリに入っている固定の入力で試験を実行するので、シミュレータも検証器も要りません。自分のシミュレーション結果を `scan` するには、kirimasim 0.6.1 で `--result` と `--coverage` を付けて実行した出力が必要です。`analyze` には、さらに kirimasim 0.6.1 の実行ファイル（再生に使います）と、計画の `formal.backends` で選んだ検証器（フォークの `kirimasim-formal` と `informal`、独自版の `kirimasim-formal-native`）が要ります。証明（U2b）には、さらに証明書の検査器が要ります（下の「証明に何が要りますか？」）。`./check.sh` の `analyze` の試験は、`tests/fakes` の偽の検証器、偽のシミュレータ、偽の検査器で動くので、どれも要りません。
 
 ### どんなカバレッジに対応していますか？
 
@@ -40,7 +40,7 @@ U0 は、DUT に書いた名前付きの `cover property` だけを対象にし�
 
 ### 検証器が `unreachable` と答えたら、それを信じてよいですか？
 
-そのままでは使いません。例題では、上流の InFormal の IC3 が `cp_11` に `unreachable` と答えています。この答えは正しいのですが、UNR は検証器の生の答えを調査用の情報として残すだけです。U2 では、証明を出した検証器とは独立に、その証明が正しいかを検査できた点だけを `UNREACHABLE` にします。2026年12月14日の [U2a の調査](notes/u2a-investigation-2026-12-14.ja.md)では、この `cp_11` の証明書（不変条件は `!(hi && lo)`）を、InFormal とコードを共有しない検査器 Certifaiger と SAT ソルバー Kissat で確かめられました。U1 では `UNREACHABLE` を一切出しません。
+そのままでは使いません。例題では、上流の InFormal の IC3 が `cp_11` に `unreachable` と答えています。この答えは正しいのですが、UNR は検証器の生の答えを調査用の情報として残すだけです。U2 では、証明を出した検証器とは独立に、その証明が正しいかを検査できた点だけを `UNREACHABLE` にします。2026年12月14日の [U2a の調査](notes/u2a-investigation-2026-12-14.ja.md)では、この `cp_11` の証明書（不変条件は `!(hi && lo)`）を、InFormal とコードを共有しない検査器 Certifaiger と SAT ソルバー Kissat で確かめられました。同じ日に実装した U2b では、計画に `proof` の節を書くと、`analyze` がこの手順を自動で行い、確かめた `cp_11` を `UNREACHABLE` にしてレビュー候補を出します。シェルが `unreachable` と答えても、証明書がなかったり検査が通らなかったりすれば `INCONCLUSIVE` か `ERROR` のままです。U1 の探索だけでは `UNREACHABLE` を出しません。
 
 ### 到達例が見つかったのに、なぜ kirimasim で再生するのですか？
 
@@ -56,7 +56,7 @@ U0 は、DUT に書いた名前付きの `cover property` だけを対象にし�
 
 ### 強すぎる仮定（過剰な仮定）はどうやって見つけるのですか？
 
-U2 で2つの確認をします。1つは、仮定を外したモデルでの結果を並べることです。外すと届く点は、その仮定に頼った到達不能だと分かります。もう1つは、シミュレーションで既に起きている点と、計画で必須とした cover が、その仮定の下でも届くことを確かめることです。届かなくなる点が1つでもあれば、判定は `INCONSISTENT`、理由は `OVERCONSTRAINED` になり、その仮定に頼る候補は出しません。
+U2 で2つの確認をします（U2b で実装済み）。1つは、仮定を外したモデルでの結果を並べることです。外すと届く点は、その仮定に頼った到達不能だと分かります。もう1つは、シミュレーションで既に起きている点と、計画で必須とした cover が、その仮定の下でも届くことを確かめることです。届かなくなる点が1つでもあれば、判定は `INCONSISTENT`、理由は `OVERCONSTRAINED` になり、その仮定に頼る候補は出しません。
 
 ### 時間切れになった点はどうなりますか？
 
@@ -162,6 +162,22 @@ kirimasim 0.6.1 の結果ファイルとカバレッジです。実行時の引�
 
 U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形で、条件が1サンプルで決まる cover だけです。`##`、`|->`、`$past` などを使う cover は、到達時点を確かめられないので `COVER_NOT_SINGLE_SAMPLE` です。DUT に計画のクロック以外の `posedge` や `negedge`（非同期リセットを含みます）があれば `CLOCK_NOT_SUPPORTED` で、検証器を起動しません。
 
+### UNREACHABLE になった点はどうすればよいですか？
+
+まず `review-candidates.json` を開きます。候補には、点のキー、適用範囲（`scope` が `reset` なら初期化の仮定だけ、`environment` なら環境の仮定の下での到達不能）、確かめた範囲（`checked_scope`）、根拠にした証拠のパスとハッシュ、仮定を外した実行の結果（`without_environment`）が入っています。そのうえで、仕様ではその点が本当に起きないはずかを確かめます。起きるはずなら RTL の不具合です。起きないはずで除外するなら、理由・根拠・承認者と一緒に kirimasim-regress の計画に書きます。`UNREACHABLE` でも候補にならなかった点は、`report.json` の点の `withheld` に理由があります（`BASELINE_NOT_RERUN` なら `--rerun-baseline` を付けて実行し直します）。
+
+### 証明に何が要りますか？
+
+計画の `proof` の節（`{"routes": ["certificate"], "timeout_s": 60}`）、仮定ごとの役割（`formal.assumption_roles`）、フォークに同梱の上流シェル（`informal`。`kirimasim-formal` と同じディレクトリ）、証明書の検査器です。検査器は Certifaiger、AIGER ツール、Kissat を固定版でビルドし、1つのディレクトリにまとめて `PROOF_TOOLS` か `--proof-tools` で指定します（[README](../README.ja.md#u2b-の証明を動かす)）。検査器がなければ、`analyze` は何も起動せずに終了値2で止まります。証明書を検査できない答えは使わないからです。
+
+### OVERCONSTRAINED と出ました
+
+計画の `formal.required` に並べた必須の動作の cover が、仮定の下で到達不能になったという知らせです。仮定が本来起きる動作まで消しているので、その仮定の下で証明した到達不能はどれも信用できません。証明した点はすべて `INCONSISTENT`（終了値2）になり、候補は出ません。仮定を見直してください。[例題 L1](example-l1/README.md) では、教材の強すぎる仮定 `as_always_permitted` で `g_deny` が到達不能になり、この判定になります。
+
+### PROOF_AGAINST_WITNESS、PROOF_AGAINST_SIMULATION と出ました
+
+上流シェルが到達不能と答えた点に、検証器の到達例があった、またはシミュレーションで既に成功していたという食い違いです（`DISAGREEMENT`、終了値3）。どちらかが誤っているので、同じ実行の他の点も候補にしません。証拠の `proof.json` と、到達例の `check.json` やシミュレーションの結果を比べてください。
+
 ### assert の所見（findings）とは何ですか？
 
 検証器が DUT の `assert` の違反を見つけたときに、`report.json` の `analysis.findings` に残す記録です。設計の不具合の手がかりですが、cover の判定には使いません。cover は自分の到達例で判定します。再生で失敗したアサーションが、検証器の報告にある `assert` なら許し、`assume` なら到達例が合法な経路ではないので `ERROR` にします。assert を仮定に加えることもしません。
@@ -178,7 +194,7 @@ UNR は手元だけで動き、外部のサービスにデータを送りませ�
 
 ### 除外はどこに、誰が記録しますか？
 
-人が kirimasim-regress の計画の `[[coverage.exclude]]` に、理由・根拠・承認者と一緒に書きます。UNR はレビュー候補に、写すための項目（点、理由の分類、根拠にした証拠の場所とハッシュなど）を添えますが、承認者の欄は書きません。UNR は元のカバレッジのデータを書き換えず、除外を適用するのは kirimasim-regress です。
+人が kirimasim-regress の計画の `[[coverage.exclude]]` に、理由・根拠・承認者と一緒に書きます。UNR はレビュー候補に、写すための項目（点、適用範囲、根拠にした証拠の場所とハッシュなど）を添えますが、承認者の欄は書きません。候補の `exclude_draft` の書式は、回帰側と合わせて U5 で決めます。UNR は元のカバレッジのデータを書き換えず、除外を適用するのは kirimasim-regress です。
 
 ### 教材 `local-coverage-unreachable` とは何が違いますか？
 
@@ -186,8 +202,8 @@ UNR は手元だけで動き、外部のサービスにデータを送りませ�
 
 ### UNR は Z3 を使いますか？
 
-UNR 自身は使いません。Z3 を使うのは、UNR が U1b から呼び出している kirimasim-formal-native です。回路の動きと cover の条件を Z3 に渡して、到達例を探します。U2b では、到達不能の証明を独立に検査する手段の候補にもなります。kirimasim 本体も制約付きランダム化に Z3 を使いますが、UNR とは直接関係しません。詳しくは [Z3 の解説](z3.ja.md)にあります。
+UNR 自身は使いません。Z3 を使うのは、UNR が U1b から呼び出している kirimasim-formal-native です。回路の動きと cover の条件を Z3 に渡して、到達例を探します。独自版に帰納的検査（要求 N2）が入れば、到達不能の証明を独立に検査する手段（経路 B）にもなります。U2b で実装した経路 A の検査は、Z3 ではなく SAT ソルバー Kissat を使います。kirimasim 本体も制約付きランダム化に Z3 を使いますが、UNR とは直接関係しません。詳しくは [Z3 の解説](z3.ja.md)にあります。
 
 ### kirimasim-formal と kirimasim-formal-native は何が違いますか？
 
-kirimasim-formal は、形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で有界の探索をし、到達例を VCD で出します。kirimasim-formal-native は、C++ の slang と Z3 による独自の検証器で、1ビットの同期回路を探索し、到達例を JSON で出します。UNR は U1a で kirimasim-formal から使い始め、U1b で kirimasim-formal-native を加えて2つを比べるようになりました。どちらも、いまの共通の CLI は有界の探索だけです。
+kirimasim-formal は、形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で有界の探索をし、到達例を VCD で出します。kirimasim-formal-native は、C++ の slang と Z3 による独自の検証器で、1ビットの同期回路を探索し、到達例を JSON で出します。UNR は U1a で kirimasim-formal から使い始め、U1b で kirimasim-formal-native を加えて2つを比べるようになりました。どちらも、いまの共通の CLI は有界の探索だけです。U2b の証明には、kirimasim-formal に同梱の上流シェル（`informal shell`）を使います。

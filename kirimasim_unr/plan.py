@@ -33,6 +33,9 @@ TARGET_KINDS = DIRECTIVE_KINDS + BIN_KINDS
 SUPPORTED_KIND = "cover-property"
 
 BACKENDS = ("informal", "native")
+# U2b: the certificate route only. The induction route waits for the native checker's N2.
+PROOF_ROUTES = ("certificate",)
+ASSUMPTION_ROLES = ("reset", "environment")
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
@@ -55,6 +58,14 @@ class Target:
 class FormalInput:
     name: str
     width: int
+
+
+@dataclass(frozen=True)
+class Proof:
+    """The plan's ``proof`` section (U2b): which routes, and the shell's time limit."""
+
+    routes: tuple[str, ...]
+    timeout_s: int
 
 
 @dataclass(frozen=True)
@@ -87,6 +98,15 @@ class Plan:
     timeout_s: int
     backends: tuple[str, ...]
     targets: tuple[Target, ...]
+    # U2b. Roles of the assumptions, required covers, the declared parameter
+    # overrides of the simulation instance (None when not declared) and the proof.
+    assumption_roles: dict[str, str]
+    required: tuple[str, ...]
+    parameter_overrides: dict[str, int] | None
+    proof: Proof | None
+
+    def environment(self) -> tuple[str, ...]:
+        return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
 
     @property
     def canonical_sha256(self) -> str:
@@ -111,7 +131,7 @@ def load_plan(path_text: str) -> Plan:
 
 
 def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
-    require_object(data, display, None, ("schema", "simulation", "formal", "targets"))
+    require_object(data, display, None, ("schema", "simulation", "formal", "targets"), ("proof",))
     if data["schema"] != PLAN_SCHEMA:
         raise InputError(
             display, "schema", f"未知の版 {data['schema']!r} です（{PLAN_SCHEMA} だけを受理します）"
@@ -142,6 +162,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         "formal",
         ("top", "source", "clock", "edge", "initial", "inputs", "assumptions", "depth", "backends",
          "timeout_s"),
+        ("assumption_roles", "required", "parameter_overrides"),
     )
     formal_top = _identifier(formal["top"], display, "formal.top")
     formal_source = _plan_file(formal["source"], display, "formal.source", base)
@@ -155,6 +176,14 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     depth = require_uint(formal["depth"], display, "formal.depth", limit=256, minimum=2)
     timeout_s = require_uint(formal["timeout_s"], display, "formal.timeout_s", limit=U64, minimum=1)
     backends = _backends(formal["backends"], display)
+    proof = _proof(data["proof"], display) if "proof" in data else None
+    roles = _roles(formal.get("assumption_roles"), display, assumptions, proof is not None)
+    required = _required(formal.get("required", []), display)
+    if proof is not None and any(r == "environment" for r in roles.values()) and not required:
+        raise InputError(display, "formal.required",
+                         "環境の仮定（role が environment）を使う証明には、必須の動作の cover が1つ以上要ります"
+                         "（仕様 PR-01。強すぎる仮定を見つけるため）")
+    overrides = _overrides(formal["parameter_overrides"], display) if "parameter_overrides" in formal else None
 
     targets = _targets(data["targets"], display, instance)
 
@@ -179,6 +208,10 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         timeout_s=timeout_s,
         backends=backends,
         targets=targets,
+        assumption_roles=roles,
+        required=required,
+        parameter_overrides=overrides,
+        proof=proof,
     )
 
 
@@ -264,6 +297,65 @@ def _backends(value: Any, display: str) -> tuple[str, ...]:
             raise InputError(display, f"formal.backends[{i}]", f"検証器 {name!r} が重複しています")
         names.append(name)
     return tuple(names)
+
+
+def _proof(value: Any, display: str) -> Proof:
+    section = require_object(value, display, "proof", ("routes", "timeout_s"))
+    items = require_list(section["routes"], display, "proof.routes")
+    if not items:
+        raise InputError(display, "proof.routes", "空です")
+    routes: list[str] = []
+    for i, item in enumerate(items):
+        route = require_text(item, display, f"proof.routes[{i}]")
+        if route == "induction":
+            raise InputError(display, f"proof.routes[{i}]",
+                             "経路 B（induction）は独自版の帰納的検査（要求 N2）が入るまで使えません")
+        if route not in PROOF_ROUTES:
+            raise InputError(display, f"proof.routes[{i}]", f"未知の経路 {route!r} です")
+        if route in routes:
+            raise InputError(display, f"proof.routes[{i}]", f"経路 {route!r} が重複しています")
+        routes.append(route)
+    timeout_s = require_uint(section["timeout_s"], display, "proof.timeout_s", limit=U32, minimum=1)
+    return Proof(tuple(routes), timeout_s)
+
+
+def _roles(value: Any, display: str, assumptions: tuple[str, ...], needed: bool) -> dict[str, str]:
+    if value is None:
+        if needed:
+            raise InputError(display, "formal.assumption_roles",
+                             "証明（proof）には、仮定ごとの役割（reset か environment）が要ります。仮定がなければ {} です")
+        return {}
+    roles = require_object(value, display, "formal.assumption_roles", (), allow_unknown=True)
+    for label, role in roles.items():
+        if label not in assumptions:
+            raise InputError(display, join("formal.assumption_roles", label), "formal.assumptions にない仮定です")
+        if role not in ASSUMPTION_ROLES:
+            raise InputError(display, join("formal.assumption_roles", label),
+                             f"役割 {role!r} は reset か environment ではありません")
+    missing = [a for a in assumptions if a not in roles]
+    if missing:
+        raise InputError(display, "formal.assumption_roles", f"仮定 {', '.join(missing)} の役割がありません")
+    return dict(roles)
+
+
+def _required(value: Any, display: str) -> tuple[str, ...]:
+    items = require_list(value, display, "formal.required")
+    labels: list[str] = []
+    for i, item in enumerate(items):
+        label = _identifier(item, display, f"formal.required[{i}]")
+        if label in labels:
+            raise InputError(display, f"formal.required[{i}]", f"cover {label!r} が重複しています")
+        labels.append(label)
+    return tuple(labels)
+
+
+def _overrides(value: Any, display: str) -> dict[str, int]:
+    overrides = require_object(value, display, "formal.parameter_overrides", (), allow_unknown=True)
+    if overrides:
+        raise InputError(display, "formal.parameter_overrides",
+                         "U2b はパラメーターを上書きしないインスタンスだけを扱います（{} だけを受理します）。"
+                         "到達例の探索と再生が DUT の既定値で展開するためです")
+    return {}
 
 
 def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:

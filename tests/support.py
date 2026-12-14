@@ -238,7 +238,24 @@ class AnalyzeCase(ScanCase):
             path.write_text(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[0] = {target!r}\n"
                             f"runpy.run_path({target!r}, run_name='__main__')\n", encoding="utf-8")
             path.chmod(0o755)
-        (self.bin / "informal").write_text("fake\n", encoding="utf-8")
+        for name, script in (("informal", "fake_shell.py"),):
+            path = self.bin / name
+            target = str(FAKES / script)
+            path.write_text(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[0] = {target!r}\n"
+                            f"runpy.run_path({target!r}, run_name='__main__')\n", encoding="utf-8")
+            path.chmod(0o755)
+        self.tools = self.base / "tools"
+        checker = str(FAKES / "fake_checker.py")
+        for tool, relative in (("certifaiger", "certifaiger/bin/certifaiger"), ("aigsim", "aiger/aigsim"),
+                               ("aigsplit", "aiger/aigsplit"), ("aigtocnf", "aiger/aigtocnf"),
+                               ("kissat", "kissat/build/kissat")):
+            path = self.tools / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"#!{sys.executable}\nimport runpy, sys\nsys.argv[:1] = [{checker!r}, {tool!r}]\n"
+                            f"runpy.run_path({checker!r}, run_name='__main__')\n", encoding="utf-8")
+            path.chmod(0o755)
+        self.shell_log = self.base / "shell.log"
+        self.checker_log = self.base / "checkers.log"
         self.fork_log = self.base / "fork.log"
         self.native_log = self.base / "native.log"
         self.sim_log = self.base / "kirimasim.log"
@@ -249,6 +266,9 @@ class AnalyzeCase(ScanCase):
             "FAKE_FORK_LOG": str(self.fork_log),
             "FAKE_NATIVE_LOG": str(self.native_log),
             "FAKE_KIRIMASIM_LOG": str(self.sim_log),
+            "PROOF_TOOLS": str(self.tools),
+            "FAKE_SHELL_LOG": str(self.shell_log),
+            "FAKE_CHECKERS_LOG": str(self.checker_log),
         }
         self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=list(self.backends)))
 
@@ -261,6 +281,16 @@ class AnalyzeCase(ScanCase):
         path = self.base / "native.json"
         path.write_text(json.dumps(changes), encoding="utf-8")
         self.extra_env["FAKE_NATIVE"] = str(path)
+
+    def shell_scenario(self, **changes: Any) -> None:
+        path = self.base / "shell.json"
+        path.write_text(json.dumps(changes), encoding="utf-8")
+        self.extra_env["FAKE_SHELL"] = str(path)
+
+    def checker_scenario(self, **changes: Any) -> None:
+        path = self.base / "checkers.json"
+        path.write_text(json.dumps(changes), encoding="utf-8")
+        self.extra_env["FAKE_CHECKERS"] = str(path)
 
     def sim_scenario(self, **changes: Any) -> None:
         path = self.base / "kirimasim.json"

@@ -100,6 +100,7 @@ def build_documents(
     simulation: dict[str, Any],
     outcomes: dict[str, dict[str, Any]] | None = None,
     extra: dict[str, Any] | None = None,
+    candidates: list[dict[str, Any]] | None = None,
 ) -> Documents:
     """The three documents. ``outcomes`` gives analyze's verdict of each point by ID;
     without it every point gets the scan verdict."""
@@ -148,7 +149,7 @@ def build_documents(
     return Documents(
         points={"schema": POINTS_SCHEMA, "points": point_rows},
         report=report,
-        review={"schema": REVIEW_SCHEMA, "candidates": []},
+        review={"schema": REVIEW_SCHEMA, "candidates": list(candidates or [])},
     )
 
 

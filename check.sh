@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Local check for U0 and U1a: the unit tests, then the scan of the example plan.
+# Local check for U0 to U2b: the unit tests, then the scan of the example plan.
 # Usage: ./check.sh [new output directory]   (default: runs/check-<UTC time>-<pid>)
 # PYTHON selects the interpreter; KIRIMASIM enables the tests with a real simulator,
-# and FORK with it the analyze tests with the real kirimasim-formal fork.
+# FORK with it the analyze tests with the real kirimasim-formal fork, NATIVE the native checker,
+# and PROOF_TOOLS (with FORK and KIRIMASIM) the proof tests with the pinned certificate checkers.
 set -euo pipefail
 cd "$(dirname "$0")"
 python="${PYTHON:-python3}"

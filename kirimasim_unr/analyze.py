@@ -5,7 +5,12 @@ handle, each checker of ``formal.backends`` searches the DUT once up to the
 plan's depth. UNR checks every report against the plan and the simulation,
 checks and replays every witness of a selected cover on the unchanged DUT
 with kirimasim (spec BMC-01, BMC-02), and combines the checkers' answers per
-point. Nothing is proven unreachable here.
+point. Nothing is proven unreachable by the searches.
+
+With a ``proof`` section in the plan (U2b), the upstream shell then proves
+every cover of the DUT once, writing certificates that independent tools
+check (spec PR-01, route A); ``unreachable`` combines that with the
+searches and builds the review candidates.
 """
 
 from __future__ import annotations
@@ -16,12 +21,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backends, baseline, screen
+from . import __version__, backends, baseline, certificates, proof, screen, unreachable
 from .backends import Backend, BackendRun, Problem
 from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
 from .jsonutil import dump_document, load_json, sha256_hex
-from .keys import search_key
+from .keys import proof_key, search_key
 from .replay import Finding, ReplayContext, read_witness, replay_witness, witness_from_trace
 from .report import OutputDirectory, build_documents, publish, write_file
 from .scan import Prepared, manifest_base, point_rows, prepare, simulation_record
@@ -40,6 +45,7 @@ class Executables:
     native: str | None = None
     kirimasim: str | None = None
     rerun_baseline: bool = False
+    proof_tools: str | None = None
 
     def given(self, backend: Backend) -> str | None:
         return getattr(self, backend.name)
@@ -50,6 +56,7 @@ class AnalyzeOutcome:
     exit_code: int
     out: str
     report: dict
+    candidates: int = 0
 
 
 @dataclass
@@ -157,9 +164,16 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             continue
         targets.append(point)
 
+    covers = _covers_in_instance(prep)
+    if plan.proof is not None:
+        unknown = [label for label in plan.required if label not in covers]
+        if unknown:
+            raise InputError(plan.display, "formal.required",
+                             f"{', '.join(unknown)} は DUT のインスタンス直下の cover ではありません")
     simulator = None
     searches: list[Search] = []
     tools: dict[str, Any] = {"kirimasim-unr": __version__, "simulator": prep.run.tool}
+    shell = check_tools = None
     if targets:
         for name in plan.backends:
             backend = backends.BACKENDS[name]
@@ -169,6 +183,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             files = [search.executable] + [search.executable.parent / c for c in search.backend.companions]
             tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
         tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
+        if plan.proof is not None:
+            shell, check_tools = _proof_tools(executables)
+            tools["proof"] = {"informal": sha256_hex(shell.read_bytes()), **check_tools.hashes()}
 
     if executables.rerun_baseline and simulator is None:
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（基準再実行用）")
@@ -198,17 +215,89 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis)
         for point in targets:
             outcomes[point.target.id] = _decide(point, searches, plan.depth)
+    review: list[dict[str, Any]] = []
+    if targets and plan.proof is not None:
+        assert shell is not None and check_tools is not None
+        _prove(prep, out, shell, check_tools, tools["proof"], targets, covers, outcomes, analysis)
+        required_ids = {p.target.id for p in prep.points if p.target.label in plan.required}
+        unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids)
+        review = unreachable.candidates(outcomes, rows, out.path,
+                                        unreachable.scope(plan.assumptions, plan.assumption_roles),
+                                        plan.parameter_overrides)
 
     exit_code = combine([o["exit_code"] for o in outcomes.values()])
     documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,
-                                simulation_record(prep), outcomes, {"analysis": analysis})
+                                simulation_record(prep), outcomes, {"analysis": analysis}, review)
     conditions = {"executables": {
         **{s.backend.name: str(s.executable) for s in searches},
         "kirimasim": str(simulator) if simulator else None,
+        **({"informal_shell": str(shell), "proof_tools": str(check_tools.directory)} if check_tools else {}),
     }}
     manifest = manifest_base(COMMAND, argv, prep, exit_code, conditions)
     publish(out, documents, manifest)
-    return AnalyzeOutcome(exit_code, out_text, documents.report)
+    return AnalyzeOutcome(exit_code, out_text, documents.report, len(review))
+
+
+def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTools]:
+    """The upstream shell next to the fork's CLI, and the independent checkers."""
+    fork = _checker(backends.INFORMAL, executables)
+    shell = fork.parent / "informal"
+    if not os.access(shell, os.X_OK):
+        raise InputError(f"上流シェル {shell}", None, "実行できるファイルではありません（証明に使います）")
+    given = executables.proof_tools
+    text = given or os.environ.get("PROOF_TOOLS", "")
+    display = f"証明書の検査器 {text}（{'--proof-tools' if given else '環境変数 PROOF_TOOLS'}）"
+    if not text:
+        raise InputError("証明書の検査器", None,
+                         "指定されていません。--proof-tools か環境変数 PROOF_TOOLS で、Certifaiger・AIGER ツール・"
+                         "Kissat を置いたディレクトリを指定してください")
+    return shell, certificates.find_tools(text, display)
+
+
+def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certificates.CheckTools,
+           tool_hashes: dict[str, Any], targets: list[PointResult], covers: set[str],
+           outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any]) -> None:
+    """Run the proof (and the run without the environment assumptions) and fold it into ``outcomes``."""
+    plan = prep.plan
+    assert plan.proof is not None
+    labels = [p.target.label for p in targets]
+
+    def run(disabled: tuple[str, ...], tools: certificates.CheckTools | None) -> proof.ProofRun:
+        key = proof_key(plan, [prep.dut.sha256], tool_hashes, disabled)
+        return proof.run(shell, tools, plan.formal_top, plan.clock, prep.dut.data, plan.assumptions, disabled,
+                         covers, labels, out.path / "evidence" / key, f"evidence/{key}/", plan.proof.timeout_s)
+
+    main = run((), check_tools)
+    environment = plan.environment()
+    relaxed = run(environment, None) if environment else None
+    for point in targets:
+        outcomes[point.target.id] = unreachable.combine(outcomes[point.target.id], main, relaxed,
+                                                        point.target.label)
+    states = unreachable.required_state(main, plan.required)
+    unreachable.apply_required(outcomes, states, plan.assumptions)
+    if not plan.assumptions:
+        for label, state in states.items():
+            if state == "UNREACHABLE":
+                analysis["findings"].append({
+                    "kind": "required", "id": label, "status": state,
+                    "message": "必須の動作に、仮定なしで到達できないと上流シェルが答えました。"
+                               "RTL の不具合の候補です（仕様 PR-02）。対象の点の除外には使いません"})
+    unreachable.apply_hits(outcomes, prep.points, main)
+    record: dict[str, Any] = {
+        "route": unreachable.ROUTE,
+        "engines": list(proof.ENGINES),
+        "timeout_s": plan.proof.timeout_s,
+        "run": main.summary(),
+        "required": states,
+        "scope": unreachable.scope(plan.assumptions, plan.assumption_roles),
+        "checked_scope": unreachable.CHECKED_SCOPE,
+    }
+    if relaxed is not None:
+        record["without_environment"] = relaxed.summary()
+    analysis["proof"] = record
+    for item in (main, relaxed):
+        if item is not None:
+            _write_json(item.directory / "proof.json", item.summary())
 
 
 def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,
@@ -397,12 +486,19 @@ def summary_lines(report: dict[str, Any]) -> list[str]:
     counts = "、".join(f"{name} {n}" for name, n in report["verdict_counts"].items() if n)
     lines = [f"  対象 {report['selected']} 点: {counts}"]
     for row in report["results"]:
-        if row["verdict"] not in ("NOT_RUN", "REACHABLE") or row["reason"] == "NO_ATTEMPT":
+        if row["verdict"] == "UNREACHABLE":
+            state = ("レビュー候補" if row.get("candidate") else
+                     "候補にしない: " + "、".join(w["code"] for w in row.get("withheld", [])))
+            lines.append(f"  {row['id']}: UNREACHABLE（{row['reason']}）{state}")
+        elif row["verdict"] not in ("NOT_RUN", "REACHABLE") or row["reason"] == "NO_ATTEMPT":
             detail = f": {row['message']}" if row.get("message") else ""
             lines.append(f"  {row['id']}: {row['verdict']}（{row['reason']}）{detail}")
         for notice in row.get("notices", []):
             lines.append(f"  {row['id']}: {notice['backend']} は {notice['verdict']}（{notice['reason']}）")
     for finding in report.get("analysis", {}).get("findings", []):
+        if finding.get("kind") == "required":
+            lines.append(f"  所見: 必須の動作 {finding['id']} は {finding['status']}。{finding['message']}")
+            continue
         where = finding.get("vcd", "report.json の trace")
         lines.append(f"  所見: {finding['backend']} の assert {finding['id']} がサンプル "
                      f"{finding['sample']} で破れます（{where}）")

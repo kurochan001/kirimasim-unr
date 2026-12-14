@@ -115,7 +115,7 @@ def run(backend: Backend, executable: Path, top: str, depth: int, source: Path, 
     result.execution = procs.run(argv, evidence, timeout_s, evidence / "stdout.txt",
                                  evidence / "stderr.txt", display)
     result.problem = _check(result, top, depth)
-    unsafe = _remove_unsafe(directory)
+    unsafe = remove_unsafe(directory)
     if unsafe:
         result.problem = Problem(
             "ERROR", "EVIDENCE_UNSAFE", EXIT_FAILURE,
@@ -124,7 +124,7 @@ def run(backend: Backend, executable: Path, top: str, depth: int, source: Path, 
     return result
 
 
-def _remove_unsafe(directory: Path) -> list[str]:
+def remove_unsafe(directory: Path) -> list[str]:
     """Delete links and special files under the checker's directory; return their paths.
 
     The evidence is published as plain files: a link could point a reader

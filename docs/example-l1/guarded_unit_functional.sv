@@ -54,4 +54,10 @@ module guarded_unit #(parameter WIDTH=4)(
  gu_stall: cover property (@(posedge clk) !at_start && (rst_n && state==RESP && !resp_ready && held==LIMIT-4'd1));
  gu_guard: cover property (@(posedge clk) !at_start && (rst_n && state==RESP && held>=LIMIT));
  gu_test: cover property (@(posedge clk) !at_start && (rst_n && state==IDLE && req_valid && test_mode));
+ // The required behaviour (goals of items.json for guarded-unit), for the overconstraint
+ // check of kirimasim-unr U2b (formal.required).
+ g_add: cover property (@(posedge clk) !at_start && (rst_n && state==EXEC));
+ g_deny: cover property (@(posedge clk) !at_start && (rst_n && state==DENY));
+ g_wait: cover property (@(posedge clk) !at_start && (rst_n && state==RESP && !resp_ready));
+ g_stall: cover property (@(posedge clk) !at_start && (rst_n && stalled));
 endmodule

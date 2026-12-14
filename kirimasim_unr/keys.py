@@ -100,3 +100,28 @@ def search_key(plan: Plan, dut_sha256: list[str], backend: str, tools: dict[str,
         "tools": tools,
         "search": {"depth": plan.depth, "timeout_s": plan.timeout_s},
     })
+
+
+def proof_key(plan: Plan, dut_sha256: list[str], tools: dict[str, Any], disabled: tuple[str, ...]) -> str:
+    """One run of the upstream shell for proofs (U2b): every cover of the DUT at once.
+
+    The model parts of ``search_key``, the assumptions switched off for the
+    run without the environment assumptions, the shell and checker
+    executables, and the proof's time limit.
+    """
+    assert plan.proof is not None
+    return digest({
+        "key": "proof",
+        "version": KEY_VERSION,
+        "dut_sources": dut_sha256,
+        "top": plan.formal_top,
+        "clock": plan.clock,
+        "edge": plan.edge,
+        "initial": plan.initial,
+        "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
+        "assumptions": list(plan.assumptions),
+        "disabled": list(disabled),
+        "routes": list(plan.proof.routes),
+        "tools": tools,
+        "timeout_s": plan.proof.timeout_s,
+    })

@@ -1,0 +1,131 @@
+"""A stand-in for the fork's upstream shell ``informal shell prove.tcl ...`` in the U2b tests.
+
+Called as UNR calls it: ``shell prove.tcl --workdir work --report-json
+probe.json --certificate certs`` in the run's directory. It reads the top and
+the disabled assumptions from prove.tcl and the labels of the assumptions
+and covers from dut.sv. Without changes it answers like the real shell for
+docs/example/fsm.sv: cp_10 covered at depth 2 with a trace, cp_11
+unreachable with an invariant certificate, every other cover covered.
+
+Each certificate and trace file holds ``label=<cover>``, so that the fake
+checkers of fake_checker.py can answer per cover.
+
+The environment variable FAKE_SHELL names a JSON file of changes (see
+``SCENARIO``). Every call is logged in FAKE_SHELL_LOG when that is set.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+SCENARIO = {
+    "exit_code": 0,
+    "statuses": {},          # label -> shell status (covered, unreachable, undetermined, ...).
+    "disabled_statuses": {},  # label -> status when any assumption is disabled.
+    "no_certificate": [],    # Labels whose summary has file null (k-induction with k >= 2).
+    "no_summary": [],        # Labels without a summary.
+    "bad_name": {},          # label -> the name of the bad property in its Btor2 model.
+    "constraints": None,     # Replaces the constraint names of every model.
+    "header": None,          # Replaces the bit-level model header.
+    "summary_patch": {},     # label -> fields merged into its summary.
+    "probe": None,           # Replaces probe.json; false writes none.
+    "probe_patch": {},       # Merged into probe.json.
+    "drop_marks": [],        # UNR- lines not to print.
+    "assumptions": None,     # Replaces the listed assumptions (without the top).
+    "dut_suffix": "",        # Appended to dut.sv.
+    "sleep": 0,
+}
+COVER = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
+ASSUME = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*assume\s+property\b", re.M)
+DEFAULT = {"cp_11": "unreachable"}
+
+
+def scenario() -> dict:
+    data = dict(SCENARIO)
+    path = os.environ.get("FAKE_SHELL")
+    if path:
+        data.update(json.loads(Path(path).read_text(encoding="utf-8")))
+    return data
+
+
+def main() -> int:
+    argv = sys.argv[1:]
+    log = os.environ.get("FAKE_SHELL_LOG")
+    if log:
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv) + "\n")
+    s = scenario()
+    if argv[:2] != ["shell", "prove.tcl"]:
+        print("fake shell: unexpected arguments", argv, file=sys.stderr)
+        return 3
+    options = dict(zip(argv[2::2], argv[3::2]))
+    work, certs, probe = Path(options["--workdir"]), Path(options["--certificate"]), options["--report-json"]
+    tcl = Path("prove.tcl").read_text(encoding="utf-8")
+    top = re.search(r"^elaborate -top (\S+)", tcl, re.M).group(1)
+    disabled = re.findall(r"^assume -disable (\S+)$", tcl, re.M)
+    dut = Path("dut.sv").read_text(encoding="utf-8")
+    covers, assumes = COVER.findall(dut), ASSUME.findall(dut)
+    if s["dut_suffix"]:
+        with open("dut.sv", "a", encoding="utf-8") as handle:
+            handle.write(s["dut_suffix"])
+    if s["sleep"]:
+        time.sleep(s["sleep"])
+    listed = [f"{top}.{a}" for a in (s["assumptions"] if s["assumptions"] is not None else assumes)]
+    enabled = [a for a in listed if a not in disabled]
+    marks = {"PROPERTIES": listed + [f"{top}.{c}" for c in covers], "ASSUMPTIONS": listed, "ENABLED": enabled}
+    for key, names in marks.items():
+        if key not in s["drop_marks"]:
+            print(f"UNR-{key} {' '.join(names)}")
+    work.mkdir()
+    certs.mkdir()
+    properties = []
+    for n, label in enumerate(covers, 1):
+        status = s["statuses"].get(label, DEFAULT.get(label, "covered"))
+        if disabled:
+            status = s["disabled_statuses"].get(label, status)
+        prop = {"name": f"{top}.{label}", "kind": "cover", "status": status, "engine": "informal-ic3", "ms": 1}
+        if status == "covered":
+            prop["depth"] = 2
+        properties.append(prop)
+        stem = f"prop_{n}.btor2"
+        constraints = s["constraints"] if s["constraints"] is not None else enabled
+        lines = ["1 sort bitvec 1", "2 input 1 en", "3 state 1 hi", "4 state 1 lo"]
+        lines += [f"{10 + k} constraint 2 {name}" for k, name in enumerate(constraints)]
+        lines.append(f"20 bad 3 {s['bad_name'].get(label, f'{top}.{label}')}")
+        (work / stem).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if label in s["no_summary"] or status not in ("covered", "unreachable"):
+            continue
+        safe = status == "unreachable"
+        header = s["header"] or f"aig 4 1 2 0 0 1 {len(constraints)}"
+        (certs / f"{stem}.model.aig").write_text(header + f"\nlabel={label}\n", encoding="utf-8")
+        cert = f"{stem}.cert.aig" if safe else f"{stem}.trace"
+        (certs / cert).write_text(f"label={label}\n", encoding="utf-8")
+        summary = {
+            "informal_certificate": 1,
+            "model": str((work / stem).resolve()),
+            "verdict": "safe" if safe else "unsafe",
+            "engine": "informal-ic3",
+            "evidence": "invariant" if safe else "trace",
+            "file": None if label in s["no_certificate"] else cert,
+            "checker": "certifaiger" if safe else "aigsim",
+            "bit_level_model": f"{stem}.model.aig",
+            "note": "checked at bit level: the bit-blaster is trusted",
+        }
+        summary.update(s["summary_patch"].get(label, {}))
+        (certs / f"{stem}.cert.json").write_text(json.dumps(summary), encoding="utf-8")
+    report = {"schema": "informal.shell/1", "top": top, "properties": properties, "summary": {}}
+    report.update(s["probe_patch"])
+    if s["probe"] is not None:
+        report = s["probe"]
+    if report is not False:
+        Path(probe).write_text(json.dumps(report), encoding="utf-8")
+    return s["exit_code"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

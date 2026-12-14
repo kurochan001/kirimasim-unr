@@ -1,0 +1,111 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-l1/command_unit-result.json",
+    "coverage": "../../runs/example-l1/command_unit.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": ["command_unit.sv", "tb_command_unit.sv"]
+  },
+  "formal": {
+    "top": "command_unit",
+    "source": "command_unit.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {"name": "rst_n", "width": 1},
+      {"name": "req_valid", "width": 1},
+      {"name": "operation", "width": 1},
+      {"name": "enable", "width": 1},
+      {"name": "authorized", "width": 1},
+      {"name": "a", "width": 8},
+      {"name": "b", "width": 8},
+      {"name": "resp_ready", "width": 1}
+    ],
+    "assumptions": ["as_initial_reset"],
+    "depth": 10,
+    "backends": ["informal"],
+    "timeout_s": 120,
+    "assumption_roles": {
+      "as_initial_reset": "reset"
+    },
+    "parameter_overrides": {}
+  },
+  "targets": [
+    {
+      "id": "cu-branch-l20-else",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_branch_l20_else",
+      "source": [0, 55, 2],
+      "label": "cu_branch_l20_else"
+    },
+    {
+      "id": "cu-branch-l25-else",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_branch_l25_else",
+      "source": [0, 56, 2],
+      "label": "cu_branch_l25_else"
+    },
+    {
+      "id": "cu-branch-l38-if",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_branch_l38_if",
+      "source": [0, 57, 2],
+      "label": "cu_branch_l38_if"
+    },
+    {
+      "id": "cu-branch-l43-if",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_branch_l43_if",
+      "source": [0, 58, 2],
+      "label": "cu_branch_l43_if"
+    },
+    {
+      "id": "cu-line-l24",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_line_l24",
+      "source": [0, 59, 2],
+      "label": "cu_line_l24"
+    },
+    {
+      "id": "cu-line-l26-default",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_line_l26_default",
+      "source": [0, 60, 2],
+      "label": "cu_line_l26_default"
+    },
+    {
+      "id": "cu-fsm-state-deny",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_fsm_state_deny",
+      "source": [0, 61, 2],
+      "label": "cu_fsm_state_deny"
+    },
+    {
+      "id": "cu-fsm-arc-deny-resp",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_fsm_arc_deny_resp",
+      "source": [0, 62, 2],
+      "label": "cu_fsm_arc_deny_resp"
+    },
+    {
+      "id": "cu-fsm-arc-resp-resp",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_fsm_arc_resp_resp",
+      "source": [0, 63, 2],
+      "label": "cu_fsm_arc_resp_resp"
+    },
+    {
+      "id": "cu-fsm-arc-default-idle",
+      "kind": "cover-property",
+      "name": "tb.dut.cu_fsm_arc_default_idle",
+      "source": [0, 64, 2],
+      "label": "cu_fsm_arc_default_idle"
+    }
+  ],
+  "proof": {
+    "routes": ["certificate"],
+    "timeout_s": 60
+  }
+}

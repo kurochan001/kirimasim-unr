@@ -2,11 +2,12 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
+[Development status](#development-status) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [Running U2b proofs](#running-u2b-proofs) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
 
 [![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
 [![U1c analyze: done](https://img.shields.io/badge/U1c%20analyze-done-40556B)](#running-u1-analyze)
+[![U2b proofs: certificate route](https://img.shields.io/badge/U2b%20proof-certificates-40556B)](#running-u2b-proofs)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
 [![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
@@ -18,13 +19,13 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 ## Development status
 
-The repository holds draft specification 0.2, a small example that runs with existing tools, the U0 `scan` command and the U1a–U1c `analyze` command. `scan` only reads simulation results and classifies the planned points; it starts no checker. `analyze` searches for witnesses of the missed points with the fork and the native checker and replays them on the unchanged DUT in kirimasim. Neither reports `UNREACHABLE`, and both always write zero review candidates. Nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
+The repository holds draft specification 0.2, a small example that runs with existing tools, the U0 `scan` command, the U1a–U1c `analyze` command and the U2b proofs (the certificate route). `scan` only reads simulation results and classifies the planned points; it starts no checker. `analyze` searches for witnesses of the missed points with the fork and the native checker and replays them on the unchanged DUT in kirimasim. With a `proof` section in the plan, it calls a point `UNREACHABLE` only when independent checkers confirm the upstream shell's certificate, and writes review candidates. Nothing here changes coverage exclusions. The plan was reviewed on 2026-12-13; the review split the stages, added examples and listed requests to other repositories. [Plan review record (Japanese)](docs/notes/plan-review-2026-12-13.ja.md)
 
 | Stage | Scope | Status |
 | --- | --- | --- |
 | U0 | `scan`: read existing simulation results, then match and classify the named `cover property` points registered in a plan | Done. Tested with fixed inputs built from the run record and on real kirimasim 0.6.1 output |
 | U1a–U1d | Search for witnesses with bounded model checking and replay them on the original DUT; compare with the native checker, add a second example, connect to regression | U1a (the fork), U1b (comparing both checkers) and U1c (example L1) done. Tested with fake tools and with real runs of both checkers and kirimasim 0.6.1. U1d waits for M8 in kirimasim-regress |
-| U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a (investigation) done: the upstream shell's certificates for all five unreachable items of L0 and L1 passed the pinned checkers ([record, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)). U2b is next |
+| U2a–U2c | Check unreachability proofs independently and emit review candidates | U2a ([investigation, Japanese](docs/notes/u2a-investigation-2026-12-14.ja.md)) done. U2b implements the certificate route (the upstream shell's certificates checked by the pinned checkers), tested on L0 and L1. Hand-written helper invariants, the native induction check (route B) and U2c are not started |
 | U3–U5 | Code coverage such as statements, branches, toggles and FSMs; functional coverage; handing approved exclusions over | Not started |
 
 The start conditions and order of the stages are in [development priorities (Japanese)](docs/development-priorities.ja.md).
@@ -104,6 +105,23 @@ Besides the four JSON files of `scan`, the output directory keeps the evidence u
 
 The verdicts and reasons, and the choices the implementation made within the specification, are in [HANDOFF.md (Japanese)](HANDOFF.md#u1-の実装記録2026年12月14日). [tests/README.md (Japanese)](tests/README.md) describes the tests that run without a checker.
 
+## Running U2b proofs
+
+With a `proof` section in the plan, `analyze` follows the U1 search by having the upstream shell bundled with the fork (`informal shell --certificate`) prove every cover of the DUT. A point the shell calls unreachable becomes `UNREACHABLE` only when its certificate passes checkers that share no code with InFormal ([Certifaiger](https://github.com/Froleyks/certifaiger), the [AIGER tools](https://github.com/arminbiere/aiger) and the SAT solver [Kissat](https://github.com/arminbiere/kissat)); the shell's own answer is never enough. The checkers confirm the bit-level model that InFormal built from the SystemVerilog, so the elaboration and the bit-blasting stay trusted; each candidate says so in `checked_scope`.
+
+```bash
+export PROOF_TOOLS=/path/to/tools   # certifaiger/bin/certifaiger, aiger/aigsim, aigsplit, aigtocnf, kissat/build/kissat
+python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-01 --rerun-baseline
+```
+
+Build the checkers at the versions pinned in the fork's [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) (AIGER 039ec1a, Certifaiger b540f0c, Kissat 8af8e56, all MIT-style) and put them in one directory. Notes on building Certifaiger on macOS are in the [U2a record (Japanese)](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版).
+
+In `formal`, the plan gives each assumption a role (`assumption_roles`: `reset` or `environment`) and lists the covers of required behaviour (`required`). With assumptions, every required cover must also be reached under them; if one is unreachable, the assumptions are too strong and the proofs become `INCONSISTENT` (`OVERCONSTRAINED`). For `environment` assumptions, the results of a run without them are shown next to each point. When the DUT has a `parameter`, the plan declares with `parameter_overrides: {}` that the simulation instance overrides none.
+
+In example L0, `state_11` (`cp_11`) becomes `UNREACHABLE` with one review candidate (exit 0). In [example L1 (Japanese)](docs/example-l1/README.md), the two `default` items and `gu-guard` that the handbook calls unreachable, and `gu-test` under the functional-mode contract, become `UNREACHABLE`; the handbook's overconstraining assumption gives `OVERCONSTRAINED`.
+
+Review candidates (`review-candidates.json`) come only from runs with the baseline rerun (`--rerun-baseline`) and without errors or disagreements. Each carries the hashes of its evidence, the assumptions and scope, and a draft of the regression exclusion row; a person decides in review whether to exclude. UNR applies no exclusion. The verdicts and reasons are listed in [HANDOFF.md (Japanese)](HANDOFF.md#u2b-の実装記録2026年12月14日).
+
 ## What it decides
 
 In the example, a state machine steps through `00 → 01 → 10 → 00`. With the input held, neither `10` nor `11` is reached. With the input driven, `10` is reached. Concluding that `11` is unreachable needs separate evidence that no input sequence reaches it.
@@ -111,7 +129,7 @@ In the example, a state machine steps through `00 → 01 → 10 → 00`. With th
 | Missed point | What existing tools showed | Next step UNR points to |
 | --- | --- | --- |
 | `cp_10` | Not reached at depth 2. At depth 3 both checkers reach it at sample 2, and the simulation hit it once with `+drive`. | Replay the witness on the original DUT and add it to the tests. |
-| `cp_11` | Not reached by either checker even at depth 20. IC3 on the upstream InFormal shell returned `unreachable`. | Leave it undecided in U1. In U2, check the initial values and the invariant, and review whether the specification also means the design never to reach it. |
+| `cp_11` | Not reached by either checker even at depth 20. IC3 on the upstream InFormal shell returned `unreachable`, and independent checkers confirmed its certificate (the invariant `!(hi && lo)`). | Undecided in U1. U2b calls it `UNREACHABLE` and writes a review candidate; a person reviews whether the specification also means the design never to reach it. |
 
 UNR starts with the named `cover property` points that kirimasim already writes. Code coverage such as statements, branches, toggles and FSMs comes after the meaning of each measurement point and the simulator's output contract are confirmed. Unreachable points are written out as review candidates, and the original coverage is kept.
 
@@ -134,6 +152,7 @@ The design documents are in Japanese for now.
 | [FSM walkthrough](docs/example/README.md) | Simulation, two bounded checks, a reference IC3 run on the upstream shell |
 | [Example verification plan](docs/example/plan.json) | JSON that makes the planned input contract concrete |
 | [Example L1](docs/example-l1/README.md) | U1c on the two circuits of the handbook (reset, multi-bit, a reach at depth 15): steps, results and the issues found |
+| [U2a investigation record](docs/notes/u2a-investigation-2026-12-14.ja.md) | The upstream shell's certificates, the pinned checkers, mapping invariants back to RTL names, the plan fields and the U2b design proposal |
 | [Plan review record](docs/notes/plan-review-2026-12-13.ja.md) | What was confirmed against the pinned sources and by measurement, problems found, changes made in specification 0.2, open points |
 
 ## The kirimasim series
@@ -148,14 +167,14 @@ kirimasim-unr works after simulation and before coverage sign-off. kirimasim-reg
 
 1. **Read (U0, available now).** UNR reads the result file and coverage file that kirimasim wrote, checks that the run is usable as evidence, and matches the points named in a plan. This is the arrow from kirimasim-unr to kirimasim in the diagram.
 2. **Search and replay (U1; U1a–U1c are available now).** For each missed point, UNR asks the checkers kirimasim-formal and kirimasim-formal-native for an input sequence that reaches it, and replays that sequence on the original design in kirimasim's four-state simulation. A point that replays is a missing test. The checkers are not in the diagram because kirima-meta does not manage them.
-3. **Prove and review (U2).** A point is called unreachable only when a proof is checked independently of the checker that produced it. Such points become review candidates. A person decides whether to exclude each one and writes the exclusion into the kirimasim-regress plan; UNR does not edit the coverage or the plan.
+3. **Prove and review (U2; the U2b certificate route is implemented).** A point is called unreachable only when a proof is checked independently of the checker that produced it. Such points become review candidates. A person decides whether to exclude each one and writes the exclusion into the kirimasim-regress plan; UNR does not edit the coverage or the plan.
 
 So UNR sits between the simulator and the checkers, and it hands its conclusions to people rather than to the coverage database.
 
 | Repository | Relation to UNR |
 | --- | --- |
 | [kirimasim](https://github.com/kurochan001/kirimasim) | The SystemVerilog simulator. UNR reads its result file (`--result`) and coverage file (`--coverage`), and replays witnesses in four-state simulation |
-| [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | A fork of InFormal. Its added CLI runs bounded model checking and writes witnesses as VCD. Used from U1a |
+| [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | A fork of InFormal. Its added CLI runs bounded model checking and writes witnesses as VCD. Used from U1a. In U2b its bundled upstream shell writes the certificates |
 | [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) | A separate checker built on slang and Z3. Compared with kirimasim-formal in U1b |
 | [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | The shared specification and tests for the two checkers. UNR follows its result contract and its checking and replay steps |
 | [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) | The regression tool. It applies approved exclusions; UNR never rewrites the original coverage |

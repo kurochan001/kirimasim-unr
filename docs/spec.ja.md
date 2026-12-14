@@ -4,7 +4,7 @@
 
 **目的**　シミュレーションで未達の点ごとに、到達する入力列、到達不能の証明、または判断できない理由を提示します。証明とレビューを分け、根拠が不足する点をカバレッジの分母から落とさないことを最優先とします。
 
-この仕様で定める UNR のコマンド、ファイル形式、段階 U0〜U5 のうち、U0 の `scan`（[実装記録](../HANDOFF.md#u0-の実装記録2026年12月13日)）と、U1a〜U1c の `analyze`（[実装記録](../HANDOFF.md#u1-の実装記録2026年12月14日)）は実装済みです。それ以外は開発予定です。既存のシミュレータと検証器で実測した範囲は第1節と再現例に記載します。0.1 からの変更点は[第9節](#9-改訂履歴)にまとめています。
+この仕様で定める UNR のコマンド、ファイル形式、段階 U0〜U5 のうち、U0 の `scan`（[実装記録](../HANDOFF.md#u0-の実装記録2026年12月13日)）、U1a〜U1c の `analyze`（[実装記録](../HANDOFF.md#u1-の実装記録2026年12月14日)）、U2b の経路 A（証明書、[実装記録](../HANDOFF.md#u2b-の実装記録2026年12月14日)）は実装済みです。それ以外は開発予定です。既存のシミュレータと検証器で実測した範囲は第1節と再現例に記載します。0.1 からの変更点は[第9節](#9-改訂履歴)にまとめています。
 
 ## 1. シリーズ内の責務と確認した版
 
@@ -55,6 +55,10 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.assumptions` | 有効な仮定ラベルの全リスト。空の場合も明示。初期版は DUT に書いた仮定だけを許可。仮定を追加・削除した場合は別条件として扱う |
 | `formal.depth` ・ `timeout_s` | 深さは2〜256の整数。時間制限は検証器ごとの正の整数秒。起動と解析も含む |
 | `formal.backends` | `informal`、`native` の重複のない非空リスト。選択した方式の未実行や欠落を成功扱いしない |
+| `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
+| `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。`environment` の仮定を使う証明では1つ以上が必要（PR-01） |
+| `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があれば候補を出さない（PR-02） |
+| `proof` | U2b。省略可能な節。`routes`（U2b は `["certificate"]` だけ。`induction` は独自版の N2 まで拒否）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
 | `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定 |
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
@@ -112,7 +116,7 @@ kirimasim-unr scan docs/example/plan.json --out runs/scan-01
 kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
-`scan` は U0 から利用できる抽出専用処理です。結果の読み取りと照合だけを行います。`analyze` は U1 以降に同じ検査を行い、`MISS` の点に対して解析を追加します。U2 で証明を明示的に有効化する契約を追加します。既存の検証器に非有界モードがあると仮定して呼び出してはいけません。
+`scan` は U0 から利用できる抽出専用処理です。結果の読み取りと照合だけを行います。`analyze` は U1 以降に同じ検査を行い、`MISS` の点に対して解析を追加します。証明は計画の `proof` の節で明示的に有効にします（U2b）。そのときは `--proof-tools DIR`（省略時は環境変数 `PROOF_TOOLS`）に、証明書の検査器（`certifaiger/bin/certifaiger`、`aiger/aigsim`・`aigsplit`・`aigtocnf`、`kissat/build/kissat`）を置いたディレクトリを指定します。上流シェルはフォークの `kirimasim-formal` と同じディレクトリの `informal` を使います。共通 CLI に非有界モードがあると仮定して呼び出してはいけません。
 
 出力先は新規ディレクトリです。出力先が既に存在する場合は書き込み前に停止します。入力として渡されたファイルを上書きしません。処理中は一時ファイルに書き、全成果物の確定後に `manifest.json` を最後に公開します。途中終了で完成印のない出力は再利用できません。
 
@@ -123,7 +127,7 @@ kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 | `manifest.json` | `schema=kirimasim-unr.manifest/1`、`complete=true`、コマンド、版、計画・入力・生成物の SHA-256 一覧、実行条件、終了値。自己ハッシュは含めない |
 | `points.json` | `schema=kirimasim-unr.points/1`、計画順の `points` 配列。ID、点識別、カウンター、`scan`、警告、各キー。照合不能なら理由と未確定値を明示 |
 | `report.json` | `schema=kirimasim-unr.report/1`、`mode`、`exit_code`、`selected`、`unselected`、`scan_counts`、`verdict_counts`、`results` 配列。各 ID に判定、理由、証拠の相対パス、検証器別の生ステータスを記録 |
-| `review-candidates.json` | `schema=kirimasim-unr.review/1` と `candidates` 配列。U0、U1 は常に空。U2 以降は第6節を満たす候補だけ |
+| `review-candidates.json` | `schema=kirimasim-unr.review/1` と `candidates` 配列。U0、U1 と `proof` のない計画は常に空。U2b 以降は第6節を満たす候補だけ。各候補は ID、種類、完全階層名、3つのキー、`verdict=UNREACHABLE`、経路、確かめた範囲（`checked_scope`）、適用範囲（`scope`、仮定と役割）、補助不変条件、パラメーターの申告、証明エンジンと証拠の種類、環境の仮定を外した結果、根拠ファイルの相対パスと SHA-256、回帰の除外の行の下書き（`exclude_draft`、理由の分類は空）、`review=PENDING` を持つ |
 | `evidence/<run_key>/` | U1 以降。検証器ごとの実行引数、版、標準出力・エラー、終了値、生 JSON、トレース、検算・再生結果。U2 ではモデルと証明の検査記録も保持 |
 | `formal.json` | U1d 以降、指定したときだけ。`schema=kirimasim-regress.formal/1`。計画の対象ごとに種類 `cover` のチェックを1件。`REACHABLE` は `reached` とトレースの相対パス、探索を完了した有界の未達は深さ付きの `unreached`、時間切れは `timeout`、その他の未決着は `unknown`、エラーは `error`。`UNREACHABLE` の表し方は回帰側の形式に無いので、決まるまで出力しない |
 
@@ -244,13 +248,26 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 1. 仮定を外したモデルでの結果を併記します。外すと到達する点は、その仮定に依存した到達不能です。
 2. 計画の対象のうちシミュレーションで既達の点と、計画が必須の動作として指定した cover が、その仮定の下でも到達可能であることを同じ検証器で確認します。到達できなくなる点が1つでもあれば、判定は `INCONSISTENT`、理由は `OVERCONSTRAINED` とし、その仮定に頼る候補を出しません。
 
-必須の動作の一覧に漏れがあると過剰な仮定を見逃します。一覧もレビューの対象です。計画に一覧を書く形式は U2a で提案しました（[調査記録の5節](notes/u2a-investigation-2026-12-14.ja.md#5-計画の形式の提案)の `formal.required`）。U2b の実装で確定します。
+必須の動作の一覧に漏れがあると過剰な仮定を見逃します。一覧もレビューの対象です。計画に一覧を書く形式は U2a で提案しました（[調査記録の5節](notes/u2a-investigation-2026-12-14.ja.md#5-計画の形式の提案)の `formal.required`）。U2b で `formal.required` に確定しました（IN-01）。
+
+#### U2b の実装（経路 A）
+
+2026年12月14日の U2b は、開発の優先順位の D5 の推奨案（経路 A を先に実装し、確かめた範囲を表示して候補に含める）で実装しました。保守者が別案を選んだら直します。
+
+1. `analyze` は U1 の探索の後、DUT を証拠のディレクトリに写し、上流シェルに `analyze -sv12`、`elaborate -top`、`clock`、`reset -none`、`set_engines informal-bmc informal-ic3`、`prove -all` の Tcl と `--certificate` を渡して、DUT のすべての cover を1回で証明にかけます。2以上の k-induction は証明書を出さないので使いません。
+2. シェルの性質と仮定の一覧、`informal.shell/1` の報告、証明書の要約を計画とカバレッジに照らします。要約が指す Btor2 のモデルは、この実行の `work/` にあり、唯一の `bad` が `<formal.top>.<ラベル>`、制約が有効な仮定とちょうど一致しなければなりません。ビットレベルのモデルの入力・ラッチ・bad・制約の数も Btor2 と合わせます。違えば `ERROR`（`CERTIFICATE_MODEL_MISMATCH`、`ASSUMPTIONS_MISMATCH`、`PROOF_REPORT_INVALID`）です。
+3. 到達不能の証明書は Certifaiger、`aigsplit`、`aigtocnf`、Kissat ですべての条件が充足不能（終了値20）、到達の証明書は `aigsim` で bad に届くことを確かめます。1つでも認められなければ、その実行の結論をすべて使わず `ERROR`（`CERTIFICATE_INVALID`）、時間切れは `INCONCLUSIVE`（`CERTIFICATE_CHECK_TIMEOUT`）、証明書がなければ `INCONCLUSIVE`（`NO_CERTIFICATE`）です。
+4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。
+5. 仮定があるときは、`formal.required` のすべての cover が同じ実行で到達し、その到達の証明書を `aigsim` で確かめられなければなりません。1つでも到達不能なら、その実行で到達不能にした点はすべて `INCONSISTENT`（`OVERCONSTRAINED`、終了値2）、確かめられなければ `INCONCLUSIVE`（`REQUIRED_NOT_CONFIRMED`）です。仮定がないときに必須の cover が到達不能なら、RTL の不具合の候補として所見に残します。
+6. `environment` の仮定があるときは、それらを `assume -disable` で外した2回目の実行の結果を、点ごとに `without_environment` に記録します（証明書は検査しない参考情報）。
+
+経路 A だけの結果の候補には、`checked_scope` に「InFormal の証明エンジンと SAT ソルバーを独立に確認。SV の展開、Btor2 への変換、ビット展開は InFormal を信頼」と書きます。
 
 ### PR-02　除外の判断
 
 - シミュレーション時の設計、インスタンス、パラメーター、リセット、仮定、目標、観測時点の対応を確認します。フォーマルの2値モデルが対象の4値動作を取りこぼす場合、除外候補を出しません。過去のファイルと RTL の同一性が不明なら、記録付きで再実行します。
 - 証明が正しくても仕様上は到達すべき分岐なら RTL の不具合候補です。到達不能の理由を設計仕様、構成固定、環境制約、防御用の経路、RTL 不具合、検証条件不備、要調査に分類してレビューします。2値の証明は、故障や X の伝搬でだけ通る経路を対象にしません。防御用の経路は、除外の前に故障注入で確かめる必要がないかを判断します。
-- `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。
+- `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（`RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、`PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`）、判定は `UNREACHABLE` のまま残します。
 - 候補には、kirimasim-regress の計画の `[[coverage.exclude]]` に人が写せる項目（ビルド、種類、点、理由の分類、根拠にする証拠の相対パスと `manifest.json` のハッシュ）を添えます。承認者の欄は UNR が書きません。点の名前の書式と、根拠から UNR の証拠を指す方法は回帰側と決めます。
 - 承認時は人が理由、対象版、承認者、日時、有効範囲を別記録に残します。記録先は kirimasim-regress の計画の除外の行です。RTL、入力条件、測定定義、検証器や検査器の版が変われば再確認します。対象の実ヒットが見つかった場合は適用を停止します。
 - UNR は自動除外しません。将来の回帰連携でも生の既達数・測定点数と、承認済み除外数・調整後の分母を併記します。調整後の分母が0なら率は未定義です。失敗、未試行、未決着、未計測の区分を保持します。
@@ -299,6 +316,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | U2b の経路 A を実装。IN-01 に `formal.assumption_roles`、`formal.required`、`formal.parameter_overrides`、`proof` を追加。CLI-01 に証明の有効化と `--proof-tools`、OUT-01 に候補の欄、PR-01 に経路 A の手順と判定を追記。D5 の推奨案で、経路 A だけの結果も範囲を表示して候補に含める |
 | 0.2 追記 | 2026年12月14日 | U2a の調査結果を PR-01 に追記。経路 A を L0 と L1 で実行した結果、経路 A だけの結果の扱いと必須の動作の一覧の形式の提案へのリンク。仕様の規則は変えていない |
 | 0.2 追記 | 2026年12月14日 | U1c の例題 L1 で決めた点を追記。IN-01 の `formal.inputs` で U1c から多ビットを受理。BMC-02 の状態の照合をビットごとにし、時点0の X・Z は時点1以降の照合と到達時点の確認が通れば `REACHABLE` を妨げない。再生では出力ポートを開放した警告だけを止める |
 | 0.2 追記 | 2026年12月13日 | U0 の実装で決めた点を追記。IN-02 で `--seed` と `--fail-on-error` を受理。IN-03 で選択した bin を計画外の件数に残し、警告を出す |

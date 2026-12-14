@@ -1,0 +1,352 @@
+"""U2b: the certificate route with the fake shell and the fake checkers (acceptance P01–P13).
+
+The fake shell answers like the real one for docs/example/fsm.sv: cp_10
+covered with a trace, cp_11 unreachable with an invariant certificate. The
+fake checkers confirm every certificate unless a scenario breaks one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import unittest
+from typing import Any
+
+from support import PLAN, AnalyzeCase, sha256_file
+
+PROOF = {"routes": ["certificate"], "timeout_s": 5}
+CHECKED = ("UNREACHABLE", "CERTIFICATE_CHECKED")
+REACHED = ("REACHABLE", "WITNESS_REPLAYED")
+EN_LOW = "as_en_low: assume property (@(posedge clk) !en);\n"
+
+
+class ProofCase(AnalyzeCase):
+    def setUp(self) -> None:
+        super().setUp()
+
+        def change(doc: dict) -> None:
+            doc["formal"]["assumption_roles"] = {}
+            doc["proof"] = dict(PROOF)
+        self.tree.edit(PLAN, change)
+
+    def change_dut(self, text: str) -> None:
+        """Append to the DUT as if the simulation had run with the new version: the coverage's design follows."""
+        with open(self.tree.path("docs/example/fsm.sv"), "a", encoding="utf-8") as handle:
+            handle.write(text)
+        sources = [self.tree.path("docs/example/fsm.sv"), self.tree.path("docs/example/tb.sv")]
+        design = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()
+        for mode in ("idle", "drive"):
+            self.tree.edit(f"runs/example/{mode}.json", lambda doc: doc.update(design=design))
+
+    def set_proof(self, **fields: Any) -> None:
+        self.tree.edit(PLAN, lambda doc: doc["proof"].update(fields))
+
+    def assert_proved(self, run: Any, code: int, name: str = "analyze") -> dict[str, Any]:
+        """A finished analyze with a proof: exit code, manifest hashes and the candidates' hashes."""
+        self.assertEqual(run.code, code, run.stdout + run.stderr)
+        out = self.out(name)
+        docs = self.documents(name)
+        manifest, report = docs["manifest"], docs["report"]
+        self.assertIs(manifest["complete"], True)
+        self.assertEqual(report["exit_code"], code)
+        files = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+        self.assertEqual({o["path"] for o in manifest["outputs"]}, files - {"manifest.json"})
+        for output in manifest["outputs"]:
+            self.assertEqual(output["sha256"], sha256_file(out / output["path"]), output["path"])
+        for result in report["results"]:
+            for path in result["evidence"]:
+                self.assertTrue((out / path).is_dir(), path)
+        for candidate in docs["review"]["candidates"]:
+            self.assertEqual(candidate["review"], "PENDING")
+            for item in candidate["evidence"]:
+                self.assertEqual(item["sha256"], sha256_file(out / item["path"]), item["path"])
+        ids = {c["id"] for c in docs["review"]["candidates"]}
+        self.assertEqual(ids, {r["id"] for r in report["results"] if r.get("candidate")})
+        self.assertTrue(ids <= {r["id"] for r in report["results"] if r["verdict"] == "UNREACHABLE"})
+        return docs
+
+    def rows(self, docs: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {r["id"]: r for r in docs["report"]["results"]}
+
+
+class Proven(ProofCase):
+    def test_p02_invariant_checked(self) -> None:
+        before = self.tree.snapshot()
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        self.assertEqual(self.verdicts(docs), {"state_10": REACHED, "state_11": CHECKED})
+        candidates = docs["review"]["candidates"]
+        self.assertEqual([c["id"] for c in candidates], ["state_11"])
+        candidate = candidates[0]
+        row = docs["points"]["points"][1]
+        for key in ("point_key", "model_key", "run_key"):
+            self.assertEqual(candidate[key], row[key])
+        self.assertEqual(candidate["route"], "certificate")
+        self.assertIn("ビット展開", candidate["checked_scope"])  # P11 under D5: the scope is shown.
+        self.assertEqual(candidate["scope"]["kind"], "none")
+        self.assertEqual(candidate["exclude_draft"]["point"], "tb.dut.cp_11")
+        self.assertIsNone(candidate["exclude_draft"]["reason_class"])
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(state_11["search"], {"verdict": "INCONCLUSIVE", "reason": "NO_WITNESS_WITHIN_BUDGET"})
+        self.assertEqual(state_11["proof"]["check"], "VALID")
+        self.assertEqual(self.tree.snapshot(), before)  # The coverage and every input stay as they were.
+        self.assertEqual(len(self.launches(self.shell_log)), 1)
+        tools = [call[0] for call in self.launches(self.checker_log)]
+        self.assertEqual(tools.count("certifaiger"), 1)
+        self.assertEqual(tools.count("aigsim"), 1)
+        self.assertEqual(tools.count("kissat"), 4)
+
+    def test_p13_without_the_baseline_rerun(self) -> None:
+        docs = self.assert_proved(self.analyze(), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertIs(state_11["candidate"], False)
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["BASELINE_NOT_RERUN"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_p13_parameters_not_declared(self) -> None:
+        self.change_dut("// a parameter would need a declaration\n")
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["PARAMETERS_UNCONFIRMED"])
+        self.set_formal(parameter_overrides={})
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="declared"), 0, "declared")
+        self.assertEqual([c["id"] for c in docs["review"]["candidates"]], ["state_11"])
+        self.assertEqual(docs["review"]["candidates"][0]["parameters"], {"overrides": {}, "source": "plan"})
+
+
+class NotProven(ProofCase):
+    def test_p01_raw_answer_without_certificate(self) -> None:
+        self.shell_scenario(no_certificate=["cp_11"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "NO_CERTIFICATE"))
+        self.assertEqual(self.rows(docs)["state_11"]["proof"]["status"], "unreachable")
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_shell_covers_what_the_search_missed(self) -> None:
+        self.shell_scenario(statuses={"cp_11": "covered"})
+        docs = self.assert_proved(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "SHELL_COVERED"))
+        self.assertEqual(self.rows(docs)["state_11"]["search"]["reason"], "NO_WITNESS_WITHIN_BUDGET")
+        self.assertEqual(self.rows(docs)["state_11"]["proof"]["check"], "VALID")
+
+    def test_undecided(self) -> None:
+        self.shell_scenario(statuses={"cp_11": "undetermined"})
+        docs = self.assert_proved(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "NOT_PROVEN"))
+
+
+class WrongProofs(ProofCase):
+    """P05: a broken certificate is rejected, an unfinished check stays undecided."""
+
+    def test_condition_satisfiable(self) -> None:
+        self.checker_scenario(sat=["cp_11"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "CERTIFICATE_INVALID"))
+        state_10 = self.rows(docs)["state_10"]
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED)
+        self.assertEqual(state_10["notices"], [{"backend": "proof", "verdict": "ERROR", "reason": "CERTIFICATE_INVALID"}])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_certifaiger_refuses(self) -> None:
+        self.checker_scenario(refuse=["cp_11"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "CERTIFICATE_INVALID"))
+
+    def test_trace_not_confirmed(self) -> None:
+        self.checker_scenario(bad_trace=["cp_10"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "CERTIFICATE_INVALID"))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_check_out_of_time(self) -> None:
+        self.set_proof(timeout_s=1)
+        self.checker_scenario(slow=["cp_11"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "CERTIFICATE_CHECK_TIMEOUT"))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class Contradictions(ProofCase):
+    def test_p09_proof_against_a_witness(self) -> None:
+        self.shell_scenario(statuses={"cp_10": "unreachable"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs), {"state_10": ("DISAGREEMENT", "PROOF_AGAINST_WITNESS"),
+                                               "state_11": CHECKED})
+        state_11 = self.rows(docs)["state_11"]
+        self.assertIs(state_11["candidate"], False)
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["RUN_HAS_PROBLEMS"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_p09_proof_against_a_checker_witness(self) -> None:
+        # The fork found a witness that the replay could not confirm: the proof still contradicts it.
+        self.fork_scenario(vcd_replace=[["#10\n1!\n1%", "#10\n1!\n0%"]])
+        self.shell_scenario(statuses={"cp_10": "unreachable"})
+        docs = self.assert_proved(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("DISAGREEMENT", "PROOF_AGAINST_WITNESS"))
+
+    def test_p06_proof_against_a_simulation_hit(self) -> None:
+        self.tree.use_mode("drive")
+        self.shell_scenario(statuses={"cp_10": "unreachable"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs), {"state_10": ("DISAGREEMENT", "PROOF_AGAINST_SIMULATION"),
+                                               "state_11": CHECKED})
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class Assumptions(ProofCase):
+    """P08 and the run without the environment assumptions (P04)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.change_dut(EN_LOW)
+        self.set_formal(assumptions=["as_en_low"], assumption_roles={"as_en_low": "environment"},
+                        required=["cp_10"])
+        self.fork_scenario(report_patch={"assumptions": ["as_en_low"]},
+                           property_patch={"cp_10": {"status": "INCONCLUSIVE", "sample": None, "vcd": None}})
+
+    def test_p08_overconstrained(self) -> None:
+        self.shell_scenario(statuses={"cp_10": "unreachable"}, disabled_statuses={"cp_10": "covered"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 2)
+        overconstrained = ("INCONSISTENT", "OVERCONSTRAINED")
+        self.assertEqual(self.verdicts(docs), {"state_10": overconstrained, "state_11": overconstrained})
+        self.assertEqual(docs["review"]["candidates"], [])
+        launches = self.launches(self.shell_log)
+        self.assertEqual(len(launches), 2)
+        without = self.rows(docs)["state_10"]["proof"]["without_environment"]
+        self.assertEqual(without["status"], "covered")
+        self.assertEqual(without["disabled_assumptions"], ["as_en_low"])
+        self.assertEqual(docs["report"]["analysis"]["proof"]["required"], {"cp_10": "UNREACHABLE"})
+        tcl = (self.out() / without["evidence"] / "prove.tcl").read_text(encoding="utf-8")
+        self.assertIn("assume -disable fsm.as_en_low\n", tcl)
+
+    def test_conditional_proof(self) -> None:
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["scope"]["kind"], "environment")
+        self.assertEqual(candidate["scope"]["assumptions"], [{"label": "as_en_low", "role": "environment"}])
+        self.assertEqual(candidate["without_environment"]["status"], "unreachable")
+
+    def test_required_not_confirmed(self) -> None:
+        self.shell_scenario(statuses={"cp_10": "undetermined"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "REQUIRED_NOT_CONFIRMED"))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_environment_needs_required_covers(self) -> None:
+        self.set_formal(required=[])
+        self.assert_rejected(self.analyze(), 2, "formal.required", out="analyze")
+
+
+class RequiredWithoutAssumptions(ProofCase):
+    def test_p07_required_cover_unreachable(self) -> None:
+        # Without assumptions a required cover proven unreachable is a design finding, not an overconstraint.
+        self.set_formal(required=["cp_11"])
+        run = self.analyze("--rerun-baseline")
+        docs = self.assert_proved(run, 0)
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        findings = docs["report"]["analysis"]["findings"]
+        self.assertEqual([(f["kind"], f["id"]) for f in findings], [("required", "cp_11")])
+        self.assertIn("必須の動作 cp_11", run.stdout)
+        self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["REQUIRED_BEHAVIOUR"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class ModelIdentity(ProofCase):
+    """P10: a certificate of another model is not evidence for this one."""
+
+    def check_error(self, reason: str) -> None:
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", reason))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_bad_property_of_another_cover(self) -> None:
+        self.shell_scenario(bad_name={"cp_11": "fsm.cp_10"})
+        self.check_error("PROOF_REPORT_INVALID")
+
+    def test_bad_property_outside_the_dut(self) -> None:
+        self.shell_scenario(bad_name={"cp_11": "fsm.other"})
+        self.check_error("CERTIFICATE_MODEL_MISMATCH")
+
+    def test_other_constraints(self) -> None:
+        self.shell_scenario(constraints=["fsm.as_other"])
+        self.check_error("ASSUMPTIONS_MISMATCH")
+
+    def test_other_bit_level_model(self) -> None:
+        self.shell_scenario(header="aig 9 1 3 0 0 1 0")
+        self.check_error("CERTIFICATE_MODEL_MISMATCH")
+
+    def test_model_of_another_run(self) -> None:
+        self.shell_scenario(summary_patch={"cp_11": {"model": "/elsewhere/work/prop_2.btor2"}})
+        self.check_error("PROOF_REPORT_INVALID")
+
+    def test_dut_changed_during_the_proof(self) -> None:
+        self.shell_scenario(dut_suffix="// changed\n")
+        self.check_error("INPUT_CHANGED")
+
+    def test_assumption_list(self) -> None:
+        self.shell_scenario(assumptions=["as_hidden"])
+        self.check_error("ASSUMPTIONS_MISMATCH")
+
+
+class ShellFailures(ProofCase):
+    def test_exit_code(self) -> None:
+        self.shell_scenario(exit_code=1)
+        docs = self.assert_proved(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "PROOF_FAILED"))
+
+    def test_no_report(self) -> None:
+        self.shell_scenario(probe=False)
+        docs = self.assert_proved(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "PROOF_REPORT_INVALID"))
+
+    def test_lists_missing(self) -> None:
+        self.shell_scenario(drop_marks=["ENABLED"])
+        docs = self.assert_proved(self.analyze(), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "PROOF_REPORT_INVALID"))
+
+    def test_timeout(self) -> None:
+        self.set_proof(timeout_s=1)
+        self.shell_scenario(sleep=10)
+        docs = self.assert_proved(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "PROOF_TIMEOUT"))
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED)
+
+
+class PlanChecks(ProofCase):
+    def test_roles_required(self) -> None:
+        self.tree.edit(PLAN, lambda doc: doc["formal"].pop("assumption_roles"))
+        self.assert_rejected(self.analyze(), 2, "assumption_roles", out="analyze")
+
+    def test_induction_route_not_yet(self) -> None:
+        self.set_proof(routes=["induction"])
+        self.assert_rejected(self.analyze(), 2, "N2", out="analyze")
+
+    def test_required_must_be_a_cover(self) -> None:
+        self.set_formal(required=["cp_99"])
+        self.assert_rejected(self.analyze(), 2, "cp_99", out="analyze")
+
+    def test_overrides_must_be_empty(self) -> None:
+        self.set_formal(parameter_overrides={"WIDTH": 4})
+        self.assert_rejected(self.analyze(), 2, "parameter_overrides", out="analyze")
+
+    def test_unknown_proof_field(self) -> None:
+        self.set_proof(depth=10)
+        self.assert_rejected(self.analyze(), 2, "proof.depth", out="analyze")
+
+    def test_checkers_needed(self) -> None:
+        self.extra_env["PROOF_TOOLS"] = ""  # Empty, not unset: the caller's environment may name real tools.
+        self.assert_rejected(self.analyze(), 2, "PROOF_TOOLS", out="analyze")
+
+    def test_checkers_incomplete(self) -> None:
+        (self.tools / "kissat" / "build" / "kissat").unlink()
+        self.assert_rejected(self.analyze(), 2, "kissat", out="analyze")
+
+    def test_without_proof_nothing_is_proven(self) -> None:
+        self.tree.edit(PLAN, lambda doc: doc.pop("proof"))
+        docs = self.assert_analyzed(self.analyze("--rerun-baseline"), 4)
+        self.assertNotIn("proof", docs["report"]["analysis"])
+        self.assertEqual(self.launches(self.shell_log), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

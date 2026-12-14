@@ -56,15 +56,16 @@ U0 の全ケースで外部の検証器を呼び出さず、候補は0件です�
 
 ### 計画と設計の照合（P8 M1）
 
-[tests/test_inspect.py](../tests/test_inspect.py) が偽の kirimasim の `inspect` で、`test_example_formal.py` と `test_example_proof.py` が実際の本体で実施します。
+[tests/test_inspect.py](../tests/test_inspect.py) が偽の kirimasim の `inspect` で、`test_example_formal.py` と `test_example_proof.py` が実際の本体で実施します。I04〜I06 の下位のインスタンス、型、`bind` は、2026年12月14日の独立レビューの指摘で加えました。
 
 | ID | 最小例 | 期待結果 |
 |---|---|---|
 | I01 | 例題をそのまま `analyze` | `analysis.inspect` が `CHECKED`、照会2件の出力を `evidence/inspect/` に保存。判定は照会しない場合と同じ |
 | I02 | `inspect` のない本体（照会が終了2） | `UNAVAILABLE` で、照合せずに従来どおり続ける |
 | I03 | インスタンスの定義や定義のファイルが計画と違う、クロックがない、クロックが2ビット | 終了2で何も書かない。検証器を起動しない |
-| I04 | inout のポートがある DUT | 未達の点をすべて `UNSUPPORTED`（`PORT_NOT_SUPPORTED`）、終了4。検証器を起動しない |
-| I05 | インスタンスのパラメーターが DUT 単独と違う | 申告なしなら `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）、`{}` と申告していれば終了2。代入で同じ値を与えただけなら一致とみなす |
+| I04 | inout、名前のない、`string`・`real`・unpacked 配列のポートがある DUT | 未達の点をすべて `UNSUPPORTED`（`PORT_NOT_SUPPORTED`）、終了4。異常終了しない。検証器を起動しない |
+| I05 | インスタンスか、その下のインスタンス（テストベンチの `defparam`）のパラメーターが DUT 単独と違う | 申告なしなら `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）、`{}` と申告していれば終了2。代入で同じ値を与えただけなら一致とみなす |
+| I06 | シミュレーションの DUT の階層が DUT 単独と違う（余分・欠けたインスタンス、別の定義、出力のある `bind`） | 未達の点をすべて `UNSUPPORTED`（`HIERARCHY_DIFFERS`）、終了4。ポートがすべて入力の `bind` は観測だけとして続ける |
 
 ## U1c　例題 L1
 
@@ -136,7 +137,7 @@ U3 の入口（`scan` がコードカバレッジを読んで分類する段階�
 |---|---|
 | U0 | S01〜S15 |
 | U1a | B01〜B04、B06、B08〜B16 を InFormal 単独で実施。両方式が必要な B05、B07 は対象外 |
-| U1b | B01〜B16 を両方式で実施。P8 M1 のある本体では I01〜I05 も |
+| U1b | B01〜B16 を両方式で実施。P8 M1 のある本体では I01〜I06 も |
 | U1c | L01〜L03、L06 |
 | U1d | R01、R02 |
 | U2a | 試験なし。調査記録と設計提案が成果物 |

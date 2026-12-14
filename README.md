@@ -89,7 +89,7 @@ export NATIVE=/path/to/kirimasim-formal-native/build/kirimasim-formal-native
 python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
-Before any checker starts, `inspect` of the replay kirimasim (P8 M1, 7576f3bf and later) checks that `simulation.instance` is an instance of `formal.top`, that `formal.clock` and `formal.inputs` match the DUT's input ports by name and width, and that the parameters have the values the DUT has when elaborated alone. If not, the command exits with code 2 and writes nothing. The queries are kept in `evidence/inspect/`. With a kirimasim that has no `inspect`, the check is skipped.
+Before any checker starts, `inspect` of the replay kirimasim (P8 M1, 7576f3bf and later) checks that `simulation.instance` is an instance of `formal.top`, that `formal.clock` and `formal.inputs` match the DUT's input ports by name and width, If not, the command exits with code 2 and writes nothing. It also checks that every instance inside the DUT, and every parameter value, is the same as when the DUT is elaborated alone; if not (a testbench `defparam`, for example), the unhit points are `UNSUPPORTED`. The queries are kept in `evidence/inspect/`. With a kirimasim that has no `inspect`, the check is skipped.
 
 With `--rerun-baseline`, the original simulation runs again with its recorded arguments and seed, and the analysis starts only if the design and the coverage match; otherwise the command exits with code 2 and writes nothing. For the example at depth 3, `state_10` is `REACHABLE` at sample 2 with both witnesses, and `state_11` is `INCONCLUSIVE` (the native checker searched to depth 3 without a hit; the fork is undecided), so the exit code is 4.
 

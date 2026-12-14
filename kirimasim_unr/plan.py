@@ -414,7 +414,8 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
         source = tuple(
             require_uint(n, display, f"{field}.source[{k}]", limit=U32) for k, n in enumerate(source_items)
         )
-        point = (kind, name) if ordinal is None else (kind, name, source, ordinal)
+        # A code point is matched without its file number (IN-04), so the file number cannot make it another.
+        point = (kind, name) if ordinal is None else (kind, name, source[1:], ordinal)
         if point in points:
             raise InputError(display, field, f"同じ測定点 {kind} {name} を二重に選択しています")
         points.add(point)

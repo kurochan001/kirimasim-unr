@@ -89,7 +89,7 @@ export NATIVE=/path/to/kirimasim-formal-native/build/kirimasim-formal-native
 python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
-検証器を起動する前に、再生用の kirimasim の `inspect`（P8 M1、7576f3bf 以降）で、`simulation.instance` の定義が `formal.top` であること、`formal.clock` と `formal.inputs` が DUT の入力ポートと名前・幅まで合うこと、パラメーターの値が DUT 単独で展開したときと同じことを確かめます。合わなければ終了2で何も書きません。照会の出力は `evidence/inspect/` に残ります。`inspect` のない kirimasim では照合を飛ばして続けます。
+検証器を起動する前に、再生用の kirimasim の `inspect`（P8 M1、7576f3bf 以降）で、`simulation.instance` の定義が `formal.top` であること、`formal.clock` と `formal.inputs` が DUT の入力ポートと名前・幅まで合うことを確かめ、合わなければ終了2で何も書きません。DUT の中のすべてのインスタンスとパラメーターの値が DUT 単独で展開したときと同じことも確かめ、違えば（テストベンチの `defparam` など）未達の点を `UNSUPPORTED` にします。照会の出力は `evidence/inspect/` に残ります。`inspect` のない kirimasim では照合を飛ばして続けます。
 
 `--rerun-baseline` を付けると、元のシミュレーションを記録した引数と種で再実行し、`design` とカバレッジが一致することを確かめてから解析します。一致しなければ終了2で何も書きません。例題の深さ3では、`state_10` が両方の到達例でサンプル2に `REACHABLE`、`state_11` が `INCONCLUSIVE`（独自版は深さ3まで探して未達、フォークは未決着）で、終了値は4です。
 

@@ -69,7 +69,7 @@ JSON の重複キー、未知の版・計画項目、必須項目の欠落、整
 
 1. `result` の schema、`stage=simulation`、`exit_code=0`、正常な終了理由と診断を検査します。U0 では `end.reason=finish` の完走例を受理し、エラー、致命的診断、アサーション失敗、中断、空ファイルを通常の根拠から外します。`--fail-on-error` のない実行は、アサーションが失敗しても `exit_code=0`、`end.reason=finish` で終わります。`reports` の `error`、`fatal`、`assertion_failures` がすべて0であることを終了値とは別に検査します。`assertion_failures` が `null` の結果は受理しません。DUT に書いた `assume` も本体はアサーションとして検査するので、テスト刺激が仮定に反した実行はここで外れます。
 2. `files.coverage` が計画のファイルと一致することを確認します。相対パスはシミュレータの実行ディレクトリを基準にします。U0 は `--result` の引数と実ファイルの対応から基準を一意に復元できる入力、または絶対パスで記録した入力を扱います。ファイル名末尾だけでは照合しません。U0 の基準形は例題の `--state=4`、`--top=tb`、`--coverage=…`、`--result=…` と明示したソース列です。`args` のトップとソース列は計画と照合します。`+idle` などの実行固有の刺激は記録に留めます。U0 は基準形に加えて、設計もファイルの集合も変えない `--seed=<n>`（10進）と `--fail-on-error` を受理し、`report.json` の `simulation` に記録します。`--seed` の値は結果ファイルの `seed`（指定がなければ0）と照合し、合わなければ終了2です。U3 からは `--code-coverage=<種類>`（`line`、`branch`、`toggle` を重複なくカンマで区切る）と、それを伴う `--coverage-scope=<インスタンス>`（複数可、同じ値の重複は不可）も受理して記録します。それ以外のオプション（`-D`、`-I` など）を含む結果は扱わず、終了2とします。
-3. カバレッジの schema、definitions、`design`、`instances`、`points`、`unmeasured`、`directives` を検査します。対象は `directives` 内の `cover-property` です。`kind`・`name`・`source` の組の重複、型の相違、負の件数、符号なし64ビット範囲外を拒否します。U3 からは `code` の欄も検査します。`code` は `--code-coverage` のある実行にだけあり、`kinds` は選んだ種類と集合で一致し、`definitions` は `toggle` がなければ `code-1`、あれば `code-2` です。`--coverage-scope` があれば `scopes` と集合で一致し（省略時は設計のすべてのルートなので照合しない）、各行のインスタンスは `scopes` のどれかかその下です。行は `kind`、`instance`、`source`、`ordinal`、`arm` と、計測した行は `count`、未計測の行は `reason` を持ち、先頭4項目の組の重複、未知の欄、空のインスタンス（理由 `no-instance` の未計測の行を除く）を拒否します。`--code-coverage` を付けると `design` は計測情報を含むので、付けない実行と値が変わります。
+3. カバレッジの schema、definitions、`design`、`instances`、`points`、`unmeasured`、`directives` を検査します。対象は `directives` 内の `cover-property` です。`kind`・`name`・`source` の組の重複、型の相違、負の件数、符号なし64ビット範囲外を拒否します。U3 からは `code` の欄も検査します。`code` は `--code-coverage` のある実行にだけあり、`kinds` は選んだ種類と集合で一致し、`definitions` は `toggle` がなければ `code-1`、あれば `code-2` です。`--coverage-scope` があれば、その中で他の範囲の下にない範囲（入れ子や重複は本体が外側の1つにまとめる）が `scopes` と集合で一致し（省略時は設計のすべてのルートなので照合しない）、各行のインスタンスは `scopes` のどれかかその下です。行は `kind`、`instance`、`source`、`ordinal`、`arm` と、計測した行は `count`、未計測の行は `reason` を持ち、先頭4項目の組の重複、未知の欄、空のインスタンス（理由 `no-instance` の未計測の行を除く）を拒否します。`--code-coverage` を付けると `design` は計測情報を含むので、付けない実行と値が変わります。
 4. 現行の `design` はシミュレーション設計の識別値です。テストベンチを外したフォーマルモデルと直接比較しません。テストベンチだけを変えても値は変わります。署名済みの入力来歴が得られることも仮定しません。実行時 RTL との対応が確認できない履歴は調査用に留めます。
 5. 結果ファイルは入力ファイルの内容のハッシュを持ちません（本体 P10 M3 の指紋は提案中です）。そのため U0 は、シミュレーションの後で RTL が書き換えられたことを検出できません。`scan` は読んだ時点のソースの SHA-256 を `manifest.json` に記録し、この限界を `report.json` の警告に残します。U1 以降は、結果ファイルの `args` と `seed` で元の実行を新しい出力先に再実行し、`design` とカウンターが一致することを確認する基準再実行を選べるようにします。除外候補を出す実行では基準再実行を必須にします。
 
@@ -180,14 +180,15 @@ U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力�
 
 #### 計画と設計の照合（P8 M1、2026年12月14日）
 
-`analyze` は、検証器にかける未達の点があるとき、起動の前に再生用の kirimasim の `inspect`（P8 M1、`kirimasim.introspect/1`）で2つの照会をします。1つは元の実行の `--top` とソース列で `simulation.instance` を、もう1つは `formal.source` だけを `formal.top` をトップにして展開した DUT（検証器と再生が見るもの）です。照会の出力は `evidence/inspect/` に、結果は `report.json` の `analysis.inspect` に残します。
+`analyze` は、検証器にかける未達の点があるとき、起動の前に再生用の kirimasim の `inspect`（P8 M1、`kirimasim.introspect/1`）で2つの照会をします。1つは元の実行の `--top` とソース列で `simulation.instance` を、もう1つは `formal.source` だけを `formal.top` をトップにして展開した DUT（検証器と再生が見るもの）です。どちらも `--depth=all` で、その下のすべてのインスタンスを含めます（テストベンチの `defparam` は DUT の中のインスタンスにも届くため）。照会の出力は `evidence/inspect/` に、結果は `report.json` の `analysis.inspect` に残します。
 
 | 照らすこと | 合わないとき |
 |---|---|
 | インスタンスが `module` で、定義が `formal.top`、定義のファイルが `formal.source` | 計画の不備、終了2で何も書かない |
 | `formal.clock` が1ビットの入力ポート。他の入力ポートの名前と幅が `formal.inputs` と同じ（D1） | 同上 |
-| UNR が駆動できないポート（inout、ref、interface、名前のないポート）がない | 未達の点をすべて `UNSUPPORTED`（`PORT_NOT_SUPPORTED`）にし、検証器を起動しない |
-| すべてのパラメーターの種類・型・値が、インスタンスと DUT 単独で同じ（K2。代入で同じ値を与えた場合も同じとみなす） | `formal.parameter_overrides: {}` と申告していれば終了2。申告がなければ未達の点をすべて `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）。一致すれば申告がなくても `PARAMETERS_UNCONFIRMED` で候補を止めず、候補の `parameters.source` を `inspect` にして照会の出力を根拠に加える |
+| UNR が駆動できないポート（inout、ref、interface、名前のないポートと、1つの packed な整数型でない入力。`real`、`string`、unpacked 配列など）がない | 未達の点をすべて `UNSUPPORTED`（`PORT_NOT_SUPPORTED`）にし、検証器を起動しない。計画の `formal.inputs` にあるそのような入力も、入力の不一致ではなくこの理由にする |
+| 2つの階層が、同じ相対パスに同じ定義・同じファイルのインスタンスを持つ。テストベンチの `bind` で入ったインスタンスは、ポートがすべて入力なら観測だけとみなし（`analysis.inspect.hierarchy.bound`）、その下も比べない | 未達の点をすべて `UNSUPPORTED`（`HIERARCHY_DIFFERS`）にし、検証器を起動しない |
+| すべてのインスタンスのすべてのパラメーターの種類・型・値が、シミュレーションと DUT 単独で同じ（K2。代入で同じ値を与えた場合も同じとみなす。下位のインスタンスは `u.INV` のように相対パスで示す） | `formal.parameter_overrides: {}` と申告していれば終了2。申告がなければ未達の点をすべて `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）。一致すれば申告がなくても `PARAMETERS_UNCONFIRMED` で候補を止めず、候補の `parameters.source` を `inspect` にして照会の出力を根拠に加える |
 
 `inspect` のない本体（P8 M1 より前）や、照会が失敗・時間切れ（120秒）・読めない出力のときは、状態を `UNAVAILABLE` にして照合せずに続けます。そのときは到達例の再生が入力の食い違いを `MAPPING_ERROR`（`FORMAL_INPUTS_MISMATCH`）で見つけ、パラメーターは計画の申告だけを根拠にします。照会できないことで判定が緩むことはありません。照会は根拠を足すか、合わない計画を止めるだけです。
 

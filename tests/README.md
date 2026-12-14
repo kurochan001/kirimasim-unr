@@ -110,7 +110,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 ## 計画と設計の照合の試験
 
-`test_inspect.py` は、偽の kirimasim の `inspect` で、受け入れ試験 I01〜I05（`analyze` が `kirimasim inspect` で計画をインスタンスと DUT 単独の展開に照らすこと）を確かめます。偽の kirimasim はソースの ANSI のポート宣言から照会の出力を作り、`FAKE_KIRIMASIM` の `inspect_exit`、`inspect_definition`、`inspect_file`、`inspect_ports`、`inspect_parameters` で1か所ずつ変えられます。照会は `FAKE_KIRIMASIM_LOG` に `-inspect` を付けたファイルに記録します。B13 と P13 の一部は、`inspect_exit` で照会を止めて、照会できない本体での振る舞いを確かめます。
+`test_inspect.py` は、偽の kirimasim の `inspect` で、受け入れ試験 I01〜I06（`analyze` が `kirimasim inspect` で計画をインスタンスと DUT 単独の展開に照らすこと）を確かめます。偽の kirimasim はソースの ANSI のポート宣言から照会の出力を作り、`FAKE_KIRIMASIM` の `inspect_exit`、`inspect_definition`、`inspect_file`、`inspect_ports`、`inspect_parameters` で1か所ずつ変えられます。`inspect_children` は、`--depth=all` の照会に下位のインスタンス（`defparam` の届いた `u`、`bind` の `c` など）を加えます。照会は `FAKE_KIRIMASIM_LOG` に `-inspect` を付けたファイルに記録します。B13 と P13 の一部は、`inspect_exit` で照会を止めて、照会できない本体での振る舞いを確かめます。
 
 ## U3 の入口の試験
 

@@ -1,21 +1,28 @@
 """Cross-check the plan with ``kirimasim inspect`` (kirimasim P8 M1, INTROSPECTION_SPEC).
 
-Two queries: the simulated DUT instance (the original run's top and
-sources), and the DUT elaborated alone from ``formal.source`` with
-``formal.top`` as its top, which is what the checkers and the replay see.
+Two queries, each with every instance below (``--depth=all``): the
+simulated DUT instance (the original run's top and sources), and the DUT
+elaborated alone from ``formal.source`` with ``formal.top`` as its top,
+which is what the checkers and the replay see.
 
 - The instance is a module whose definition is ``formal.top``, defined in
   ``formal.source``. Otherwise the plan names another design (exit 2).
 - The clock is a one-bit input, and the other inputs are ``formal.inputs``
   by name and width (exit 2 when not: spec decision D1).
-- Every parameter of the instance has the value it has in the DUT alone.
-  Otherwise the search and the replay check another model: the points are
-  UNSUPPORTED (PARAMETERS_OVERRIDDEN), and a plan that declared no
-  override (``formal.parameter_overrides: {}``) is wrong (exit 2). When
+- The two hierarchies have the same instances of the same definitions
+  from the same files. A testbench ``bind`` whose ports are all inputs
+  only observes, like the testbench; another bind, or any other
+  difference, makes the points UNSUPPORTED (HIERARCHY_DIFFERS).
+- Every parameter of every instance has the value it has in the DUT alone
+  (a ``defparam`` from the testbench can reach an instance inside the
+  DUT). Otherwise the search and the replay check another model: the
+  points are UNSUPPORTED (PARAMETERS_OVERRIDDEN), and a plan that declared
+  no override (``formal.parameter_overrides: {}``) is wrong (exit 2). When
   they agree, the parameters are confirmed (requirement K2), even without
   the declaration.
-- Ports UNR cannot drive (inout, ref, interface, unnamed) make the points
-  UNSUPPORTED (PORT_NOT_SUPPORTED).
+- Ports UNR cannot drive (inout, ref, interface, unnamed, or an input that
+  is not one packed integral value) make the points UNSUPPORTED
+  (PORT_NOT_SUPPORTED).
 
 A simulator without the subcommand, or a query that fails, leaves
 everything as it was before P8 M1 (status UNAVAILABLE): no decision gets
@@ -44,6 +51,7 @@ CHECKED = "CHECKED"
 UNAVAILABLE = "UNAVAILABLE"
 PORT_NOT_SUPPORTED = "PORT_NOT_SUPPORTED"
 PARAMETERS_OVERRIDDEN = "PARAMETERS_OVERRIDDEN"
+HIERARCHY_DIFFERS = "HIERARCHY_DIFFERS"
 
 
 @dataclass
@@ -72,11 +80,14 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
     documents: dict[str, Any] = {}
     calls = {
         # The simulated instance, as the original run elaborated it.
-        "simulation": ([f"--top={plan.top}", *run.sources, f"--instance={plan.instance}"],
-                       [f"--top={plan.top}", *run.sources, f"--instance={plan.instance}"], run.directory),
+        "simulation": ([f"--top={plan.top}", *run.sources, f"--instance={plan.instance}", "--depth=all"],
+                       [f"--top={plan.top}", *run.sources, f"--instance={plan.instance}", "--depth=all"],
+                       run.directory),
         # The DUT alone, as the checkers and the replay elaborate it.
-        "dut": ([f"--top={plan.formal_top}", str(plan.formal_source.path), f"--instance={plan.formal_top}"],
-                [f"--top={plan.formal_top}", plan.formal_source.text, f"--instance={plan.formal_top}"], None),
+        "dut": ([f"--top={plan.formal_top}", str(plan.formal_source.path), f"--instance={plan.formal_top}",
+                 "--depth=all"],
+                [f"--top={plan.formal_top}", plan.formal_source.text, f"--instance={plan.formal_top}",
+                 "--depth=all"], None),
     }
     for name, (args, shown, cwd) in calls.items():
         argv = [str(simulator), "inspect", *args, "--format=json"]
@@ -106,20 +117,30 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
                                           "計画と設計の照合をせずに続けます"}, files)
 
     source = "kirimasim inspect の出力"
-    simulated = _instance(documents["simulation"], plan.instance, f"{source}（simulation）")
-    alone = _instance(documents["dut"], plan.formal_top, f"{source}（dut）")
+    simulated_tree = _tree(documents["simulation"], plan.instance, f"{source}（simulation）")
+    alone_tree = _tree(documents["dut"], plan.formal_top, f"{source}（dut）")
+    simulated, alone = simulated_tree[""], alone_tree[""]
     if simulated.get("definition") != plan.formal_top:
         raise InputError(plan.display, "formal.top",
                          f"simulation.instance {plan.instance} は {simulated.get('definition')!r} のインスタンスで、"
                          f"formal.top {plan.formal_top!r} と違います（kirimasim inspect）")
-    _same_definition_file(plan, simulated, run)
-    ports = _ports(plan, simulated)
+    if not _same_file(simulated, alone, run.directory):
+        raise InputError(plan.display, "formal.source",
+                         f"{plan.formal_top} の定義は {simulated['location']['file']} にあり、formal.source "
+                         f"{plan.formal_source.text} ではありません（kirimasim inspect）")
+    inputs, ports = _ports(plan, simulated)
+    bound, structure = _hierarchy(simulated_tree, alone_tree, run.directory)
+    differences = [_qualified(path, name) for path in sorted(set(simulated_tree) & set(alone_tree))
+                   for name in _parameter_differences(simulated_tree[path], alone_tree[path])]
     unsupported = None
     if ports:
         unsupported = (PORT_NOT_SUPPORTED,
                        f"DUT に UNR が駆動できないポート {', '.join(ports)} があります（inout、ref、interface、"
-                       "名前のないポートは対象外です。kirimasim inspect）")
-    differences = _parameter_differences(simulated, alone)
+                       "名前のないポートと、1つの packed な整数型でない入力は対象外です。kirimasim inspect）")
+    elif structure:
+        unsupported = (HIERARCHY_DIFFERS,
+                       f"シミュレーションの DUT の階層が DUT 単独と違います（{'、'.join(structure)}）。検証器と再生は"
+                       "DUT 単独を展開するので、別のモデルになります（kirimasim inspect）")
     if differences and plan.parameter_overrides is not None:
         raise InputError(plan.display, "formal.parameter_overrides",
                          f"上書きなし（{{}}）と申告していますが、シミュレーションのインスタンスのパラメーター "
@@ -133,56 +154,104 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
         "queries": queries,
         "instance": plan.instance,
         "definition": simulated.get("definition"),
-        "inputs": [{"name": p["name"], "width": p["size"]} for p in simulated.get("ports", [])
-                   if p.get("kind") == "data" and p.get("direction") == "input" and p.get("name") != plan.clock],
+        "inputs": [{"name": n, "width": w} for n, w in inputs.items()],
+        "hierarchy": {"instances": sorted(simulated_tree), "bound": bound, "differences": structure},
         "parameters": {
-            "names": [p.get("name") for p in simulated.get("parameters", [])],
-            "overridden": [p.get("name") for p in simulated.get("parameters", []) if p.get("override") != "none"],
+            "names": [_qualified(path, p.get("name")) for path in sorted(simulated_tree) if path not in bound
+                      for p in simulated_tree[path]["parameters"]],
+            "overridden": [_qualified(path, p.get("name")) for path in sorted(simulated_tree) if path not in bound
+                           for p in simulated_tree[path]["parameters"] if p.get("override") != "none"],
             "differences": differences,
         },
-        "message": "シミュレーションのインスタンスの定義、クロック、入力の名前と幅、パラメーターの値を計画と DUT 単独の"
-                   "展開に照らしました",
+        "message": "シミュレーションのインスタンスとその下の階層の定義、クロック、入力の名前と幅、パラメーターの値を"
+                   "計画と DUT 単独の展開に照らしました",
     }
-    return Inspection(record, files, unsupported, parameters_confirmed=not differences)
+    return Inspection(record, files, unsupported, parameters_confirmed=not differences and not structure)
 
 
-def _instance(document: dict[str, Any], path: str, source: str) -> dict[str, Any]:
+def _tree(document: dict[str, Any], root: str, source: str) -> dict[str, dict[str, Any]]:
+    """The instance at ``root`` and every instance below it, by path relative to ``root`` ("" for itself)."""
     instances = document.get("instances")
-    if not isinstance(instances, list):
-        raise InputError(source, "instances", "配列ではありません")
-    found = [i for i in instances if isinstance(i, dict) and i.get("path") == path]
-    if len(found) != 1:
-        raise InputError(source, "instances", f"{path} のインスタンスが {len(found)} 個あります（1個のはずです）")
-    instance = found[0]
-    if instance.get("kind") != "module":
-        raise InputError(source, "instances", f"{path} は module ではありません（{instance.get('kind')!r}）")
-    for key in ("ports", "parameters"):
-        if not isinstance(instance.get(key), list) or not all(isinstance(x, dict) for x in instance[key]):
-            raise InputError(source, key, f"{path} の {key} がオブジェクトの配列ではありません")
-    return instance
+    if not isinstance(instances, list) or not all(isinstance(i, dict) for i in instances):
+        raise InputError(source, "instances", "オブジェクトの配列ではありません")
+    tree: dict[str, dict[str, Any]] = {}
+    for instance in instances:
+        path = instance.get("path")
+        if path == root:
+            relative = ""
+        elif isinstance(path, str) and path.startswith(root + "."):
+            relative = path[len(root) + 1:]
+        else:
+            continue
+        if relative in tree:
+            raise InputError(source, "instances", f"{path} が2回あります")
+        for key in ("ports", "parameters"):
+            if not isinstance(instance.get(key), list) or not all(isinstance(x, dict) for x in instance[key]):
+                raise InputError(source, key, f"{path} の {key} がオブジェクトの配列ではありません")
+        tree[relative] = instance
+    if "" not in tree:
+        raise InputError(source, "instances", f"{root} のインスタンスがありません")
+    if tree[""].get("kind") != "module":
+        raise InputError(source, "instances", f"{root} は module ではありません（{tree[''].get('kind')!r}）")
+    return tree
 
 
-def _same_definition_file(plan: Plan, instance: dict[str, Any], run: SimulationRun) -> None:
-    """The definition comes from formal.source, when inspect names its file."""
+def _file(instance: dict[str, Any], directory: Path | None) -> Path | None:
     location = instance.get("location")
     if not isinstance(location, dict) or not isinstance(location.get("file"), str):
-        return
+        return None
     path = Path(location["file"])
     if not path.is_absolute():
-        if run.directory is None:
-            return  # The run's directory is unknown; the file name alone proves nothing (IN-02.2).
-        path = run.directory / path
-    if not path.exists() or not os.path.samefile(path, plan.formal_source.path):
-        raise InputError(plan.display, "formal.source",
-                         f"{plan.formal_top} の定義は {location['file']} にあり、formal.source "
-                         f"{plan.formal_source.text} ではありません（kirimasim inspect）")
+        if directory is None:
+            return None  # The run's directory is unknown; the file name alone proves nothing (IN-02.2).
+        path = directory / path
+    return path
 
 
-def _ports(plan: Plan, instance: dict[str, Any]) -> list[str]:
-    """Check the clock and formal.inputs (exit 2); return the ports UNR cannot drive."""
+def _same_file(simulated: dict[str, Any], alone: dict[str, Any], directory: Path | None) -> bool:
+    """Whether both definitions come from the same file, when inspect names both files."""
+    left, right = _file(simulated, directory), _file(alone, None)
+    if left is None or right is None:
+        return True
+    return left.exists() and right.exists() and os.path.samefile(left, right)
+
+
+def _hierarchy(simulated: dict[str, dict[str, Any]], alone: dict[str, dict[str, Any]],
+               directory: Path | None) -> tuple[list[str], list[str]]:
+    """The testbench binds that only observe, and the differences between the two hierarchies."""
+    bound: list[str] = []
+    differences: list[str] = []
+    for path in sorted(set(simulated) - set(alone)):
+        if any(path.startswith(b + ".") for b in bound):
+            continue  # Inside an observing bind.
+        instance = simulated[path]
+        if "bind" in instance and all(p.get("kind") == "data" and p.get("direction") == "input"
+                                      for p in instance["ports"]):
+            bound.append(path)
+        elif "bind" in instance:
+            differences.append(f"{path} は入力以外のポートを持つ bind（{instance.get('definition')}）")
+        else:
+            differences.append(f"{path} は DUT 単独にない")
+    differences += [f"{path} はシミュレーションにない" for path in sorted(set(alone) - set(simulated))]
+    for path in sorted(set(simulated) & set(alone)):
+        if path and simulated[path].get("definition") != alone[path].get("definition"):
+            differences.append(f"{path} の定義が {simulated[path].get('definition')} で、"
+                               f"DUT 単独は {alone[path].get('definition')}")
+        elif path and not _same_file(simulated[path], alone[path], directory):
+            differences.append(f"{path} の定義のファイルが違う")
+    return bound, differences
+
+
+def _qualified(path: str, name: Any) -> str:
+    return f"{path}.{name}" if path else str(name)
+
+
+def _ports(plan: Plan, instance: dict[str, Any]) -> tuple[dict[str, int], list[str]]:
+    """Check the clock and formal.inputs (exit 2); return the inputs and the ports UNR cannot drive."""
     inputs: dict[str, int] = {}
     clock = None
     unsupported = []
+    undrivable = set()  # Named inputs UNR cannot drive: PORT_NOT_SUPPORTED says so, not formal.inputs.
     for port in instance["ports"]:
         name = port.get("name")
         direction = port.get("direction")
@@ -192,16 +261,19 @@ def _ports(plan: Plan, instance: dict[str, Any]) -> list[str]:
         if direction != "input":
             continue
         size = port.get("size")
-        if name == plan.clock:
+        kind = port.get("type") if isinstance(port.get("type"), dict) else {}
+        # One packed integral value: a size, a state domain (integral types only) and no unpacked dimension.
+        if type(size) is not int or size < 1 or "fourState" not in kind or kind.get("unpacked"):
+            unsupported.append(f"{name}（{kind.get('text', '型が分かりません')}）")
+            undrivable.add(name)
+        elif name == plan.clock:
             clock = size
-        elif type(size) is int:
-            inputs[name] = size
         else:
-            unsupported.append(f"{name}（幅が分かりません）")
+            inputs[name] = size
     if clock != 1:
         raise InputError(plan.display, "formal.clock",
                          f"{plan.clock} は DUT の1ビットの入力ポートではありません（kirimasim inspect）")
-    planned = {i.name: i.width for i in plan.inputs}
+    planned = {i.name: i.width for i in plan.inputs if i.name not in undrivable}
     if planned != inputs:
         problems = [f"{n} がない" for n in sorted(set(inputs) - set(planned))]
         problems += [f"{n} は DUT の入力ではない" for n in sorted(set(planned) - set(inputs))]
@@ -209,7 +281,7 @@ def _ports(plan: Plan, instance: dict[str, Any]) -> list[str]:
                      if planned[n] != inputs[n]]
         raise InputError(plan.display, "formal.inputs",
                          f"DUT の入力ポートと合いません（{'、'.join(problems)}。kirimasim inspect）")
-    return unsupported
+    return inputs, unsupported
 
 
 def _parameter_differences(simulated: dict[str, Any], alone: dict[str, Any]) -> list[str]:

@@ -122,6 +122,18 @@ class Scan(CodeCase):
         self.assertEqual(self.classes()["hi_rise"], ("UNSUPPORTED", "UNSUPPORTED_KIND"))
         self.assertEqual(self.documents()["report"]["unselected_by_kind"]["code"]["toggle"], 1)
 
+    def test_nested_and_repeated_scopes(self) -> None:
+        # kirimasim keeps the outermost scope: tb.dut inside tb, or tb given twice, records ["tb"].
+        original = self.tree.path(IDLE_RESULT).read_text(encoding="utf-8")
+        for name, scopes in (("nested", ["tb.dut", "tb"]), ("repeated", ["tb", "tb"])):
+            with self.subTest(name):
+                self.tree.path(IDLE_RESULT).write_text(original, encoding="utf-8")
+
+                def with_scopes(d: dict) -> None:
+                    d["args"][3:3] = [f"--coverage-scope={s}" for s in scopes]
+                self.tree.edit(IDLE_RESULT, with_scopes)
+                self.assertEqual(self.scan(out=name, plan=PLAN).code, 0)
+
     def test_keys(self) -> None:
         self.assertEqual(self.scan(plan=PLAN).code, 0)
         rows = self.rows()
@@ -153,6 +165,15 @@ class Mapping(CodeCase):
                 self.assertEqual(self.scan(plan=PLAN).code, 2)
                 self.assertEqual(self.classes()["x"], ("MAPPING_ERROR", reason))
 
+    def test_rows_told_apart_only_by_file_number(self) -> None:
+        # An included file can put a statement at the same line and column of the same instance.
+        def twin(doc: dict) -> None:
+            row = next(r for r in doc["code"]["points"] if r["kind"] == "line" and r["source"] == [0, 7, 7])
+            doc["code"]["points"].append(dict(row, source=[1, 7, 7], count=9))
+        self.tree.edit(IDLE, twin)
+        self.assertEqual(self.scan(plan=PLAN).code, 2)
+        self.assertEqual(self.classes()["hi_update"], ("MAPPING_ERROR", "DUPLICATE_NAME"))
+
     def test_other_arm(self) -> None:
         # The ordinal is the identity; a different arm at the same ordinal is a mapping error.
         self.tree.edit(PLAN, lambda doc: doc["targets"][2].update(arm="false"))
@@ -181,6 +202,8 @@ class Rejected(CodeCase):
         ("no ordinal", lambda d: d["targets"][4].pop("ordinal"), "ordinal"),
         ("a label", lambda d: d["targets"][4].update(label="x"), "label"),
         ("twice", lambda d: d["targets"].append(dict(d["targets"][4], id="again")), "二重に選択"),
+        ("twice by file number", lambda d: d["targets"].append(dict(d["targets"][4], id="again", source=[9, 7, 7])),
+         "二重に選択"),
     ]
     COVERAGE_CASES = [
         ("code-2 without toggle", lambda d: d["code"].update(definitions="code-2"), "code.definitions"),
@@ -211,11 +234,8 @@ class Rejected(CodeCase):
         result = self.tree.path(IDLE_RESULT).read_text(encoding="utf-8")
         coverage = self.tree.path(IDLE).read_text(encoding="utf-8")
 
-        def twice(d: dict) -> None:
-            d["args"][3:3] = ["--coverage-scope=tb", "--coverage-scope=tb"]
         cases = [
             ("other scope", lambda d: d["args"].insert(3, "--coverage-scope=tb.dut"), None, "code.scopes"),
-            ("scope twice", twice, None, "2回"),
             ("row outside", None, lambda d: d["code"].update(scopes=["tb.dut"]), "code.scopes の外"),
         ]
         for name, change_result, change_coverage, needle in cases:

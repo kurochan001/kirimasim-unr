@@ -243,8 +243,6 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
                                           f"（{', '.join(CODE_KINDS)} を重複なくカンマで区切ります）")
     elif "coverage-scope" in options:
         raise InputError(src, "args", "--coverage-scope が --code-coverage なしで指定されています")
-    if len(set(scopes)) != len(scopes):
-        raise InputError(src, "args", "同じ --coverage-scope が2回あります")
     if not sources:
         raise InputError(src, "args", "ソースの指定がありません")
     return options, recorded, sources, plusargs, scopes
@@ -541,7 +539,9 @@ def check_code_selection(run: SimulationRun, coverage: Coverage, src: str) -> No
         raise InputError(src, "code.kinds", f"{', '.join(coverage.code_kinds)} で、実行の --code-coverage="
                                             f"{','.join(run.code_kinds)} と違います")
     # Without --coverage-scope kirimasim lists every root of the design, which the args do not name.
-    if run.code_scopes and set(run.code_scopes) != set(coverage.code_scopes):
+    # With it, kirimasim keeps the outermost of nested or repeated scopes (tb.dut and tb give tb).
+    roots = {s for s in run.code_scopes if not any(s.startswith(o + ".") for o in run.code_scopes)}
+    if run.code_scopes and roots != set(coverage.code_scopes):
         raise InputError(src, "code.scopes", f"{list(coverage.code_scopes)!r} で、実行の --coverage-scope "
                                              f"{list(run.code_scopes)!r} と違います")
 
@@ -558,11 +558,10 @@ def _classify_code(target: Target, coverage: Coverage) -> PointResult:
     same = [r for r in coverage.code if (r.kind, r.instance, r.source[1:], r.ordinal)
             == (target.kind, target.name, target.source[1:], target.ordinal)]
     if len(same) > 1:
-        # Two files with the same line and column: only the file number tells them apart.
-        same = [r for r in same if r.source[0] == target.source[0]]
-        if len(same) != 1:
-            return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME,
-                               detail=f"{where} の行が複数のファイルにあり、ファイル番号で決まりません")
+        # Two files with the same line and column: only the file number tells them apart, and the file
+        # number is not stable (IN-04), so the plan cannot pick one (an included file, for example).
+        return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME,
+                           detail=f"{where} の行が {len(same)} 個あり、ファイル番号でしか区別できません")
     if not same:
         return PointResult(target, MAPPING_ERROR, NOT_FOUND, detail=f"カバレッジに {where} の点がありません")
     row = same[0]

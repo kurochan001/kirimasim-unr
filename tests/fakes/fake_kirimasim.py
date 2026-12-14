@@ -49,6 +49,7 @@ SCENARIO = {
     "inspect_file": None,    # inspect of the simulated instance: another definition file
     "inspect_ports": None,   # inspect of the simulated instance: these ports instead
     "inspect_parameters": {},  # "simulation" or "dut" -> the parameters of that query
+    "inspect_children": {},  # "simulation" or "dut" -> instances below the queried one (path relative to it)
 }
 
 
@@ -280,9 +281,13 @@ def inspect(argv: list[str], data: dict) -> int:
         instance["location"]["file"] = data["inspect_file"] or source
         if data["inspect_ports"] is not None:
             instance["ports"] = data["inspect_ports"]
+    children = [{"kind": "module", "ports": [], "parameters": [], "library": "work", **child,
+                 "path": f"{path}.{child['path']}"} for child in data["inspect_children"].get(query, [])]
+    if options.get("depth") != "all":
+        children = []
     sys.stdout.write(json.dumps({"schema": "kirimasim.introspect/1",
                                  "tool": {"name": "kirimasim", "version": "0.6.1", "slang": "1340a98f"},
-                                 "instances": [instance]}))
+                                 "instances": [instance, *children]}))
     return 0
 
 

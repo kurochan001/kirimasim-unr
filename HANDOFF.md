@@ -302,12 +302,12 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 
 ### 仕様に書かれていない点で実装が決めたこと
 
-1. 照合は種類、インスタンス、行、列、`ordinal` の一致で行い、ファイル番号は cover と同じく警告だけにする。同じ4項目でファイル番号だけが違う行が複数あれば、計画のファイル番号で選び、それでも1つに決まらなければ `DUPLICATE_NAME`。`arm` は識別には使わず、違えば `ARM_MISMATCH`（番号がずれて別の方向を指すことを見つけるため）。
+1. 照合は種類、インスタンス、行、列、`ordinal` の一致で行い、ファイル番号は cover と同じく警告だけにする。同じ4項目でファイル番号だけが違う行が複数あれば `DUPLICATE_NAME`（ファイル番号は安定しないので選ばない。インクルードしたファイルで起こる）。`arm` は識別には使わず、違えば `ARM_MISMATCH`（番号がずれて別の方向を指すことを見つけるため）。
 2. `code` のない実行や、計測していない種類の点は `NOT_FOUND`。`--code-coverage` と `code` の有無・種類が合わない入力、`--coverage-scope` と `scopes` が合わない入力は、点ごとの問題ではなく入力不備（終了2）。`--coverage-scope` を省くと本体は設計のすべてのルートを `scopes` に書くが、`args` からはルートが分からないので照合しない。
 3. `definitions` は `toggle` を選べば `code-2`、選ばなければ `code-1` だけを受理する。`kinds` の並びは本体が決める（`--code-coverage=branch,line` でも `["line","branch"]`）ので集合で比べる。
 4. `toggle` の点は計測されていても `UNSUPPORTED`（`UNSUPPORTED_KIND`、U4）。未計測の点は `UNSUPPORTED`（`UNMEASURED`）で、理由を `message` に入れる。
 5. `--code-coverage` を付けた実行の `design` は付けない実行と違う（例題では `5fc59297…` と `2ccfb185…`）。cover の点の `point_key` も変わるので、2つの実行の結果を混ぜない。
-6. 計画のコードの点の二重選択は、種類・名前・位置・番号の組で判定する。
+6. 計画のコードの点の二重選択は、種類・名前・行・列・番号の組で判定する（ファイル番号は照合に使わないので含めない）。
 7. 混ぜた計画（cover とコードの点）では、cover だけを U1・U2b と同じく探し、証明する。既達の cover の検査や通知の対象もラベルのある点だけ。
 
 ### 試験結果
@@ -328,15 +328,31 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 
 ## 計画と設計の照合の実装記録（2026年12月14日）
 
-本体の P8 M1（`kirimasim inspect`）が 7576f3bf 以降にあるので、D1 と K2 の照合を `analyze` に入れました。仕様は [BMC-01 の「計画と設計の照合」](docs/spec.ja.md#計画と設計の照合p8-m12026年12月14日)、試験は受け入れ試験の I01〜I05（`tests/test_inspect.py`）です。
+本体の P8 M1（`kirimasim inspect`）が 7576f3bf 以降にあるので、D1 と K2 の照合を `analyze` に入れました。仕様は [BMC-01 の「計画と設計の照合」](docs/spec.ja.md#計画と設計の照合p8-m12026年12月14日)、試験は受け入れ試験の I01〜I06（`tests/test_inspect.py`）です。
 
 - `kirimasim_unr/design.py` が、検証器にかける未達の点があるときに、再生用の kirimasim で2回照会する。元の実行の `--top` とソース列で `simulation.instance` を（元の実行場所で）、`formal.source` だけで `formal.top` を。出力は `evidence/inspect/`、結果は `analysis.inspect`。
 - 定義・定義のファイル・クロック・`formal.inputs` の不一致は終了2で何も書かない。inout などのポートは `PORT_NOT_SUPPORTED`、DUT 単独と値の違うパラメーターは `PARAMETERS_OVERRIDDEN`（申告 `{}` があれば終了2）。比べるのはパラメーターの種類・型・値で、上書きの印（`override`）は比べない（`#(.W(4))` のように既定値と同じ値を与えた場合は同じモデル）。
 - 値が一致すれば、申告がなくても `PARAMETERS_UNCONFIRMED` で候補を止めない。候補の `parameters.source` は `inspect` で、照会の出力2つを根拠のハッシュに加える。
 - 照会できない本体では `UNAVAILABLE` で従来どおり。そのため B13 の再生での検出と、申告による P13 は、偽の kirimasim の `inspect_exit` で照会を止めて引き続き試験している。
 - 偽の kirimasim は、ソースの ANSI のポート宣言から `kirimasim.introspect/1` を書く。照会の呼び出しは `FAKE_KIRIMASIM_LOG` に `-inspect` を付けた別のファイルに記録し、シミュレーションの回数の試験を変えない。
+- 照会は `--depth=all` で、2つの階層を相対パスで比べる（独立レビューの指摘1。テストベンチの `defparam tb.dut.u.INV` は DUT の中のインスタンスに届き、深さ0の照会では見えなかった）。余分・欠けたインスタンス、別の定義・別のファイルは `HIERARCHY_DIFFERS`。テストベンチの `bind` で入ったインスタンス（`bind` の欄がある）は、ポートがすべて入力なら観測だけとみなして `hierarchy.bound` に記録し、その下を比べない。パラメーターの違いは `u.INV` のように相対パスで示す。
+- 入力ポートは、`size` が1以上の整数で、型に `fourState` があり（整数型だけが持つ）、unpacked の次元がないものだけを駆動できるとする（指摘2。名前のないポートや `string` の入力で異常終了していた）。それ以外の入力が計画の `formal.inputs` にあっても、入力の不一致ではなく `PORT_NOT_SUPPORTED` にする。
 
 試験結果: `./check.sh` が Python 3.14.7（ツールなし、257件のうち実ツールの30件が skip）と、Python 3.12.14（`FORK`、`NATIVE`、`PROOF_TOOLS` と、`KIRIMASIM` に 7576f3bf か 93613a0b）で通りました。7576f3bf では `toggle` の1件だけが skip です。実ツールでは、L0・L1 のすべての計画で照会が `CHECKED` になり、判定は照合を入れる前と同じでした。L1 の `guarded_unit` は `WIDTH` を持ち、申告 `{}` に加えて照会で値の一致を確かめたので、候補の `parameters.source` は `inspect` です。テストベンチで `#(.WIDTH(4))` と与えても同じモデルとして候補になり、`#(.WIDTH(5))` では入力 `a`・`b` の幅の違いで終了2になります（I05）。
+
+### 独立レビュー（2026年12月14日）
+
+U3 の入口と照合の2つのコミット（a50325f、a8df088）を、実装を見ていないエージェントにレビューさせ、実際の本体 93613a0b で確かめた5件をすべて直しました。
+
+| 指摘 | 修正 |
+|---|---|
+| 1. DUT の中のインスタンスのパラメーターを比べていない。テストベンチの `defparam` で `PARAMETERS_UNCONFIRMED` の保留が外れ、別のモデルの証明が候補になりえた | 上の `--depth=all` と階層の比較。実ツールで `defparam tb.dut.u.INV = 1` の例が `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`、`u.INV`）になることを確かめた |
+| 2. 名前のない入力や `string` の入力で異常終了 | 上の入力ポートの条件（I04） |
+| 3. 入れ子の `--coverage-scope`（`tb.dut` と `tb`）を本体は `["tb"]` にまとめるのに、UNR は終了2で断っていた。同じ範囲の2回も断っていた | 他の範囲の下にない範囲だけを `scopes` と比べる。同じ範囲の2回も受理する（本体が受理するので） |
+| 4. ファイル番号だけで区別できる2つの行を、計画のファイル番号で選んでいた（仕様 IN-04 は `DUPLICATE_NAME`）。ファイル番号は安定しないので、別のファイルの行の件数を読むおそれがあった | 仕様どおり `MAPPING_ERROR`（`DUPLICATE_NAME`）。U3 の実装記録の決めごと1も直した |
+| 5. ファイル番号だけが違う2つのコードの点を、二重の選択として断らなかった（同じ行を2回数える） | 二重の選択の判定からファイル番号を外した |
+
+修正後、`./check.sh` が Python 3.14.7（ツールなし、262件のうち30件が skip）と、Python 3.12.14（`FORK`、`NATIVE`、`PROOF_TOOLS`、`KIRIMASIM` に 93613a0b）で通りました。L0・L1 の実ツールの判定は変わりません。
 
 ## U1 以降で注意すること
 

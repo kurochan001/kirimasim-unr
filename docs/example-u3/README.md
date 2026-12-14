@@ -8,7 +8,7 @@
 |---|---|
 | [fsm_seen.sv](fsm_seen.sv) | DUT `fsm_seen`。12行目 `if (hi && !lo) seen10 <= 1'b1;`、13行目 `if (hi && lo) seen11 <= 1'b1;`。`seen10`・`seen11` は状態遷移に影響しない |
 | [tb.sv](tb.sv) | L0 と同じテストベンチ。4回の立ち上がりで、`+drive` なら `en=1`、そうでなければ `en=0` |
-| [plan.json](plan.json) | `idle` 用の計画。対象は2つの `if` の真側（`branch`）と代入文（`line`）の4点 |
+| [plan.json](plan.json) | `idle` 用の計画。対象は2つの `if` の真側（`branch`）と代入文（`line`）の4点。`code_targets` で対応表を指す（U3b） |
 | [targets.json](targets.json) | 生成器の出力の代わりに手で書いた対応表（`kirimasim-unr.targets/1`）。DUT のすべての文と分岐の13点 |
 
 ## 再現手順
@@ -61,8 +61,29 @@ UNR は SystemVerilog の式を評価しません。対応表も信頼せず、�
 
 3つ目が、生成器の誤りをシミュレーションだけでは見つけられない例です。狭い目標を到達不能と証明すると、通るはずの点を到達不能と誤るので、U3b・U3c では `unr_x_` の cover も検証器で探し、証明にかけます。
 
+## 探索と再生（U3b）
+
+検証器もある場合は、[L0 の再現手順](../example/README.md)の `FORK`、`NATIVE`、`KIRIMASIM` を設定して続けます。
+
+```bash
+python3 -m kirimasim_unr analyze docs/example-u3/plan.json --out runs/example-u3/analyze-d3
+```
+
+`analyze` は対応表を検査（上の1と2）した後、監視を加えた DUT の写し（`evidence/targets/dut.sv`）を検証器に探させ、目標の cover `unr_t_<目標>` の到達例を、監視のない元の DUT に `--code-coverage` を付けて再生します。到達例のサンプルを `s` として、その点の `count` が立ち上がり `s` 回までで0、`s+1` 回までで1なら `REACHABLE` です（[仕様の第7節](../spec.ja.md#u3b元の測定点での再生)）。
+
+2026年12月14日に、フォーク（2e6dd928）、独自版（78069b3 のソース）、kirimasim main（b88a32a6 の作業用ビルド）で確かめました（受け入れ試験 C09）。
+
+| 計画 | `seen10_branch`・`seen10_line` | `seen11_branch`・`seen11_line` | 終了値 |
+|---|---|---|---:|
+| 深さ2 | `INCONCLUSIVE`（独自版は `NOT_REACHED_WITHIN_DEPTH`） | `INCONCLUSIVE` | 4 |
+| 深さ3 | `REACHABLE`。両方の検証器でサンプル2。再生の `count` は2回で0、3回で1 | `INCONCLUSIVE`（独自版は深さまで探して未達） | 4 |
+| 深さ3、`targets-narrow.json` | `seen10_branch` は `MAPPING_ERROR`（`DECISION_VIOLATED`。両方の検証器が `unr_x_if_10` にサンプル2で到達）、`seen10_line` は `REACHABLE` | `INCONCLUSIVE` | 2 |
+
+狭い目標は、試験の実行（U3a）では見つからず、検証器の探索で見つかりました。到達例を再生できた `seen10_branch` も、その文の目標を使わないので `MAPPING_ERROR` です。どの計画でもレビュー候補は0件です。`seen11` の2点の到達不能は、U3c で証明にかけます。
+
 ## まだないもの
 
-- 生成器。置き場所（独自版の N3 か本体の付属ツール）は保守者の判断を待っています（D6）。それまで `targets.json` は手で書いた例で、`analyze` はまだ対応表を読みません。
+- 生成器。置き場所（独自版の N3 か本体の付属ツール）は保守者の判断を待っています（D6）。それまで `targets.json` は手で書いた例です。
+- 行と分岐の点の証明（U3c）。`proof` の節があっても、コードの点は探索の答えのままです。
 - DUT の下の階層の点、`case`、同じ行の複数の文、入れ子（C01）。対応表は DUT 直下の点だけを受け付けます。
 - 乱数刺激を含む複数の実行での回数の比較（C07）。いまは `idle` と `drive` の2つの実行で確かめています。

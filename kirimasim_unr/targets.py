@@ -236,7 +236,7 @@ def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_
                                     "監視のラベルと衝突しえます")
 
 
-def _relative(instance: str, dut: str) -> str | None:
+def relative(instance: str, dut: str) -> str | None:
     if instance == dut:
         return ""
     if instance.startswith(dut + "."):
@@ -250,13 +250,13 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str) -> Check:
     measured: dict[tuple[str, str, int, int, int], Any] = {}
     arms: dict[tuple[str, int, int], set[int]] = {}
     for point in code:
-        relative = _relative(point.instance, dut)
-        if relative is None or point.count is None:
+        inside = relative(point.instance, dut)
+        if inside is None or point.count is None:
             continue
-        key = (point.kind, relative, point.source[1], point.source[2], point.ordinal)
+        key = (point.kind, inside, point.source[1], point.source[2], point.ordinal)
         measured[key] = point
         if point.kind == "branch":
-            arms.setdefault((relative, point.source[1], point.source[2]), set()).add(point.ordinal)
+            arms.setdefault((inside, point.source[1], point.source[2]), set()).add(point.ordinal)
     lines = {t.position for t in table.targets if t.kind == "line"}
     for target in table.targets:
         point = measured.get(target.key)

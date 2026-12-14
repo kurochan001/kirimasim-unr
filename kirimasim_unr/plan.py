@@ -111,6 +111,8 @@ class Plan:
     required: tuple[str, ...]
     parameter_overrides: dict[str, int] | None
     proof: Proof | None
+    # U3b. The table of generated targets for the code points (spec section 7), or None.
+    code_targets: PlanFile | None = None
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -138,7 +140,7 @@ def load_plan(path_text: str) -> Plan:
 
 
 def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
-    require_object(data, display, None, ("schema", "simulation", "formal", "targets"), ("proof",))
+    require_object(data, display, None, ("schema", "simulation", "formal", "targets"), ("proof", "code_targets"))
     if data["schema"] != PLAN_SCHEMA:
         raise InputError(
             display, "schema", f"未知の版 {data['schema']!r} です（{PLAN_SCHEMA} だけを受理します）"
@@ -195,6 +197,12 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     overrides = _overrides(formal["parameter_overrides"], display) if "parameter_overrides" in formal else None
 
     targets = _targets(data["targets"], display, instance)
+    code_targets = None
+    if "code_targets" in data:
+        code_targets = _plan_file(data["code_targets"], display, "code_targets", base)
+        _check_distinct(display, [("simulation.result", result), ("simulation.coverage", coverage),
+                                  ("code_targets", code_targets)]
+                        + [(f"simulation.sources[{i}]", s) for i, s in enumerate(sources)])
 
     return Plan(
         display=display,
@@ -221,6 +229,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         required=required,
         parameter_overrides=overrides,
         proof=proof,
+        code_targets=code_targets,
     )
 
 

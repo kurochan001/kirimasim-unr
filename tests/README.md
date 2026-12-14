@@ -122,6 +122,21 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 2026年12月14日に、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
+## U3b の試験
+
+`test_u3b.py` は、計画の対応表（`code_targets`）による行・分岐の探索と、元の DUT の `count` による再生を確かめます。偽のフォーク・独自版は監視の cover をすべて報告し、基準回路では状態 `10` の真側と代入文（`unr_t_if_10_true`、`unr_t_seen10_set`）にサンプル2で、L0 では `if (en)` の真側と2つの代入にサンプル0で到達します（`covered` で足せます）。偽の kirimasim は、監視の条件を FSM のサンプルで評価して回数を書き、`--code-coverage` の再生では `always_ff` の中のコードの点を数えます。
+
+| クラス | 確かめること |
+|---|---|
+| `Search`（5件） | C09。深さ3で `seen10` の2点が `REACHABLE`（サンプル2、`count` は2回で0、3回で1、再生は `--code-coverage=<種類>`）、`seen11` の2点が `INCONCLUSIVE`。深さ2は4点とも `INCONCLUSIVE`。検証器は `evidence/targets/dut.sv` を探し、再生は元の DUT。対応表がなければ `NO_FORMAL_TARGET`、対応表にない点も `NO_FORMAL_TARGET`。`formal.json` に `reached` |
+| `WrongTables`（4件） | 番号のずれ（`ARM_MISMATCH`）、向きの入れ替え（`TARGET_COUNT_MISMATCH`）、狭い目標（検証器が `unr_x_if_10` に到達して `DECISION_VIOLATED`）は `MAPPING_ERROR`。別の DUT の対応表は終了2で何も書かない |
+| `Replay`（4件） | C10。到達時点のずれは `ERROR`（`REACH_TIME_MISMATCH`）、再生で対応する点が2つあれば `REPLAY_POINT_AMBIGUOUS`、向きが違えば `REPLAY_ARM_MISMATCH`。報告に監視がなければ `PROPERTY_INVENTORY_MISMATCH` |
+| `Mixed`（1件） | L0 の cover と `if (en)` の点を混ぜた計画（[targets-fsm.json](fixtures/u3b/targets-fsm.json)）。cover の判定は U1 のまま、コードの点はサンプル0で `REACHABLE`。検証器はそれぞれ1回 |
+| `ReachTime`（3件） | `check_code_reach_time` の単体試験 |
+| `RealSearch`、`RealMixed`（3件） | `FORK` と `KIRIMASIM`（`NATIVE` があれば両方式も）を指定したときだけ。C09、狭い目標、混在の計画を実際のツールで |
+
+2026年12月14日に、フォーク 2e6dd928、独自版 78069b3、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
+
 ## U1d の試験
 
 `test_u1d.py` は、偽の検証器と偽の kirimasim で、`analyze --regress-out` が書く回帰向けの `formal.json` を確かめます（受け入れ試験 R01、R02）。

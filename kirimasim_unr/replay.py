@@ -195,6 +195,24 @@ class ReplayRun:
 
 
 @dataclass(frozen=True)
+class CodeGoal:
+    """A code point whose first count the replay confirms (U3b, spec section 7).
+
+    The point is named inside the DUT (``instance`` is relative, empty for
+    the DUT itself), as the replay's testbench differs from the test's.
+    ``kinds`` is the ``--code-coverage`` list of the replay.
+    """
+
+    kind: str
+    instance: str
+    line: int
+    column: int
+    ordinal: int
+    arm: str
+    kinds: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ReplayContext:
     simulator: Path
     dut_bytes: bytes
@@ -206,7 +224,8 @@ class ReplayContext:
     version: str
 
 
-def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path) -> ReplayRun:
+def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path,
+            code: CodeGoal | None = None) -> ReplayRun:
     tb = testbench_name(ctx.formal_top)
     directory.mkdir()
     (directory / "dut.sv").write_bytes(ctx.dut_bytes)
@@ -214,7 +233,8 @@ def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path) -
         testbench(tb, ctx.formal_top, ctx.clock, witness, edges, ctx.version), encoding="utf-8")
     # The generated testbench leaves the DUT's outputs open; only that warning is turned off.
     # Every other warning, an open input among them, still fails the replay.
-    argv = [f"--top={tb}", "--state=4", "--fail-on-error", f"-Wno-{UNCONNECTED_OUTPUT}", "--wave=wave.vcd",
+    measure = [f"--code-coverage={','.join(code.kinds)}"] if code is not None else []
+    argv = [f"--top={tb}", "--state=4", "--fail-on-error", f"-Wno-{UNCONNECTED_OUTPUT}", *measure, "--wave=wave.vcd",
             "--coverage=coverage.json", "--result=result.json", "dut.sv", "tb.sv"]
     run = ReplayRun(edges, directory)
     run.execution = procs.run([str(ctx.simulator), *argv], directory, REPLAY_TIMEOUT_S,
@@ -438,16 +458,59 @@ def check_reach_time(runs: list[ReplayRun], tb: str, label: str, line: int, colu
     return {"counts": counts}
 
 
+def _code_count(run: ReplayRun, tb: str, goal: CodeGoal) -> int:
+    """The count of ``goal`` in a replay, found by its place in the DUT (spec section 7, U3b)."""
+    code = run.coverage.get("code") if isinstance(run.coverage, dict) else None
+    rows = code.get("points") if isinstance(code, dict) else None
+    if not isinstance(rows, list):
+        raise _error("REPLAY_FAILED", "再生のカバレッジにコードの点（code.points）がありません")
+    instance = f"{tb}.{INSTANCE}" + (f".{goal.instance}" if goal.instance else "")
+    where = f"{instance} の {goal.kind}（{goal.line} 行 {goal.column} 列、番号 {goal.ordinal}）"
+    found = [r for r in rows if isinstance(r, dict) and r.get("kind") == goal.kind and r.get("instance") == instance
+             and isinstance(r.get("source"), list) and r["source"][1:] == [goal.line, goal.column]
+             and r.get("ordinal") == goal.ordinal]
+    if not found:
+        raise Finding("MAPPING_ERROR", "REPLAY_POINT_NOT_FOUND", EXIT_INPUT,
+                      f"再生のカバレッジに {where} がありません。元の測定点に対応付けられません")
+    if len(found) > 1:
+        raise Finding("MAPPING_ERROR", "REPLAY_POINT_AMBIGUOUS", EXIT_INPUT,
+                      f"再生のカバレッジに {where} が {len(found)} 個あります。元の測定点を1つに対応付けられません")
+    row = found[0]
+    if row.get("arm") != goal.arm:
+        raise Finding("MAPPING_ERROR", "REPLAY_ARM_MISMATCH", EXIT_INPUT,
+                      f"再生の {where} の向きが {row.get('arm')!r} で、元の測定点の {goal.arm!r} と違います")
+    count = row.get("count")
+    if type(count) is not int or count < 0:
+        raise _error("REPLAY_FAILED", f"再生のカバレッジの {where} の count が整数ではありません")
+    return count
+
+
+def check_code_reach_time(runs: list[ReplayRun], tb: str, goal: CodeGoal, sample: int) -> dict[str, Any]:
+    """The code point counts 0 up to edge ``sample`` and 1 at edge ``sample + 1`` (spec section 7, U3b)."""
+    counts = [{"edges": run.edges, "count": _code_count(run, tb, goal)} for run in runs]
+    if sample == 0:
+        ok = counts[0]["count"] == 1
+    else:
+        ok = counts[0]["count"] == 0 and counts[1]["count"] == 1
+    if not ok:
+        raise _error("REACH_TIME_MISMATCH",
+                     f"到達時点を確かめられません。元の測定点の count が、立ち上がり {sample} 回までで0、"
+                     f"{sample + 1} 回までで1ではありません（{counts}）")
+    return {"code_counts": counts}
+
+
 def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, column: int,
-                   directory: Path) -> dict[str, Any]:
+                   directory: Path, code: CodeGoal | None = None) -> dict[str, Any]:
     """Run the replays for one witness and return the record of every check.
 
     Raises Finding when a check decides the point. ``directory`` must not exist.
+    With ``code``, the replays measure code coverage and the reach time is
+    read from the code point's count instead of the cover ``label``.
     """
     directory.mkdir()
     tb = testbench_name(ctx.formal_top)
     record: dict[str, Any] = {"testbench_top": tb, "instance": f"{tb}.{INSTANCE}", "replays": []}
-    full = _replay(ctx, witness, witness.sample + 1, directory / f"replay-{witness.sample + 1}")
+    full = _replay(ctx, witness, witness.sample + 1, directory / f"replay-{witness.sample + 1}", code)
     record["replays"].append(full.summary(directory))
     assert full.wave is not None
     states = match_states(full.wave, tb, ctx.clock, witness)
@@ -456,13 +519,16 @@ def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, 
         record["initial_unknown"] = states.initial_unknown
     runs = [full]
     if witness.sample > 0:
-        cut = _replay(ctx, witness, witness.sample, directory / f"replay-{witness.sample}")
+        cut = _replay(ctx, witness, witness.sample, directory / f"replay-{witness.sample}", code)
         record["replays"].insert(0, cut.summary(directory))
         runs = [cut, full]
     try:
         if states.problem is not None:
             raise states.problem
-        record["reach_time"] = check_reach_time(runs, tb, label, line, column, witness.sample)
+        if code is not None:
+            record["reach_time"] = check_code_reach_time(runs, tb, code, witness.sample)
+        else:
+            record["reach_time"] = check_reach_time(runs, tb, label, line, column, witness.sample)
     except Finding as finding:
         if states.initial_unknown and finding.reason in (
                 "FOUR_STATE_DIFFERENCE", "REPLAY_MISMATCH", "REACH_TIME_MISMATCH"):
@@ -472,4 +538,4 @@ def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, 
     return record
 
 
-__all__ = ["EXIT_OK", "Finding", "ReplayContext", "Witness", "read_witness", "replay_witness"]
+__all__ = ["EXIT_OK", "CodeGoal", "Finding", "ReplayContext", "Witness", "read_witness", "replay_witness"]

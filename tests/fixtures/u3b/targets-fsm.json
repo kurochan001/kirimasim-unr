@@ -1,0 +1,15 @@
+{
+  "schema": "kirimasim-unr.targets/1",
+  "generator": {"name": "hand-written", "version": "example-l0"},
+  "definitions": "code-1",
+  "top": "fsm",
+  "source_sha256": "d8a57690d768ba13a700eef1c16960ac6992ccc37db5c4ce199684b9ff088000",
+  "clock": "clk",
+  "targets": [
+    {"id": "if_en", "kind": "line", "instance": "", "line": 6, "column": 5, "ordinal": 0, "arm": "", "condition": "1'b1"},
+    {"id": "if_en_true", "kind": "branch", "instance": "", "line": 6, "column": 5, "ordinal": 0, "arm": "true", "condition": "en"},
+    {"id": "if_en_false", "kind": "branch", "instance": "", "line": 6, "column": 5, "ordinal": 1, "arm": "false", "condition": "!en"},
+    {"id": "hi_update", "kind": "line", "instance": "", "line": 7, "column": 7, "ordinal": 0, "arm": "", "condition": "en"},
+    {"id": "lo_update", "kind": "line", "instance": "", "line": 8, "column": 7, "ordinal": 0, "arm": "", "condition": "en"}
+  ]
+}

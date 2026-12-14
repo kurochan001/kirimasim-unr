@@ -63,6 +63,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
 | `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
 | `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があり、`kirimasim inspect` でも値の一致を確かめられなければ候補を出さない（PR-02、BMC-01 の照合）。`{}` と申告して `inspect` で値が違えば終了2 |
+| `code_targets` | U3b。省略可能。未達の行と分岐の目標を書いた対応表（`kirimasim-unr.targets/1`、第7節の U3a）のパス。計画の他の入力と別のファイルでなければならない。省略すると未達のコードの点は `NO_FORMAL_TARGET` |
 | `proof` | U2b。省略可能な節。`routes`（U2b は `["certificate"]` だけ。`induction` は独自版の N2 まで拒否）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
 | `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。U3 のコードの点（`kind` が `line`、`branch`、`toggle`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`、`toggle` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言なら空文字列）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
 
@@ -327,7 +328,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 ### U3 の入口（2026年12月14日）
 
-`scan` は `code-1`（行と分岐）と `code-2`（トグルを含む）を IN-02〜IN-04 に従って照合します。行と分岐は kirimasim 7576f3bf、トグルは P12 M3 対応版で分類を確認しました。現状、`analyze` は未達のコードの点を `UNSUPPORTED`（`NO_FORMAL_TARGET`）とし、その点の検証器を起動しません。以下は[今後の試験](acceptance.ja.md#コードカバレッジの解析試験)に適用する計画です。
+`scan` は `code-1`（行と分岐）と `code-2`（トグルを含む）を IN-02〜IN-04 に従って照合します。行と分岐は kirimasim 7576f3bf、トグルは P12 M3 対応版で分類を確認しました。計画に対応表（`code_targets`）がなければ、`analyze` は未達のコードの点を `UNSUPPORTED`（`NO_FORMAL_TARGET`）とし、その点の検証器を起動しません。対応表がある場合の探索と再生は下の U3b です（2026年12月14日）。トグルは引き続き `NO_FORMAL_TARGET` です。
 
 ### U3a　目標と測定点の対応
 
@@ -350,13 +351,22 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 再実行で、分岐文の「実行するときちょうど1つの向き」の監視 `unr_x_<文の目標>` が成り立った | `DECISION_VIOLATED` | その分岐文の全目標 |
 | 再実行で、DUT の元の点の回数が変わった、または再実行できない | `MONITOR_CHANGED_DESIGN`、`TARGET_COUNT_MISMATCH` | 全目標 |
 
-監視は、DUT の写しの `formal.top` の `endmodule` の直前に、同じ行に並べて書きます（ラベルは `unr_t_<目標>` と `unr_x_<文の目標>`。DUT にこの名前があれば入力不備）。他の行は動かないので、元の点の位置は変わりません。再実行は元の実行の引数で、DUT のソースだけを写しに替えます。シミュレーションで通った状態しか見ないので、試験が訪れない状態でだけ狭い目標（[基準回路](example-u3/README.md)の `targets-narrow.json`）は見つかりません。そのため U3b・U3c では、`unr_x_` の監視も検証器で探し、証明にかけます。`analyze` はまだ対応表を読みません。
+監視は、DUT の写しの `formal.top` の `endmodule` の直前に、同じ行に並べて書きます（ラベルは `unr_t_<目標>` と `unr_x_<文の目標>`。DUT にこの名前があれば入力不備）。他の行は動かないので、元の点の位置は変わりません。再実行は元の実行の引数で、DUT のソースだけを写しに替えます。シミュレーションで通った状態しか見ないので、試験が訪れない状態でだけ狭い目標（[基準回路](example-u3/README.md)の `targets-narrow.json`）は見つかりません。そのため U3b・U3c では、`unr_x_` の監視も検証器で探し、証明にかけます。
 
 ### U3b　元の測定点での再生
 
 第5節の構造検査と状態の照合を行い、生成した監視条件を含まない元の DUT に `--code-coverage` を付けて再生します。テストベンチが変わるため、基準実行と再生で DUT の階層名を対応付け、DUT 内の相対階層、位置、種類、`ordinal`、`arm` を照合します。対応が一意に決まらなければ `MAPPING_ERROR` です。
 
 最初の対象は、立ち上がりごとに高々1回実行する同期回路の文と分岐です。到達例のサンプルを `s` とし、立ち上がり `s` 回までの `count` が0、`s+1` 回までが1であることを確認します。`s=0` では最初の1回で確認します。全検査を通った点だけを `REACHABLE` とします。時点が食い違えば `ERROR`、測定時点を再現できない構文は `UNSUPPORTED`、有界探索だけで未達なら `INCONCLUSIVE` です。
+
+**実装（2026年12月14日）**　計画の `code_targets` が対応表を指すと、`analyze` は次の順に進めます。
+
+1. 対応表を読み、`top`・`clock`・`source_sha256` を計画と DUT に照らします（違えば終了2）。未達の `line`・`branch` の点ごとに、測定点の種類、DUT からの相対インスタンス、行、列、`ordinal` が同じ目標を探します。ない点は `UNSUPPORTED`（`NO_FORMAL_TARGET`）です。
+2. U3a の検査（測定との対応、監視を加えた再実行での回数）を行い、通らない目標の点を `MAPPING_ERROR`（U3a の理由）にします。証拠は `evidence/targets/`（対応表の写し `table.json`、監視の実行 `monitors/`、検証器が読む DUT の写し `dut.sv`）で、`report.json` の `analysis.targets` に記録します。
+3. 検証器は、監視を加えた DUT の写しを、元の cover の点と合わせて1回で探します。報告の cover の一覧は、シミュレーションの cover と監視の cover（`unr_t_`、`unr_x_`）を合わせたものと照らします。点の探索の対象は目標の cover `unr_t_<目標>` です。`search_key` には写しのハッシュが入り、run_key には対応表のハッシュと生成器が入ります。
+4. どれかの検証器が分岐文の監視 `unr_x_<文の目標>` に到達したら、その文の目標を使う点はすべて `MAPPING_ERROR`（`DECISION_VIOLATED`）にします。到達例を再生できた点も同じです（網羅か排他が崩れた対応表の目標は使わない）。到達例の場所は点の `decision` と `analysis.targets.decisions` にあります。
+5. 到達例は、監視のない元の DUT を、目標の種類だけを付けた `--code-coverage=<種類>` で再生します（立ち上がり `s` 回と `s+1` 回）。再生のカバレッジで、種類、`<テストベンチ>.dut` からの相対インスタンス、行、列、`ordinal` が同じ点をファイル番号によらず探し、ない、2つ以上ある、`arm` が違う場合は `MAPPING_ERROR`（`REPLAY_POINT_NOT_FOUND`、`REPLAY_POINT_AMBIGUOUS`、`REPLAY_ARM_MISMATCH`）です。`count` が上の条件を満たさなければ `ERROR`（`REACH_TIME_MISMATCH`）。状態の照合と時点0の X・Z の扱いは BMC-02 と同じです。
+6. 点の `generated_target` に、目標の識別子、ラベル、条件を残します。コードの点は証明にかけません（U3c）。回帰向けの `formal.json` には cover の点と同じ規則で書きます。
 
 ### U3c　証明の対象とレビュー候補
 
@@ -379,6 +389,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | U3b を実装。IN-01 に `code_targets`、第7節の U3b に探索と再生の手順（監視を加えた DUT の写しの探索、`DECISION_VIOLATED`、`--code-coverage` の再生、`REPLAY_POINT_NOT_FOUND`・`REPLAY_POINT_AMBIGUOUS`・`REPLAY_ARM_MISMATCH`）を追記。U3 の入口の段落を、対応表がない場合の扱いに改めた |
 | 0.2 追記 | 2026年12月14日 | 第7節の U3a に、対応表の形式（`kirimasim-unr.targets/1`）と検査（`TARGET_NOT_FOUND`、`ARM_MISMATCH`、`DECISION_INCOMPLETE`、`TARGET_COUNT_MISMATCH`、`DECISION_VIOLATED`、`MONITOR_CHANGED_DESIGN`）を追記。`analyze` の判定はまだ変えない |
 | 0.2 追記 | 2026年12月14日 | U1d を実装。CLI-01 に `--regress-out`、OUT-01 の `formal.json` に状態の対応、トレースの場所、道具の版を追記。回帰側の形式は M8 の PR #2（d9702782、未マージ）で確かめた |
 | 0.2 追記 | 2026年12月14日 | 第2節と第7節で U3a〜U3c、U4a〜U4c の計画と完了条件を具体化。現行の CLI・入出力・判定は変更なし |

@@ -14,6 +14,13 @@ Two uses, told apart by --top:
   sources and writes ``kirimasim.introspect/1`` for the selected instance:
   the module that is not the top, or the top itself.
 
+Code coverage (U3): the U3 base circuit (docs/example-u3/fsm_seen.sv, the
+same FSM) is told apart by its module name. Its baseline copies the fixed
+U3a coverage; the example's baseline with --code-coverage copies the fixed
+U3 coverage. A copy with the monitors of a target table also gets one
+directive per monitor, its condition evaluated on the FSM's samples. A
+replay with --code-coverage writes the code points of the always_ff block.
+
 The environment variable FAKE_KIRIMASIM names a JSON file of changes that
 the tests use to break one thing at a time (see ``SCENARIO``). Every call
 is logged in FAKE_KIRIMASIM_LOG when that is set.
@@ -31,6 +38,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 L0 = REPO / "tests" / "fixtures" / "l0"
+U3 = REPO / "tests" / "fixtures" / "u3"
+U3A = REPO / "tests" / "fixtures" / "u3a"
 REPLAY_TOPS = ("kirimasim_unr_replay", "kirimasim_unr_replay_tb")
 COMMIT = "2772e55f5980"
 SCENARIO = {
@@ -51,7 +60,48 @@ SCENARIO = {
     "inspect_ports": None,   # inspect of the simulated instance: these ports instead
     "inspect_parameters": {},  # "simulation" or "dut" -> the parameters of that query
     "inspect_children": {},  # "simulation" or "dut" -> instances below the queried one (path relative to it)
+    "code_count_by_edges": {},  # replay of the base circuit: "edges" -> {"kind:line:column:ordinal": count}
+    "code_duplicate": None,  # replay of the base circuit: "kind:line:column:ordinal" written twice
+    "code_arm": {},          # replay of the base circuit: "kind:line:column:ordinal" -> another arm
 }
+MONITOR = re.compile(r"(unr_[tx]_\w+): cover property \(@\(posedge clk\) (.*?)\);(?= |$)")
+
+
+def holds(condition: str, sample: dict) -> bool:
+    """A target condition of the example table on one sample (only !, &&, ||, != and 1'b0/1'b1 appear)."""
+    expression = (condition.replace("1'b1", "1").replace("1'b0", "0").replace("!=", " ^ ")
+                  .replace("&&", " and ").replace("||", " or ").replace("!", " not "))
+    values = {name: int(sample[name]) if sample[name] in "01" else 0 for name in ("en", "hi", "lo")}
+    return bool(eval(expression, {"__builtins__": {}}, values))
+
+
+def code_points(instance: str, samples: list[dict], seen: bool) -> list[dict]:
+    """The code points inside the always_ff block, counted on the samples like kirimasim.
+
+    The example (fsm.sv) has the if (en) statement on line 6; the base circuit has it on line 8,
+    and the two if statements of states 10 and 11 on lines 12 and 13.
+    """
+    def count(test) -> int:
+        return sum(1 for s in samples if test(s))
+
+    on = lambda s, name: s[name] == "1"
+    ten = lambda s: on(s, "hi") and s["lo"] == "0"
+    eleven = lambda s: on(s, "hi") and on(s, "lo")
+    first = 8 if seen else 6
+    rows = [("line", first, 5, 0, "", count(lambda s: True)),
+            ("branch", first, 5, 0, "true", count(lambda s: on(s, "en"))),
+            ("branch", first, 5, 1, "false", count(lambda s: not on(s, "en"))),
+            ("line", first + 1, 7, 0, "", count(lambda s: on(s, "en"))),
+            ("line", first + 2, 7, 0, "", count(lambda s: on(s, "en")))]
+    if not seen:
+        return [{"kind": k, "instance": instance, "source": [0, line, column], "ordinal": o, "arm": arm, "count": n}
+                for k, line, column, o, arm, n in rows]
+    rows += [("line", 12, 5, 0, "", count(lambda s: True)), ("branch", 12, 5, 0, "true", count(ten)),
+            ("branch", 12, 5, 1, "false", count(lambda s: not ten(s))), ("line", 12, 20, 0, "", count(ten)),
+            ("line", 13, 5, 0, "", count(lambda s: True)), ("branch", 13, 5, 0, "true", count(eleven)),
+            ("branch", 13, 5, 1, "false", count(lambda s: not eleven(s))), ("line", 13, 19, 0, "", count(eleven))]
+    return [{"kind": k, "instance": instance, "source": [0, line, column], "ordinal": o, "arm": arm, "count": n}
+            for k, line, column, o, arm, n in rows]
 
 
 def not_(a: str) -> str:
@@ -115,23 +165,39 @@ def result_document(argv: list[str], options: dict, stage: str, exit_code: int, 
 
 def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[str], data: dict) -> int:
     mode = "drive" if "+drive" in plusargs else "idle"
-    coverage = json.loads((L0 / f"{mode}.json").read_text(encoding="utf-8"))
-    example = REPO / "docs" / "example"
-    same = all(Path(s).read_bytes() == (example / Path(s).name).read_bytes() for s in sources)
+    texts = [Path(s).read_text(encoding="utf-8") for s in sources]
+    seen = any("module fsm_seen" in text for text in texts)
+    if seen:
+        coverage = json.loads((U3A / f"{mode}.json").read_text(encoding="utf-8"))
+    elif "code-coverage" in options:
+        coverage = json.loads((U3 / f"{mode}-code.json").read_text(encoding="utf-8"))
+    else:
+        coverage = json.loads((L0 / f"{mode}.json").read_text(encoding="utf-8"))
+    example = REPO / "docs" / ("example-u3" if seen else "example")
+    same = all((example / Path(s).name).is_file() and Path(s).read_bytes() == (example / Path(s).name).read_bytes()
+               for s in sources)
     if not same:
         coverage["design"] = hashlib.sha256(b"".join(Path(s).read_bytes() for s in sources)).hexdigest()
-    coverage["directives"][0]["successes"] += data["baseline_successes_delta"]
+    if coverage["directives"]:
+        coverage["directives"][0]["successes"] += data["baseline_successes_delta"]
+    # The example's four clocks: en is 1 with +drive, and hi, lo follow the FSM from 0.
+    en = "1" if mode == "drive" else "0"
+    hi, lo, samples = "0", "0", []
+    for _ in range(4):
+        samples.append({"en": en, "hi": hi, "lo": lo})
+        if en == "1":
+            hi, lo = and_(not_(hi), lo), and_(not_(hi), not_(lo))
+    for text in texts:
+        for match in MONITOR.finditer(text):
+            line = text[:match.start()].count("\n") + 1
+            column = match.start() - text.rfind("\n", 0, match.start())
+            coverage["directives"].append({
+                "kind": "cover-property", "name": f"tb.dut.{match.group(1)}", "source": [0, line, column],
+                "attempts": len(samples), "successes": sum(holds(match.group(2), s) for s in samples), "vacuous": 0})
     write_json(options["coverage"], coverage)
     reports = {"info": 0, "warning": 0, "error": 0, "fatal": 0, "assertion_failures": 0}
     files = {"coverage": [options["coverage"]]}
     if "wave" in options:
-        # The example's four clocks: en is 1 with +drive, and hi, lo follow the FSM from 0.
-        en = "1" if mode == "drive" else "0"
-        hi, lo, samples = "0", "0", []
-        for _ in range(4):
-            samples.append({"en": en, "hi": hi, "lo": lo})
-            if en == "1":
-                hi, lo = and_(not_(hi), lo), and_(not_(hi), not_(lo))
         for flip in data["baseline_flip"]:
             samples[flip["sample"]][flip["signal"]] = flip["value"]
         write_wave(options["wave"], "tb", samples, {"hi": hi, "lo": lo}, ["clk", "en"])
@@ -185,7 +251,8 @@ def replay(argv: list[str], options: dict, sources: list[str], data: dict) -> in
             hi, lo = (h if h == n else "x" for h, n in ((hi, new_hi), (lo, new_lo)))
     after = {"hi": hi, "lo": lo}
 
-    covers = {
+    seen = "module fsm_seen" in dut_text
+    covers = {} if seen else {
         "cp_10": sum(1 for s in samples if s["hi"] == "1" and s["lo"] == "0"),
         "cp_11": sum(1 for s in samples if s["hi"] == "1" and s["lo"] == "1"),
     }
@@ -206,15 +273,25 @@ def replay(argv: list[str], options: dict, sources: list[str], data: dict) -> in
         files["waveforms"].append(options["wave"])
 
     directives = []
-    for number, label in ((12, "cp_10"), (13, "cp_11")):
+    for number, label in ((12, "cp_10"), (13, "cp_11")) if not seen else ():
         successes = covers[label] + data["successes_delta"].get(label, 0)
         successes = data["successes_by_edges"].get(str(edges), {}).get(label, successes)
         directives.append({"kind": "cover-property", "name": f"{top}.dut.{label}", "source": [0, number, 3],
                            "attempts": edges + data["attempts_delta"], "successes": successes, "vacuous": 0})
     design = hashlib.sha256((dut_text + tb_text).encode()).hexdigest()
-    write_json(options["coverage"], {"schema": "kirimasim.coverage/1", "definitions": "functional-1",
-                                     "design": design, "instances": [], "points": [], "unmeasured": [],
-                                     "directives": directives})
+    document = {"schema": "kirimasim.coverage/1", "definitions": "functional-1", "design": design,
+                "instances": [], "points": [], "unmeasured": [], "directives": directives}
+    if "code-coverage" in options:
+        rows = code_points(f"{top}.dut", samples, seen)
+        for row in list(rows):
+            name = f"{row['kind']}:{row['source'][1]}:{row['source'][2]}:{row['ordinal']}"
+            row["count"] = data["code_count_by_edges"].get(str(edges), {}).get(name, row["count"])
+            row["arm"] = data["code_arm"].get(name, row["arm"])
+            if name == data["code_duplicate"]:
+                rows.append(dict(row, source=[1, *row["source"][1:]]))
+        document["code"] = {"definitions": "code-1", "kinds": options["code-coverage"].split(","), "scopes": [top],
+                            "points": rows, "unmeasured": []}
+    write_json(options["coverage"], document)
     files["coverage"].append(options["coverage"])
     write_json(options["result"], result_document(argv, options, "simulation", exit_code, 10 * edges, reports,
                                                   diagnostics, None, files))

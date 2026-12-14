@@ -7,6 +7,11 @@ trace the real checker gives (en is free at the last sample and comes out
 are NOT_REACHED. Like the real checker, an input error (FAKE_NATIVE's
 ``reject``) exits 2 without creating NEW_DIR.
 
+The monitor covers of a target table (U3b) are reported like the fake
+fork does (its ``COVERED``, and ``covered`` here), with the first samples
+of the same trace; every other monitor is NOT_REACHED. The U3 base circuit
+has no cp_10 or cp_11.
+
 The environment variable FAKE_NATIVE names a JSON file of changes (see
 ``SCENARIO``). Every call is logged in FAKE_NATIVE_LOG when that is set.
 """
@@ -15,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -28,7 +34,11 @@ SCENARIO = {
     "property_patch": {},    # id -> fields merged into that property; null removes it.
     "extra_properties": [],  # Added to the properties.
     "sleep": 0,
+    "covered": {},           # Monitor label -> the sample it is COVERED at, besides fake_fork.COVERED.
 }
+COVERED = {"unr_t_if_10_true": 2, "unr_t_seen10_set": 2,
+           "unr_t_if_en_true": 0, "unr_t_hi_update": 0, "unr_t_lo_update": 0}
+MONITOR = re.compile(r"(unr_[tx]_\w+): cover property")
 
 
 def scenario() -> dict:
@@ -48,7 +58,7 @@ def main() -> int:
     if len(argv) != 4:
         print("usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR", file=sys.stderr)
         return 2
-    top, depth_text, _source, new_dir = argv
+    top, depth_text, source, new_dir = argv
     depth = int(depth_text)
     data = scenario()
     if data["sleep"]:
@@ -63,6 +73,17 @@ def main() -> int:
     else:
         cover = {"id": "cp_10", "kind": "cover", "status": "NOT_REACHED"}
     properties = [cover, {"id": "cp_11", "kind": "cover", "status": "NOT_REACHED"}]
+    text = Path(source).read_text(encoding="utf-8")
+    if "module fsm_seen" in text:
+        properties = []
+    covered = {**COVERED, **data["covered"]}
+    for label in MONITOR.findall(text):
+        sample = covered.get(label)
+        if sample is not None and sample < depth:
+            properties.append({"id": label, "kind": "cover", "status": "COVERED", "sample": sample,
+                               "trace": TRACE[:sample + 1]})
+        else:
+            properties.append({"id": label, "kind": "cover", "status": "NOT_REACHED"})
     patched = []
     for prop in properties:
         if prop["id"] in data["property_patch"]:

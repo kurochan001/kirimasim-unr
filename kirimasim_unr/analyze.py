@@ -11,6 +11,12 @@ With a ``proof`` section in the plan (U2b), the upstream shell then proves
 every cover of the DUT once, writing certificates that independent tools
 check (spec PR-01, route A); ``unreachable`` combines that with the
 searches and builds the review candidates.
+
+With a target table in the plan (``code_targets``, U3b), the missed lines
+and branches are searched too: the table is checked against the
+measurement (``targets``), each target becomes a cover in a copy of the
+DUT that the checkers search, and a witness is replayed on the unchanged
+DUT, where the point's own count must first rise at the witness's sample.
 """
 
 from __future__ import annotations
@@ -22,12 +28,13 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, backends, baseline, certificates, design, proof, regress, replay, screen, simcheck, unreachable
+from . import targets as tables
 from .backends import Backend, BackendRun, Problem
 from .coverage import HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
 from .jsonutil import dump_document, load_json, sha256_hex
 from .keys import proof_key, search_key
-from .replay import Finding, ReplayContext, read_witness, replay_witness, witness_from_trace
+from .replay import CodeGoal, Finding, ReplayContext, read_witness, replay_witness, witness_from_trace
 from .report import OutputDirectory, build_documents, publish, write_file
 from .scan import Prepared, manifest_base, point_rows, prepare, simulation_record
 
@@ -35,6 +42,7 @@ COMMAND = "analyze"
 # OUT-02: when several problems remain, 3 wins over 2, 2 over 4, and 4 over 0.
 EXIT_PRIORITY = (EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED, EXIT_OK)
 FINDING_NOTE = "設計上の所見です。到達例の判定や到達不能の根拠には使いません"
+TARGETS_EVIDENCE = "evidence/targets/"
 
 
 @dataclass(frozen=True)
@@ -70,6 +78,38 @@ class Search:
     problem: Problem | None = None
     evidence: str = ""
     points: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass
+class Generated:
+    """U3b: the target table of the missed code points and the monitored DUT the checkers search (spec section 7)."""
+
+    table: tables.Table
+    goals: dict[str, tables.Target]  # Plan point ID → the table's target for it.
+    work: Path | None = None  # The monitor run, until the output directory exists.
+    check: tables.Check | None = None
+    source: bytes = b""  # The monitored DUT, when code points are searched.
+    path: Path | None = None  # Where the checkers read it, in the evidence.
+    decisions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # Statement ID → monitors reached.
+
+    def labels(self) -> set[str]:
+        """Every cover the monitors add to the DUT."""
+        return ({t.label for t in self.table.targets}
+                | {tables.DECISION_PREFIX + s.id for s, _ in self.table.decisions()})
+
+    def code_goal(self, point_id: str) -> CodeGoal | None:
+        goal = self.goals.get(point_id)
+        if goal is None:
+            return None
+        return CodeGoal(goal.kind, goal.instance, goal.line, goal.column, goal.ordinal, goal.arm, (goal.kind,))
+
+
+def _label(point: PointResult, generated: Generated | None) -> str:
+    """The cover the checkers search for a point: its own, or the generated target's."""
+    if point.target.label is not None:
+        return point.target.label
+    assert generated is not None
+    return generated.goals[point.target.id].label
 
 
 def combine(codes: list[int]) -> int:
@@ -152,6 +192,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     except UnicodeDecodeError:
         raise InputError(f"DUT ソース {prep.dut.text}", None, "UTF-8 として読めません") from None
     targets: list[PointResult] = []
+    code_points: list[PointResult] = []
     clocks = screen.check_clocks(dut_text, plan.clock)
     for point in prep.points:
         if point.scan != MISS:
@@ -159,12 +200,19 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             continue
         target = point.target
         if point.code is not None:
-            # U3 classifies lines and branches but has no formal target for them yet: the generator belongs
-            # beside the simulator's slang (spec section 7, decision D6), and its checks are not in place.
-            outcomes[target.id] = _outcome(
-                "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
-                f"{target.kind} の点に対応するフォーマルの目標を作る生成器がまだありません（仕様 7 節、D6）。"
-                "未達のまま残します")
+            # A line or branch is searched through a generated target (U3b). Without a table there is
+            # none: the generator belongs beside the simulator's slang (spec section 7, decision D6).
+            if plan.code_targets is None or target.kind not in tables.KINDS:
+                outcomes[target.id] = _outcome(
+                    "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
+                    f"{target.kind} の点に対応するフォーマルの目標がありません（仕様 7 節、D6）。"
+                    + ("トグルの目標はまだ扱いません（U4a）。" if target.kind not in tables.KINDS
+                       else "計画に対応表（code_targets）がありません。") + "未達のまま残します")
+                continue
+            if clocks:
+                outcomes[target.id] = _outcome("UNSUPPORTED", "CLOCK_NOT_SUPPORTED", EXIT_UNDECIDED, clocks)
+                continue
+            code_points.append(point)
             continue
         assert point.directive is not None
         if clocks:
@@ -176,6 +224,10 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             outcomes[target.id] = _outcome("UNSUPPORTED", check.reason, EXIT_UNDECIDED, check.message)
             continue
         targets.append(point)
+    generated = None
+    if code_points:
+        generated = _generated(prep, dut_text, code_points, outcomes)
+        targets += [p for p in code_points if p.target.id in generated.goals]
 
     covers = _covers_in_instance(prep)
     if plan.proof is not None:
@@ -196,7 +248,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             files = [search.executable] + [search.executable.parent / c for c in search.backend.companions]
             tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
         tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
-        if plan.proof is not None:
+        if generated is not None:
+            tools["code_targets"] = {"sha256": generated.table.sha256, "generator": dict(generated.table.generator)}
+        if plan.proof is not None and any(p.code is None for p in targets):
             shell, check_tools = _proof_tools(executables)
             tools["proof"] = {"informal": sha256_hex(shell.read_bytes()), **check_tools.hashes()}
 
@@ -211,6 +265,17 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                 outcomes[point.target.id] = _outcome("UNSUPPORTED", reason, EXIT_UNDECIDED, message)
             targets = []
 
+    if generated is not None and any(p.target.id in generated.goals for p in targets):
+        # The table against the measurement and a re-run with the monitors (U3a), before any search.
+        assert simulator is not None
+        generated.work = tables.temporary_directory()
+        try:
+            generated.check = tables.check(generated.table, prep, simulator, generated.work / "monitors")
+        except BaseException:
+            tables.remove(generated.work)
+            raise
+        targets = _apply_table_check(generated, targets, outcomes)
+
     if executables.rerun_baseline and simulator is None:
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（基準再実行用）")
     rerun = None
@@ -218,8 +283,13 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         assert simulator is not None
         original = load_json(prep.coverage_file.data, f"カバレッジ {prep.coverage_file.text}")
         # With a proof, the re-run also writes a waveform of the DUT to check the invariants against.
-        rerun = baseline.rerun(simulator, prep.run.args, prep.run.directory, prep.run.seed, original,
-                               plan.instance if plan.proof is not None and targets else None)
+        try:
+            rerun = baseline.rerun(simulator, prep.run.args, prep.run.directory, prep.run.seed, original,
+                                   plan.instance if plan.proof is not None and targets else None)
+        except BaseException:
+            if generated is not None and generated.work is not None:
+                tables.remove(generated.work)
+            raise
 
     rows = point_rows(prep, COMMAND, tools)
     run_keys = {row["id"]: row["run_key"] for row in rows}
@@ -228,10 +298,14 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     except BaseException:
         if rerun:
             shutil.rmtree(rerun.directory, ignore_errors=True)
+        if generated is not None and generated.work is not None:
+            tables.remove(generated.work)
         raise
     analysis: dict[str, Any] = {"backends": {}, "findings": []}
+    if generated is not None and generated.work is not None:
+        _place_generated(generated, prep, out, targets, analysis)
     if rerun:
-        (out.path / "evidence").mkdir()
+        (out.path / "evidence").mkdir(exist_ok=True)
         baseline.move_into(rerun, out.path / "evidence" / "baseline")
         analysis["baseline"] = dict(rerun.record, evidence="evidence/baseline/",
                                     message="元の実行を同じ引数と種で再実行し、design とカバレッジが一致しました")
@@ -244,13 +318,21 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     if targets:
         assert simulator is not None
         for search in searches:
-            _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis)
+            _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated)
         for point in targets:
             outcomes[point.target.id] = _decide(point, searches, plan.depth)
+        if generated is not None:
+            _decision_violations(generated, targets, outcomes)
+    if generated is not None:
+        for point_id, goal in generated.goals.items():
+            outcomes[point_id]["generated_target"] = {"id": goal.id, "label": goal.label,
+                                                      "condition": goal.condition}
     review: list[dict[str, Any]] = []
-    if targets and plan.proof is not None:
+    # U3b proves no code point: only the DUT's own covers go to the proof (U3c will add the targets).
+    cover_targets = [p for p in targets if p.code is None]
+    if cover_targets and plan.proof is not None:
         assert shell is not None and check_tools is not None
-        main = _prove(prep, out, shell, check_tools, tools["proof"], targets, covers, outcomes, analysis)
+        main = _prove(prep, out, shell, check_tools, tools["proof"], cover_targets, covers, outcomes, analysis)
         required_ids = {p.target.id for p in prep.points if p.target.label in plan.required}
         confirmed = inspection is not None and inspection.parameters_confirmed
         unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids, main,
@@ -392,25 +474,32 @@ def _waves(prep: Prepared, out: OutputDirectory, outcomes: dict[str, dict[str, A
 
 def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,
             simulator: Path, tools: dict[str, Any], run_keys: dict[str, str | None],
-            analysis: dict[str, Any]) -> None:
-    """Run one checker and decide what it says about each target (``search.points``)."""
+            analysis: dict[str, Any], generated: Generated | None = None) -> None:
+    """Run one checker and decide what it says about each target (``search.points``).
+
+    With generated targets, the checker searches the monitored copy of the DUT;
+    the witnesses are still replayed on the unchanged DUT.
+    """
     plan = prep.plan
     backend = search.backend
-    key = search_key(plan, [prep.dut.sha256], backend.name, tools[backend.name])
+    model_path, model_sha, monitors = plan.formal_source.path, prep.dut.sha256, set()
+    if generated is not None and generated.path is not None:
+        model_path, model_sha, monitors = generated.path, sha256_hex(generated.source), generated.labels()
+    key = search_key(plan, [model_sha], backend.name, tools[backend.name])
     evidence = out.path / "evidence" / key
     evidence.mkdir(parents=True)
     search.evidence = f"evidence/{key}/"
-    run = backends.run(backend, search.executable, plan.formal_top, plan.depth, plan.formal_source.path,
+    run = backends.run(backend, search.executable, plan.formal_top, plan.depth, model_path,
                        evidence, plan.timeout_s)
     search.run = run
     problem = run.problem
     copied = run.directory / "design.sv"
-    if problem is None and copied.is_file() and sha256_hex(copied.read_bytes()) != prep.dut.sha256:
+    if problem is None and copied.is_file() and sha256_hex(copied.read_bytes()) != model_sha:
         problem = Problem("ERROR", "INPUT_CHANGED", EXIT_FAILURE,
                           "検証器が読んだ DUT が、UNR が読んだ DUT と違います。実行中に書き換えられました")
     if problem is None or problem.verdict == "INCONSISTENT":
-        inventory = backends.check_inventory(run, plan.assumptions, _covers_in_instance(prep),
-                                             [p.target.label for p in targets])
+        inventory = backends.check_inventory(run, plan.assumptions, _covers_in_instance(prep) | monitors,
+                                             [_label(p, generated) for p in targets])
         problem = inventory or problem
     search.problem = problem
     summary = run.summary()
@@ -450,7 +539,9 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
     )
     for point in targets:
         target = point.target
-        prop = run.properties.get(("cover", target.label)) if usable else None
+        label = _label(point, generated)
+        code = generated.code_goal(target.id) if generated is not None else None
+        prop = run.properties.get(("cover", label)) if usable else None
         status = prop["status"] if prop else None
         record: dict[str, Any] = {"depth": plan.depth, "status": status, "search": search.evidence}
         if problem is not None and problem.verdict != "INCONSISTENT":
@@ -458,12 +549,16 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
                                                 problem.message, backend=record)
             continue
         if status == "COVERED":
-            assert prop is not None and point.directive is not None
+            assert prop is not None
             record["sample"] = prop["sample"]
             check = f"evidence/{run_keys[target.id]}/{backend.name}/"
             record["check"] = check
-            outcome = _check_witness(ctx, run, prop, target.label, point.directive.source,
-                                     out.path / check, plan)
+            if code is not None:
+                source = (0, code.line, code.column)
+            else:
+                assert point.directive is not None
+                source = point.directive.source
+            outcome = _check_witness(ctx, run, prop, label, source, out.path / check, plan, code)
             record["witness"] = "REPLAYED" if outcome["verdict"] == "REACHABLE" else outcome["reason"]
             if problem is not None and outcome["exit_code"] in (EXIT_OK, EXIT_UNDECIDED):
                 outcome = _outcome(problem.verdict, problem.reason, problem.exit_code, problem.message)
@@ -481,10 +576,24 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
                 + ("フォークは探索を終えた未達と内部予算の打ち切りを区別しません。" if backend.complete_miss is None
                    else "未決着です。") + "到達不能の根拠にはなりません")
         search.points[target.id] = dict(outcome, backend=record)
+    if generated is not None and generated.path is not None and usable:
+        # A reached decision monitor shows arms that miss executions of their statement, or overlap.
+        for statement, _ in generated.table.decisions():
+            label = tables.DECISION_PREFIX + statement.id
+            prop = run.properties.get(("cover", label))
+            if prop is None or prop["status"] != "COVERED":
+                continue
+            entry: dict[str, Any] = {"backend": backend.name, "label": label, "sample": prop["sample"]}
+            if backend.witness == "vcd":
+                entry["vcd"] = f"{search.evidence}{backend.name}/{prop['vcd']}"
+            else:
+                entry["trace"] = prop["trace"]
+            generated.decisions.setdefault(statement.id, []).append(entry)
 
 
 def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], label: str,
-                   source: tuple[int, int, int], point_dir: Path, plan: Any) -> dict[str, Any]:
+                   source: tuple[int, int, int], point_dir: Path, plan: Any,
+                   code: CodeGoal | None = None) -> dict[str, Any]:
     backend = run.backend
     point_dir.mkdir(parents=True)
     record: dict[str, Any] = {"backend": backend.name, "label": label, "sample": prop["sample"]}
@@ -498,16 +607,102 @@ def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], la
             witness = witness_from_trace(prop["trace"], prop["sample"], plan.inputs)
         record["witness"] = {"signals": [{"name": n, "width": w} for n, w in witness.signals],
                              "samples": witness.rows}
-        record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay"))
+        record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay", code))
+        what = "初めて成り立つ" if code is None else f"{code.kind} の点の count が初めて増える"
         outcome = _outcome("REACHABLE", "WITNESS_REPLAYED", EXIT_OK,
                            f"{backend.name} の到達例を元の DUT で再生し、サンプル {prop['sample']} で"
-                           "初めて成り立つことを確かめました")
+                           f"{what}ことを確かめました")
     except Finding as finding:
         outcome = _outcome(finding.verdict, finding.reason, finding.exit_code, finding.message)
     record["verdict"] = {k: outcome[k] for k in ("verdict", "reason", "exit_code")}
     record["message"] = outcome.get("message", "")
     _write_json(point_dir / "check.json", record)
     return outcome
+
+
+def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
+               outcomes: dict[str, dict[str, Any]]) -> Generated:
+    """Read the plan's target table and find the target of each missed code point (U3b)."""
+    plan = prep.plan
+    assert plan.code_targets is not None
+    table = tables.load(plan.code_targets.path, plan.code_targets.text)
+    tables.check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
+    by_key = {t.key: t for t in table.targets}
+    goals: dict[str, tables.Target] = {}
+    for point in points:
+        measured = point.code
+        assert measured is not None
+        relative = tables.relative(measured.instance, plan.instance)
+        goal = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal)) \
+            if relative is not None else None
+        if goal is None:
+            outcomes[point.target.id] = _outcome(
+                "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
+                f"対応表 {plan.code_targets.text} にこの点の目標がありません。未達のまま残します")
+            continue
+        goals[point.target.id] = goal
+    return Generated(table, goals)
+
+
+def _apply_table_check(generated: Generated, points: list[PointResult],
+                       outcomes: dict[str, dict[str, Any]]) -> list[PointResult]:
+    """The points whose target failed the table checks are MAPPING_ERROR; the rest are searched."""
+    assert generated.check is not None
+    remaining = []
+    for point in points:
+        goal = generated.goals.get(point.target.id)
+        if goal is not None and goal.id in generated.check.problems:
+            reason, message = generated.check.problems[goal.id]
+            outcomes[point.target.id] = _outcome("MAPPING_ERROR", reason, EXIT_INPUT,
+                                                 f"目標 {goal.id}: {message}", evidence=[TARGETS_EVIDENCE])
+        else:
+            remaining.append(point)
+    return remaining
+
+
+def _place_generated(generated: Generated, prep: Prepared, out: OutputDirectory, points: list[PointResult],
+                     analysis: dict[str, Any]) -> None:
+    """Move the table checks into the evidence and keep the monitored DUT for the searches."""
+    assert generated.work is not None and generated.check is not None
+    directory = out.path / TARGETS_EVIDENCE
+    directory.mkdir(parents=True)
+    shutil.move(str(generated.work / "monitors"), str(directory / "monitors"))
+    tables.remove(generated.work)
+    generated.work = None
+    plan = prep.plan
+    assert plan.code_targets is not None
+    write_file(directory / "table.json", plan.code_targets.path.read_bytes())
+    record: dict[str, Any] = {"table": plan.code_targets.text, **generated.table.record(),
+                              "check": generated.check.record, "evidence": TARGETS_EVIDENCE,
+                              "model": None, "decisions": generated.decisions}
+    if any(p.target.id in generated.goals for p in points):
+        generated.source = (directory / "monitors" / "dut.sv").read_bytes()
+        generated.path = directory / "dut.sv"
+        write_file(generated.path, generated.source)
+        record["model"] = {"dut": f"{TARGETS_EVIDENCE}dut.sv", "sha256": sha256_hex(generated.source)}
+    analysis["targets"] = record
+
+
+def _decision_violations(generated: Generated, points: list[PointResult],
+                         outcomes: dict[str, dict[str, Any]]) -> None:
+    """Every target of a statement whose decision monitor a checker reached is MAPPING_ERROR (spec section 7, C06)."""
+    for statement, arms in generated.table.decisions():
+        found = generated.decisions.get(statement.id)
+        if not found:
+            continue
+        members = {statement.id, *(a.id for a in arms)}
+        where = "、".join(f"{f['backend']} のサンプル {f['sample']}" for f in found)
+        for point in points:
+            goal = generated.goals.get(point.target.id)
+            if goal is None or goal.id not in members:
+                continue
+            old = outcomes[point.target.id]
+            outcomes[point.target.id] = _outcome(
+                "MAPPING_ERROR", tables.DECISION_VIOLATED, EXIT_INPUT,
+                f"検証器が分岐文 {statement.id} の監視 {tables.DECISION_PREFIX}{statement.id} に到達しました（{where}）。"
+                "対応表の向きの条件の論理和が文を実行する条件と等価でないか、2つの向きが同時に成り立ちます。"
+                "その文の目標をすべて使いません（仕様 7 節）",
+                backends=old.get("backends", {}), evidence=old.get("evidence", []), decision=found)
 
 
 def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str, Any]:

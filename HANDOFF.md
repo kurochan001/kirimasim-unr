@@ -2,6 +2,8 @@
 
 2026年12月14日 · Claude Code 向け
 
+**計画と設計の照合を加え、独立レビューの指摘を直しました（2026年12月14日）。** `analyze` は検証器を起動する前に `kirimasim inspect`（本体 P8 M1）で、計画の `formal.top`・クロック・入力を DUT に照らし、DUT の中の階層とパラメーターの値がテストベンチの中と DUT 単独で同じことを確かめます（[実装記録](#計画と設計の照合の実装記録2026年12月14日)）。U3 の入口と照合を別のエージェントにレビューさせ、テストベンチの `defparam` が DUT の中に届く場合を含む5件を直しました（[独立レビュー](#独立レビュー2026年12月14日)）。環境の仮定が2つ以上なら、仮定を1つずつ外した証明の実行も加え、候補の `without_each` にどの仮定に頼るかを示します。
+
 **U3 の入口を実装しました（2026年12月14日）。** 本体の main（93613a0b）に P8 M1 と P12 M1〜M3 が入ったので、`scan` が kirimasim の `--code-coverage` の行と分岐の点を読み、本体の測定点の識別（種類、インスタンス、位置、番号）で照合して分類するようにしました。目標の生成器（D6、推奨案で C++ 側に置くと決定）はまだないので、`analyze` は未達の行と分岐を `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします（[U3 の入口の実装記録](#u3-の入口の実装記録2026年12月14日)）。
 
 **U2b の経路 A（証明書）を実装しました（2026年12月14日）。** 計画に `proof` の節があれば、`analyze` は U1 の探索の後に上流シェルで DUT のすべての cover を証明にかけ、証明書を InFormal と独立の固定版の検査器（Certifaiger、AIGER ツール、Kissat）で確かめて、確かめた点だけを `UNREACHABLE` にし、レビュー候補を出します。例題 L0 の `cp_11`、L1 の `default` の2項目と `gu-guard`、機能モードの `gu-test` が `UNREACHABLE` になり、教材の強すぎる仮定の負例は `OVERCONSTRAINED` になりました（[U2b の実装記録](#u2b-の実装記録2026年12月14日)）。
@@ -12,10 +14,10 @@
 
 ## 現在地
 
-- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3 の入口（コードカバレッジの読み取りと分類）を実装した Python パッケージ `kirimasim_unr` です。回帰への出力（U1d）、経路 B、コードの点の目標の生成、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
+- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3 の入口（コードカバレッジの読み取りと分類）、`kirimasim inspect` による計画と設計の照合を実装した Python パッケージ `kirimasim_unr` です。回帰への出力（U1d）、経路 B、コードの点の目標の生成、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
 - 2026年12月13日に計画をレビューし、仕様を 0.2 にしました。変更の理由と確認した範囲は[レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)にあります。計画の例には `formal.inputs` が加わっています。
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
-- 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。既存の `points` は機能カバレッジの bin です。2026年12月14日の main（93613a0b）には P12 M1〜M3 の `--code-coverage=line,branch,toggle` があり、カバレッジに `code` の欄が加わります（U3 の入口で対応）。
+- 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。既存の `points` は機能カバレッジの bin です。2026年12月14日の main（93613a0b）には P12 M1〜M3 の `--code-coverage=line,branch,toggle` があり、カバレッジに `code` の欄が加わります（U3 の入口で対応）。P8 M1 の `kirimasim inspect` は 7576f3bf 以降にあり、`analyze` が使います（ない本体では照合を飛ばします）。
 - kirima-meta の管理対象です（[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6)）。スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) には 45876d9 が記録されています。
 - はじめての人向けに、[UNR とは何か](docs/what-is-unr.ja.md)、[用語集](docs/glossary.ja.md)、[FAQ](docs/faq.ja.md)、[Z3 の解説](docs/z3.ja.md) があります。説明の図は `docs/diagrams/` の SVG（`fsm-example`、`unr-flow`、`scan-order`、`bmc-unrolling`、`induction`、`certificate-check`）で、`fsm-example` は [FSM の再現手順](docs/example/README.md) でも使っています。仕様や `scan` の判定順を変えたときは、この4つの記述と図も合わせて直してください。
 - 共通の2つの CLI は有界探索です。非有界の証明は、フォークに同梱の上流シェル（`informal shell --certificate`）を UNR が直接呼んで得ています（U2b）。

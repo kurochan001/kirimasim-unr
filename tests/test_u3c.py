@@ -519,6 +519,50 @@ class Real(U3cCase):
             self.assertNotEqual(verdict[0], "UNREACHABLE")
         self.assertEqual(docs["review"]["candidates"], [])
 
+    def c01(self, change: Any = None) -> Path:
+        """tests/fixtures/u3a/c01 in the tree, its table changed by ``change`` (target ID → row)."""
+        work = self.tree.root / "c01"
+        shutil.copytree(REPO / "tests" / "fixtures" / "u3a" / "c01", work)
+        if change is not None:
+            document = json.loads((work / "targets.json").read_text(encoding="utf-8"))
+            change({row["id"]: row for row in document["targets"]})
+            (work / "targets.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+        return work
+
+    def test_c01(self) -> None:
+        # C01 through the proof: the nested if under en, the two statements of line 8, and the case with a
+        # written default. State 3 never comes: the inner true arm, its assignment, the default and its
+        # assignment are proven unreachable and anchored through the case's structure monitor.
+        self.c01()
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="c01-out", plan="c01/plan.json"), 0,
+                                  "c01-out")
+        self.assertEqual(self.verdicts(docs), {
+            "if_en_true": REACHED, "if_st3_line": REACHED, "if_st3_false": REACHED, "if_st3_true": CHECKED,
+            "n_line": CHECKED, "case_default": CHECKED, "d_line": CHECKED})
+        candidates = self.candidates(docs)
+        self.assertEqual(list(candidates), ["if_st3_true", "n_line", "case_default", "d_line"])
+        self.assertEqual(candidates["d_line"]["structure"]["chain"], ["d_set", "case_st"])
+        self.assertEqual((candidates["case_default"]["exclude_draft"]["ordinal"],
+                          candidates["case_default"]["exclude_draft"]["arm"]), (3, "default"))
+        self.assertEqual(set(docs["report"]["analysis"]["proof"]["structure"].values()), {"PROVEN"})
+
+    def test_c01_swapped_items(self) -> None:
+        # The default's condition swapped with item 2's (C07 for a case): the counts fail every branch target,
+        # and the statement of item 2 leaves its parent arm in the test, so the targets under the case go too.
+        # The line targets pass the counts: a witness of one still replays on the DUT, but nothing is proven.
+        self.c01(lambda t: (t["case_st_2"].update(condition=t["case_st_default"]["condition"]),
+                            t["case_st_default"].update(condition="st == 2'd2")))
+        docs = self.assert_analyzed(self.analyze("--rerun-baseline", out="c01-out", plan="c01/plan.json"), 2,
+                                    "c01-out")
+        verdicts = self.verdicts(docs)
+        for point in ("if_en_true", "if_st3_true", "if_st3_false"):
+            self.assertEqual(verdicts[point], ("MAPPING_ERROR", "TARGET_COUNT_MISMATCH"), point)
+        for point in ("case_default", "d_line"):
+            self.assertEqual(verdicts[point][0], "MAPPING_ERROR", point)
+        self.assertEqual(verdicts["if_st3_line"], REACHED)
+        self.assertEqual(verdicts["n_line"], NOT_ANCHORED)
+        self.assertEqual(docs["review"]["candidates"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

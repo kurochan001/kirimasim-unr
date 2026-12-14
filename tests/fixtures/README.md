@@ -6,7 +6,9 @@
 
 `u3b/` の `targets-fsm.json` は、例題 L0 の `fsm.sv` の `if (en)` の文・2つの向き・2つの代入を書いた手書きの対応表です。cover と行・分岐を混ぜた計画の U3b の試験で使います。
 
-`u4a/` は U4a の試験で使う、基準回路を `--code-coverage=toggle` 付きで実行した出力（`idle-toggle.json`、`drive-toggle.json` とその結果ファイル。kirimasim main の b88a32a6 の作業用ビルドで、`timing` だけを0にした）と、受け入れ試験 C02 の回路 `c02/`（`toggles.sv`、`tb.sv`、対応表、計画。実ツールの試験が kirimasim で実行して使う）です。
+`u3a/c01/` は受け入れ試験 C01 の回路（`c01.sv`、`tb.sv`）と、`--code-coverage=line,branch` 付きの `idle`・`drive` の出力（kirimasim main の b88a32a6 の作業用ビルドで、`timing` だけを0にした）、手書きの対応表、`idle` で未達の7点の計画です。
+
+`u4a/` は U4a の試験で使う、基準回路を `--code-coverage=toggle` 付きで実行した出力（`idle-toggle.json`、`drive-toggle.json` とその結果ファイル。kirimasim main の b88a32a6 の作業用ビルドで、`timing` だけを0にした）と、受け入れ試験 C02 の回路 `c02/`（`toggles.sv`、`tb.sv`、対応表、計画。実ツールの試験が kirimasim で実行して使う）、ビットを最下位ビットからの位置で読むことを確かめる `offsets/`（`logic [4:3]` と `byte`。同じく実ツールの試験だけが使う）です。
 
 `u3c/` の `targets-proof-swapped.json` は、基準回路の12行目と13行目の `if` の向きと代入文の条件を、文ごと入れ替えた対応表です。構造は保たれ、`idle` の回数も合うので、2つ目の実行（`drive`）の回数か、到達例の再生でしか見つかりません（U3c の C12）。
 

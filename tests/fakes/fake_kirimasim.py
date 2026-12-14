@@ -89,8 +89,10 @@ def monitor_successes(text: str, label: str, condition: str, samples: list[dict]
     shadow = {m.group(1): m for m in SHADOW.finditer(text)}
     target = label[len("unr_x_"):]
     if label.startswith("unr_x_") and target in shadow:
-        signal, before = shadow[target].group(2), shadow[target].group(3)
-        rise = f"!unr_p_{target} && ({signal})" in condition
+        bit, before = shadow[target].group(2), shadow[target].group(3)
+        rise = f"!unr_p_{target} && ({bit})" in condition
+        # The bit as UNR reads it, by offset: the base circuit's registers are scalars (bit 0).
+        signal = re.fullmatch(r"\(\(\((\w+)\) >> 0\) & 1'b1\)", bit).group(1)
         count = 0
         for previous, current in zip(samples, samples[1:]):
             changed = (previous[signal], current[signal]) == (("0", "1") if rise else ("1", "0"))

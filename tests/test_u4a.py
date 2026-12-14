@@ -35,6 +35,7 @@ from kirimasim_unr.errors import InputError
 PLAN = "docs/example-u3/plan-toggle.json"
 FIXTURES = REPO / "tests" / "fixtures" / "u4a"
 C02 = FIXTURES / "c02"
+OFFSETS = FIXTURES / "offsets"
 REACHED = ("REACHABLE", "WITNESS_REPLAYED")
 CHECKED = ("UNREACHABLE", "CERTIFICATE_CHECKED")
 NO_TARGET = ("UNSUPPORTED", "NO_FORMAL_TARGET")
@@ -90,8 +91,8 @@ class Table(unittest.TestCase):
             "code-1": (lambda d: d.update(definitions="code-1"), "code-2"),
             "arm": (lambda d: d["targets"][0].update(arm="true"), "rise@"),
             "no signal": (lambda d: d["targets"][0].pop("signal"), "signal"),
-            "another bit": (lambda d: d["targets"][0].update(signal="hi[1]"), "ビット 0"),
-            "bit of a later arm": (lambda d: d["targets"][0].update(arm="rise@2", signal="hi"), "ビット 2"),
+            # The bit is the arm's offset; an index would name another bit in [0:7] (review of U4a, finding 1).
+            "index": (lambda d: d["targets"][0].update(signal="hi[0]"), "添字なし"),
             "parent": (lambda d: d["targets"][0].update(parent="x"), "line の目標だけ"),
         }
         with tempfile.TemporaryDirectory() as root:
@@ -101,27 +102,23 @@ class Table(unittest.TestCase):
                         self.load_changed(change, Path(root))
                     self.assertIn(needle, caught.exception.message)
 
-    def test_signal_with_a_bit(self) -> None:
-        import tempfile
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "t.json"
-            document = json.loads((EXAMPLE / "targets-toggle.json").read_text(encoding="utf-8"))
-            document["targets"][0].update(arm="fall@3", signal="hi[3]")
-            path.write_text(json.dumps(document), encoding="utf-8")
-            table = targets.load(path, "t.json")
-            self.assertEqual((table.targets[0].signal, table.targets[0].name), ("hi[3]", "hi"))
+    def test_bit_by_offset(self) -> None:
+        # The simulator counts a bit's offset from the least significant bit of the packed value: in
+        # logic [0:1] q, rise@0 is q[1]; in a byte or a packed struct there is no range to read.
+        target = targets.Target("q_fall3", "toggle", "", 2, 9, 7, "fall@3", "1'b0", "", "q")
+        self.assertEqual((target.name, target.bit), ("q", "(((q) >> 3) & 1'b1)"))
 
     def test_monitor(self) -> None:
         # The shadow registers watch only; the monitor compares the target one edge earlier with the change.
         hi_rise = targets.Target("hi_rise", "toggle", "", 2, 9, 0, "rise@0", "!hi && en && lo", "", "hi")
         self.assertEqual(targets.toggle_monitor(hi_rise, "clk"), (
             "logic unr_v_hi_rise = 1'b0, unr_p_hi_rise = 1'b0, unr_s_hi_rise = 1'b0; "
-            "always_ff @(posedge clk) begin unr_v_hi_rise <= 1'b1; unr_p_hi_rise <= (hi); "
+            "always_ff @(posedge clk) begin unr_v_hi_rise <= 1'b1; unr_p_hi_rise <= ((((hi) >> 0) & 1'b1)); "
             "unr_s_hi_rise <= ((!hi && en && lo) != 1'b0); end "
             "unr_x_hi_rise: cover property (@(posedge clk) (unr_v_hi_rise && (unr_s_hi_rise != "
-            "(!unr_p_hi_rise && (hi)))));"))
-        fall = targets.Target("q_fall", "toggle", "", 2, 9, 1, "fall@3", "1'b0", "", "q[3]")
-        self.assertIn("(unr_p_q_fall && !(q[3]))", targets.toggle_monitor(fall, "clk"))
+            "(!unr_p_hi_rise && ((((hi) >> 0) & 1'b1))))));"))
+        fall = targets.Target("q_fall", "toggle", "", 2, 9, 7, "fall@3", "1'b0", "", "q")
+        self.assertIn("(unr_p_q_fall && !((((q) >> 3) & 1'b1)))", targets.toggle_monitor(fall, "clk"))
 
     def test_registers(self) -> None:
         # Only a register of the clock, written by nonblocking assignments, changes at the edges alone.
@@ -130,6 +127,9 @@ class Table(unittest.TestCase):
         def problem(signal: str, line: int, column: int, text: str = dut) -> str | None:
             target = targets.Target("t", "toggle", "", line, column, 0, "rise@0", "1'b1", "", signal)
             return targets.register_problem(target, text, "fsm_seen", "clk")
+
+        def added(statement: str) -> str | None:
+            return problem("hi", 2, 9, dut.replace("endmodule", statement + "\nendmodule"))
 
         for signal, line in (("hi", 2), ("lo", 3), ("seen10", 4), ("seen11", 5)):
             self.assertIsNone(problem(signal, line, 9), signal)
@@ -141,34 +141,65 @@ class Table(unittest.TestCase):
             "always @(posedge clk) {hi, lo} = 2'b0;": "ブロッキング",
             "always_comb hi <= en;": "always_comb",
             "initial hi++;": "++",
+            "initial force hi = 1'b1;": "force",
+            # Review of U4a, finding 4: writes the old pattern did not see.
+            "always_comb hi.a = en;": "ブロッキング",
+            "always_comb hi[i[0]] = en;": "ブロッキング",
+            "always_comb {lo, {hi}} = en;": "ブロッキング",
+            "always_comb {>>{hi}} = en;": "ブロッキング",
+            "initial set(hi);": "呼び出し",
+            "always_ff @(posedge clk) hi <= f(hi);": "呼び出し",
+            "initial $display(\"endmodule\"); always_comb hi <= en;": "always_comb",
+            "initial $display(\"a//b\"); always_comb hi <= en;": "always_comb",
+            "function automatic void f(); hi = 1'b1; endfunction": "function",
+            "if (1) begin : g always_comb hi <= en; end": "generate",
+            "generate always_comb hi <= en; endgenerate": "generate",
+            "sub u(.*);": ".*",
+            "sub u(.hi);": "宣言かインスタンス",
+            "sub u(.x(hi));": "宣言かインスタンス",
+            "always @(posedge clk or posedge en) hi <= 1'b0;": "posedge en",
+            "always_ff @(posedge clk iff en) hi <= 1'b0;": "iff",
         }
         for statement, needle in changed.items():
-            self.assertIn(needle, problem("hi", 2, 9, dut.replace("endmodule", statement + "\nendmodule")), statement)
+            self.assertIn(needle, added(statement) or "", statement)
         self.assertIn("ブロッキング", problem("hi", 2, 9, dut.replace("hi <= ", "hi = ", 1)))
+        self.assertIn("遅延", problem("hi", 2, 9, dut.replace("hi <= ", "hi <= #1 ", 1)))
         self.assertIn("always_ff", problem("hi", 2, 9, dut.replace("posedge clk", "negedge clk")))
         self.assertIn("書き換える文がありません", problem("hi", 2, 9, dut.replace("hi <= !hi && lo;", "")))
-        # Other processes, comparisons and comments leave hi a register of the clock.
-        for statement in ("assign w = en;", "always_comb w = hi;", "assign w = (hi <= lo);",
-                          "// assign hi = en;", "always_ff @(posedge clk) if (hi <= lo) lo <= 1'b0;"):
-            self.assertIsNone(problem("hi", 2, 9, dut.replace("endmodule", statement + "\nendmodule")), statement)
+        # Other processes, reads, comparisons, members of other names and comments leave hi a register.
+        for statement in ("assign w = en;", "always_comb w = hi;", "assign w = (hi <= lo);", "assign w = {hi, lo};",
+                          "// assign hi = en;", "/* always_comb hi = en; */", "always_ff @(posedge clk) if (hi <= lo) lo <= 1'b0;",
+                          "always_comb case (hi) 1'b0: w = 1; default: w = 0; endcase", "assign w = s.hi;",
+                          "sub u(.hi(w));", "always_comb w = $past(hi);", "initial $display(\"%b\", hi);",
+                          "c_hi: cover property (@(posedge clk) hi && !lo);", "assign w = x[hi];"):
+            self.assertIsNone(added(statement), statement)
+
+    def test_scope(self) -> None:
+        # Review of U4a, finding 3: the monitors read the module's names. A declaration in a generate block
+        # or a procedural block is another signal of the same name.
+        dut = (EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")
+        text = dut.replace("endmodule", "if (1) begin : g\n  logic hi;\n  always_ff @(posedge clk) hi <= en;\nend\n"
+                                        "endmodule")
+        inner = targets.Target("t", "toggle", "", 16, 9, 0, "rise@0", "1'b1", "", "hi")
+        self.assertIn("直下にありません", targets.register_problem(inner, text, "fsm_seen", "clk"))
+        outer = targets.Target("t", "toggle", "", 2, 9, 0, "rise@0", "1'b1", "", "hi")
+        self.assertIn("generate", targets.register_problem(outer, text, "fsm_seen", "clk"))
 
     def test_declarations(self) -> None:
-        # The table names each toggle's declaration, with the index of a vector's bit (exit 2 otherwise).
+        # The table names each toggle's declaration (exit 2 otherwise).
         dut = (C02 / "toggles.sv").read_text(encoding="utf-8")
         table = targets.load(C02 / "targets.json", "targets.json")
         sha = sha256_file(C02 / "toggles.sv")
         targets.check_table(table, "toggles", "clk", sha, dut)
-        for target_id, signal, needle in (("q_rise0", "q", "q[0]"), ("r_rise", "q[0]", "宣言がありません")):
-            document = json.loads((C02 / "targets.json").read_text(encoding="utf-8"))
-            next(r for r in document["targets"] if r["id"] == target_id)["signal"] = signal
-            with self.subTest(target_id):
-                import tempfile
-                with tempfile.TemporaryDirectory() as root:
-                    path = Path(root) / "t.json"
-                    path.write_text(json.dumps(document), encoding="utf-8")
-                    with self.assertRaises(InputError) as caught:
-                        targets.check_table(targets.load(path, "t.json"), "toggles", "clk", sha, dut)
-                    self.assertIn(needle, caught.exception.message)
+        document = json.loads((C02 / "targets.json").read_text(encoding="utf-8"))
+        next(r for r in document["targets"] if r["id"] == "r_rise")["signal"] = "q"
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "t.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            with self.assertRaises(InputError) as caught:
+                targets.check_table(targets.load(path, "t.json"), "toggles", "clk", sha, dut)
+            self.assertIn("宣言がありません", caught.exception.message)
 
 
 class Toggles(U4aCase):
@@ -357,6 +388,55 @@ class Real(U4aCase):
         self.assertEqual(verdicts["r_rise"], ("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE"))
         for point in ("pulse_rise", "w_rise"):
             self.assertEqual(verdicts[point], ("UNSUPPORTED", "TOGGLE_NOT_EDGE_SAMPLED"), point)
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def simulate(self, source: Path, name: str, dut: str, change: Any = None) -> Path:
+        """A fixture directory in the tree, its DUT changed by ``change`` (table hash kept in step), run idle
+        and drive."""
+        work = self.tree.root / name
+        shutil.copytree(source, work)
+        if change is not None:
+            change(work)
+            document = json.loads((work / "targets.json").read_text(encoding="utf-8"))
+            document["source_sha256"] = sha256_file(work / dut)
+            (work / "targets.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+        (work / "runs").mkdir()
+        for mode in ("idle", "drive"):
+            completed = subprocess.run(
+                [os.environ["KIRIMASIM"], "--state=4", "--top=tb", "--code-coverage=toggle",
+                 f"--coverage=runs/{mode}.json", f"--result=runs/{mode}-result.json", dut, "tb.sv", f"+{mode}"],
+                cwd=work, capture_output=True, text=True, timeout=120)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+        return work
+
+    def test_offsets(self) -> None:
+        # Review of U4a, finding 1 and 2: the bit is its offset from the least significant bit. In logic [4:3] c
+        # rise@0 is c[3]; a byte has no range in its declaration. The monitors read (signal >> N) & 1.
+        self.simulate(OFFSETS, "offsets", "offsets.sv")
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="offsets-out", plan="offsets/plan.json"), 0,
+                                  "offsets-out")
+        verdicts = self.verdicts(docs)
+        for point in ("c_rise0", "b_fall0", "b_rise1"):
+            self.assertEqual(verdicts[point], REACHED, point)
+        for point in ("c_fall0", "c_rise1"):
+            self.assertEqual(verdicts[point], CHECKED, point)
+        self.assertEqual(list(self.candidates(docs)), ["c_fall0", "c_rise1"])
+        self.assertEqual(set(docs["report"]["analysis"]["proof"]["structure"].values()), {"PROVEN"})
+
+    def test_offset_against_an_index(self) -> None:
+        # The same table on logic [0:1] c: rise@0 is now c[1], which c <= 2'b01 raises. A condition written for
+        # c[0] (never) is caught; nothing of c is proven unreachable from it.
+        def ascending(work: Path) -> None:
+            dut = work / "offsets.sv"
+            dut.write_text(dut.read_text(encoding="utf-8").replace("[4:3]", "[0:1]"), encoding="utf-8")
+            document = json.loads((work / "targets.json").read_text(encoding="utf-8"))
+            next(r for r in document["targets"] if r["id"] == "c_rise0")["condition"] = "1'b0"
+            (work / "targets.json").write_text(json.dumps(document, indent=2), encoding="utf-8")
+
+        self.simulate(OFFSETS, "offsets", "offsets.sv", ascending)
+        run = self.analyze("--rerun-baseline", out="offsets-out", plan="offsets/plan.json")
+        docs = self.assert_analyzed(run, 2, "offsets-out")
+        self.assertEqual(self.verdicts(docs)["c_rise0"][0], "MAPPING_ERROR")
         self.assertEqual(docs["review"]["candidates"], [])
 
 

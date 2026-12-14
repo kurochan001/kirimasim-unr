@@ -1,0 +1,68 @@
+{
+  "schema": "kirimasim-unr.targets/1",
+  "generator": {
+    "name": "hand-written",
+    "version": "offsets"
+  },
+  "definitions": "code-2",
+  "top": "offsets",
+  "source_sha256": "bb5b2c69da923bd1ee25a652a7479d5231cce4083e0010d89c20044a3954688f",
+  "clock": "clk",
+  "targets": [
+    {
+      "id": "c_rise0",
+      "kind": "toggle",
+      "instance": "",
+      "line": 2,
+      "column": 15,
+      "ordinal": 0,
+      "arm": "rise@0",
+      "condition": "en && !c[3]",
+      "signal": "c"
+    },
+    {
+      "id": "c_fall0",
+      "kind": "toggle",
+      "instance": "",
+      "line": 2,
+      "column": 15,
+      "ordinal": 1,
+      "arm": "fall@0",
+      "condition": "1'b0",
+      "signal": "c"
+    },
+    {
+      "id": "c_rise1",
+      "kind": "toggle",
+      "instance": "",
+      "line": 2,
+      "column": 15,
+      "ordinal": 2,
+      "arm": "rise@1",
+      "condition": "1'b0",
+      "signal": "c"
+    },
+    {
+      "id": "b_fall0",
+      "kind": "toggle",
+      "instance": "",
+      "line": 3,
+      "column": 8,
+      "ordinal": 1,
+      "arm": "fall@0",
+      "condition": "en && b[0]",
+      "signal": "b"
+    },
+    {
+      "id": "b_rise1",
+      "kind": "toggle",
+      "instance": "",
+      "line": 3,
+      "column": 8,
+      "ordinal": 2,
+      "arm": "rise@1",
+      "condition": "en && !b[1]",
+      "signal": "b"
+    }
+  ]
+}

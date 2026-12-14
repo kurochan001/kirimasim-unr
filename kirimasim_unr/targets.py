@@ -35,19 +35,27 @@ every structure monitor from its statement up to a root statement is
 proven unreachable and the root's condition is ``1'b1`` (a statement at
 the top of the clocked block runs at every edge). What remains trusted is
 how the generator splits a statement's condition among its arms (the RTL
-condition of the ``if``), and for a toggle the next-value expression;
-candidates say so in their checked scope. Toggles of inputs, of the clock
+condition of an ``if`` or the items of a ``case``), and for a toggle the
+next-value expression; candidates say so in their checked scope. Toggles of inputs, of the clock
 and of nets that change between edges have no target: the edge sampling
 cannot see them (spec section 7: unsupported).
 
-A toggle target names its bit (``signal``: the declared name, with the
-bit's index unless it is bit 0). ``register_problem`` accepts it only for a
-register of the clock, written by nonblocking assignments in
-``always_ff @(posedge <clock>)`` alone, whose declaration is at the point's
-position. Its structure monitor ``unr_x_<id>`` compares, from the second
-edge on, the target one edge earlier (a shadow register) with the bit's
-actual change between the two edges: proven unreachable, the target holds
-exactly when the bit toggles that way.
+A toggle target names its signal (``signal``: the declared name); its bit
+is the arm's offset from the least significant bit of the packed value, as
+the simulator counts it, and the monitors read it as ``(signal >> N) & 1``.
+``register_problem`` accepts it only for a register of the clock: declared
+at the point's position as an item of the top module itself, and written
+only in ``always_ff`` or ``always`` blocks on ``@(posedge <clock>)``
+(``rtl.Module`` reads the text conservatively). Its structure monitor
+``unr_x_<id>`` compares, from the second edge on, the target one edge
+earlier (a shadow register) with the bit's actual change between the two
+edges: proven unreachable, the target holds exactly when the bit toggles
+that way.
+
+The monitors are written at the end of the top module, where names resolve
+in the module's scope. ``scope_problem`` therefore asks a line or branch
+target's statement to be in a procedural block of the top module itself
+that declares no names of its own (review of U4a).
 """
 
 from __future__ import annotations
@@ -59,7 +67,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import procs
+from . import procs, rtl
 from .errors import InputError
 from .jsonutil import JsonError, load_json_strict, sha256_hex
 from .plan import TOGGLE_ARM
@@ -70,12 +78,13 @@ DEFINITIONS = ("code-1", "code-2")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LABEL_PREFIX = "unr_t_"
 DECISION_PREFIX = "unr_x_"
-IF_ARMS = ("true", "false")
+# A branch arm as the simulator names it: an if's true or false, a case item's zero-based index, or default.
+BRANCH_ARM = re.compile(r"true|false|default|0|[1-9][0-9]{0,5}")
 # Four-valued constructs in a DUT: X/Z literals, wildcards, case equality, casex/casez, $isunknown.
 FOUR_STATE = re.compile(r"'[sS]?[bBoOhHdD]?[0-9a-fA-F_]*[xXzZ?]|===|!==|==\?|!=\?|\bcase[xz]\b|\$isunknown\b")
 # The shadow registers of the toggle monitors: the previous bit, the previous target, and "past the first edge".
 SHADOW_PREFIXES = ("unr_p_", "unr_s_", "unr_v_")
-SIGNAL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[(0|[1-9][0-9]*)\])?\Z")
+SIGNAL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # A condition goes into a cover property as it is. These would end or comment out the statement.
 FORBIDDEN = (";", "//", "/*", "*/", "`", "\n", "\r")
 MONITOR_TIMEOUT_S = 600
@@ -100,12 +109,17 @@ class Target:
     arm: str
     condition: str
     parent: str = ""  # Line targets: the branch arm whose block holds the statement; "" at the top.
-    signal: str = ""  # Toggle targets: the bit, as the declared name with its index unless it is bit 0.
+    signal: str = ""  # Toggle targets: the declared name; the bit is the arm's offset.
 
     @property
     def name(self) -> str:
         """A toggle target's declared signal name."""
-        return self.signal.partition("[")[0]
+        return self.signal
+
+    @property
+    def bit(self) -> str:
+        """A toggle target's bit, by its offset from the least significant bit of the packed value."""
+        return f"((({self.signal}) >> {self.arm.partition('@')[2]}) & 1'b1)"
 
     @property
     def label(self) -> str:
@@ -302,9 +316,10 @@ def load(path: Path, display: str) -> Table:
             raise InputError(src, f"{where}.arm", "toggle の arm は rise@<ビット> か fall@<ビット> です")
         if kind == "toggle" and doc["definitions"] != "code-2":
             raise InputError(src, f"{where}.kind", "toggle の目標は code-2 の対応表にだけ書けます")
-        if kind == "branch" and arm not in IF_ARMS:
-            # case items (arms 0, 1, ..., default) and their X/Z items: not yet (spec section 7, C01).
-            raise InputError(src, f"{where}.arm", "いまは if 文の向き（true か false）だけを扱います。case の項目はまだです")
+        if kind == "branch" and not BRANCH_ARM.fullmatch(arm):
+            # A case's X/Z items stay out through the DUT's four-valued constructs (four_state_constructs).
+            raise InputError(src, f"{where}.arm",
+                             "branch の arm は if の true・false、case の項目の番号（0 から）、default のどれかです")
         instance = _text(row["instance"], src, f"{where}.instance", empty=True)
         if instance:
             # Lower instances need hierarchical names in the monitors: not yet (spec section 7, U3a).
@@ -315,11 +330,11 @@ def load(path: Path, display: str) -> Table:
         signal = ""
         if kind == "toggle":
             signal = _text(row["signal"], src, f"{where}.signal")
-            match = SIGNAL.match(signal)
-            bit = arm.partition("@")[2]
-            if match is None or (match.group(2) or "0") != bit or (match.group(2) is None and bit != "0"):
+            if not SIGNAL.match(signal):
+                # The bit is the arm's offset from the least significant bit, as the simulator counts it
+                # (review of U4a: an index names another bit in [0:7], and a byte has no range to see).
                 raise InputError(src, f"{where}.signal",
-                                 f"宣言の名前に、arm のビット {bit} の添字（ビット0なら省略可）を付けたものです")
+                                 "宣言の名前（添字なし）です。ビットは arm の番号（最下位ビットからの位置）で決まります")
         target = Target(target_id, kind, instance, _int(row["line"], src, f"{where}.line", 1),
                         _int(row["column"], src, f"{where}.column", 1),
                         _int(row["ordinal"], src, f"{where}.ordinal", 0), arm,
@@ -363,18 +378,15 @@ def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_
         raise InputError(src, "clock", f"{table.clock} で、計画の formal.clock {clock} と違います")
     if table.source_sha256 != dut_sha256:
         raise InputError(src, "source_sha256", "計画の formal.source と違う DUT の対応表です。生成し直してください")
-    lines = _strip_comments(dut_text).split("\n")
+    lines = rtl.blank(dut_text).split("\n")
     for i, target in enumerate(table.targets):
         if target.kind != "toggle":
             continue
-        # The declaration at the point's position names the signal; a vector's bit needs its index.
+        # The declaration at the point's position names the signal (its bit is the arm's offset).
         line = lines[target.line - 1] if target.line <= len(lines) else ""
         if not re.match(rf"{re.escape(target.name)}\b", line[target.column - 1:]):
             raise InputError(src, f"targets[{i}].signal",
                              f"DUT の {target.line} 行 {target.column} 列に {target.name} の宣言がありません")
-        if "[" in line[:target.column - 1] and "[" not in target.signal:
-            raise InputError(src, f"targets[{i}].signal",
-                             f"{target.name} は幅のある宣言です。ビット0にも添字を書きます（{target.name}[0]）")
     if any(prefix in dut_text for prefix in (LABEL_PREFIX, DECISION_PREFIX, *SHADOW_PREFIXES)):
         raise InputError(src, None, f"DUT に {'、'.join((LABEL_PREFIX, DECISION_PREFIX, *SHADOW_PREFIXES))} "
                                     "で始まる名前があり、監視の名前と衝突しえます")
@@ -388,7 +400,7 @@ def four_state_constructs(dut_text: str) -> list[str]:
     of the target then shows no free input for the X (spec PR-02).
     """
     found = []
-    for match in FOUR_STATE.finditer(re.sub(r"/\*.*?\*/|//[^\n]*", " ", dut_text, flags=re.S)):
+    for match in FOUR_STATE.finditer(rtl.blank(dut_text)):
         if match.group(0) not in found:
             found.append(match.group(0))
     return found[:5]
@@ -495,7 +507,7 @@ def toggle_monitor(target: Target, clock: str) -> str:
     edges. Before the second edge ``unr_v_`` is 0 and the monitor holds
     nowhere. The registers only watch: the DUT's own logic stays as it was.
     """
-    i, bit = target.id, target.signal
+    i, bit = target.id, target.bit
     changed = f"!unr_p_{i} && ({bit})" if target.arm.startswith("rise") else f"unr_p_{i} && !({bit})"
     return (f"logic unr_v_{i} = 1'b0, unr_p_{i} = 1'b0, unr_s_{i} = 1'b0; "
             f"always_ff @(posedge {clock}) begin unr_v_{i} <= 1'b1; unr_p_{i} <= ({bit}); "
@@ -503,62 +515,103 @@ def toggle_monitor(target: Target, clock: str) -> str:
             f"{DECISION_PREFIX}{i}: cover property (@(posedge {clock}) (unr_v_{i} && (unr_s_{i} != ({changed}))));")
 
 
-def _strip_comments(text: str) -> str:
-    """The text with comments blanked out (newlines kept, so positions stay)."""
-    return re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+# The simulator places an if's or a case's branch points at its statement; a ?: has them at its condition.
+DECISION_STATEMENT = re.compile(r"(?:(?:unique0?|priority)\s+)?(?:if|case[xz]?)\b")
 
 
-BLOCK = re.compile(r"\b(always_ff|always_comb|always_latch|always|initial|final|assign|function|task)\b")
+def branch_problem(target: Target, dut_text: str) -> str | None:
+    """Why a branch target is not of an if or case statement (a ?: may count both arms on X: spec section 7)."""
+    lines = rtl.blank(dut_text).split("\n")
+    line = lines[target.line - 1] if target.line <= len(lines) else ""
+    if DECISION_STATEMENT.match(line[target.column - 1:]):
+        return None
+    return (f"DUT の {target.line} 行 {target.column} 列は if 文でも case 文でもありません（?: の向きは、"
+            "条件が X・Z のとき両方を数えうるので、網羅と排他を確かめられません）")
 
 
 def register_problem(target: Target, dut_text: str, top: str, clock: str) -> str | None:
     """Why a toggle target's signal may change between clock edges, or None for a register of the clock.
 
-    Conservative, on the text of the module ``top``: the declaration at the
-    point's position names the signal; the signal is not a port; it has at
-    least one assignment, every one of them nonblocking (``<=``) in an
-    ``always_ff`` or ``always`` block on ``@(posedge <clock>)`` (the block
-    keyword nearest before it), apart from the declaration's initializer;
-    and nothing forces it or steps it (``++``, ``+=``). A variable written
-    by procedures cannot also be driven by a port connection, so it then
-    changes in the edge's time slot alone.
+    Conservative, on the text of the module ``top`` (``rtl.Module``): the
+    declaration at the point's position names the signal and is an item of
+    the module itself (the monitors read the module's names: a name declared
+    in a generate block, a procedural block or a function is another
+    signal); the signal is not a port; nothing forces it, connects it by
+    ``.*`` or uses it in a function, task or generate construct; and every
+    use that may write it (an assignment's target in any form, an argument
+    of a call, a port connection, a step) is the target of a nonblocking
+    assignment in an ``always_ff`` or ``always`` block on exactly
+    ``@(posedge <clock>)`` without delays or other event controls, with at
+    least one such use. It then changes in the edge's time slot alone.
     """
     name = target.name
-    text = _strip_comments(dut_text)
-    lines = text.split("\n")
-    if target.line > len(lines) or not re.match(rf"{re.escape(name)}\b", lines[target.line - 1][target.column - 1:]):
+    try:
+        module = rtl.Module(dut_text, top)
+    except rtl.ReadError as error:
+        return f"DUT の文字列を読めません（{error}）"
+    declaration = module.at(rtl.offset(module.text, target.line, target.column))
+    if declaration is None or module.word(declaration) != name:
         return f"{target.line} 行 {target.column} 列（トグルの点の宣言の位置）に {name} の宣言がありません"
-    module = re.search(rf"\bmodule\s+{re.escape(top)}\b(.*?)\bendmodule\b", text, re.S)
-    if module is None:
-        return f"module {top} ... endmodule が見つかりません"
-    header = re.match(r"[^;]*;", module.group(1), re.S)
-    if header is None or re.search(rf"\b{re.escape(name)}\b", header.group(0)):
+    if any(module.word(i) == name for i in range(*module.header)):
         return f"{name} はポートです。立ち上がりの間にも変わりえます"
-    body = module.group(1)
-    offset = module.start(1)
-    declaration = sum(len(line) + 1 for line in lines[:target.line - 1]) + target.column - 1
-    word = re.escape(name)
-    if re.search(rf"\b(force|release)\b[^;]*\b{word}\b", body) or \
-            re.search(rf"(\+\+|--)\s*\b{word}\b|\b{word}\b\s*(\[[^\]]*\]\s*)*(\+\+|--|[-+*/%&|^]=|<<<?=|>>>?=)", body):
-        return f"{name} を force するか、++ や += で書き換える文があります"
+    item = module.item(declaration)
+    if item is None or item.kind != "item":
+        where = item.kind if item is not None else "モジュールの外"
+        return (f"{name} の宣言が module {top} の直下にありません（{where} の中）。監視は module の直下の名前を"
+                "読むので、別の信号を見ます")
+    words = [module.word(i) for i in range(module.first, module.last)]
+    if {"force", "release", "deassign"} & set(words):
+        return "DUT に force・release・deassign があります"
+    if any(a == "." and b == "*" for a, b in zip(words, words[1:])):
+        return "DUT に .* のポート接続があります。同じ名前の信号がつながりえます"
     writes = 0
-    for match in re.finditer(rf"(\{{[^{{}};]*\b{word}\b[^{{}};]*\}}|\b{word}\b)\s*(\[[^\]]*\]\s*)*(<=|=)(?!=)", body):
-        if offset + match.start() == declaration:
+    for i, how in module.uses(name, skip=declaration):
+        use = module.item(i)
+        kind = use.kind if use is not None else "モジュールの外"
+        if kind not in rtl.PROCEDURAL + ("item", "assign", "property", "sequence"):
+            return f"{name} を {kind} の中で使います。読むだけかを確かめられません"
+        if not how:
             continue
-        if match.group(3) == "=":
-            return f"{name} にブロッキング代入か assign があります。時刻スロットの途中や立ち上がりの間にも変わりえます"
-        if re.search(r"[(,\[&|^!~+\-*/%<>=?]\s*\Z", body[:match.start()]):
-            continue  # A comparison in an expression (a <= b), not a statement.
-        before = list(BLOCK.finditer(body, 0, match.start()))
-        block = before[-1] if before else None
-        edge = block is not None and block.group(1) in ("always_ff", "always") and re.match(
-            rf"\s*@\s*\(\s*posedge\s+{re.escape(clock)}\s*\)", body[block.end():])
-        if not edge:
-            where = block.group(1) if block else "モジュールの直下"
-            return f"{name} を {where} の中で書き換えます（always_ff @(posedge {clock}) だけで書き換える信号を扱います）"
+        assert use is not None
+        if how != "<=" and kind in rtl.PROCEDURAL:
+            what = {"=": "ブロッキング代入", "step": "++ か --", "call": "呼び出しの引数か for"}.get(how, how)
+            return (f"{name} を {what} で書き換えるおそれがあります（{module.where(i)}。"
+                    "nonblocking 代入（<=）だけを扱います）")
+        if kind not in ("always_ff", "always") or use.header != f"@ ( posedge {clock} )":
+            where = f"{kind} {use.header}".strip() if kind in rtl.PROCEDURAL else \
+                {"item": "宣言かインスタンス", "assign": "assign"}.get(kind, kind)
+            return (f"{name} を {where} で書き換えるおそれがあります（{module.where(i)}。"
+                    f"always_ff @(posedge {clock}) だけで書き換える信号を扱います）")
+        inside = {module.word(k) for k in range(use.body, use.last)}
+        if inside & {"#", "@", "wait", "fork"}:
+            return f"{name} を書き換える always_ff の中に遅延かイベント制御があります（{module.where(i)}）"
         writes += 1
     if writes == 0:
         return f"{name} を always_ff @(posedge {clock}) で書き換える文がありません（下位のインスタンスが駆動する信号かもしれません）"
+    return None
+
+
+def scope_problem(target: Target, dut_text: str, top: str) -> str | None:
+    """Why a line or branch target's names may not be the statement's (the monitors read the module's names).
+
+    The statement must be in a procedural block of the module ``top`` itself
+    (not in a generate construct, a function or a task), and the block must
+    declare no names of its own, which a condition could shadow.
+    """
+    try:
+        module = rtl.Module(dut_text, top)
+    except rtl.ReadError as error:
+        return f"DUT の文字列を読めません（{error}）"
+    token = module.at(rtl.offset(module.text, target.line, target.column))
+    item = module.item(token) if token is not None else None
+    if item is None:
+        return f"DUT の {target.line} 行 {target.column} 列に文がありません"
+    if item.kind not in rtl.PROCEDURAL:
+        return (f"{target.line} 行の文は module {top} の直下の always や initial の中にありません（{item.kind} の中）。"
+                "監視は module の直下の名前を読むので、文の名前と違いえます")
+    if module.declares(item):
+        return (f"{target.line} 行の文を囲む {item.kind} のブロックが名前を宣言しています。"
+                "監視の条件は module の直下の名前を読むので、文の名前と違いえます")
     return None
 
 
@@ -651,11 +704,11 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
         if got != 0:
             target_id = label[len(DECISION_PREFIX):]
             counts["decisions"] = counts.get("decisions", []) + [{"statement": target_id, "monitor": got}]
+            what = ("トグルの目標の条件が、そのビットの実際の変化と合いません" if by_id[target_id].kind == "toggle"
+                    else "分岐文の向きが文の実行を網羅・排他していないか、文の条件が親の向きの条件と違います")
             for affected_id in sorted(affected):
                 check.fail(by_id[affected_id], DECISION_VIOLATED,
-                           f"目標 {target_id} の構造の監視 {label} が試験で成り立ちました"
-                           "（分岐文の向きが文の実行を網羅・排他していないか、文の条件が親の向きの条件と違うか、"
-                           "トグルの目標がビットの実際の変化と合いません）")
+                           f"目標 {target_id} の構造の監視 {label} が試験で成り立ちました（{what}）")
     if counts["changed"]:
         counts["status"] = "CHANGED"
         for target in table.targets:

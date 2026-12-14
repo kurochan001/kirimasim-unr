@@ -729,6 +729,21 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                 f"目標 {goal.id}: {problem}。クロックの立ち上がりの観測で、本体が時刻スロットの終わりごとに数える"
                 "トグルを再現できないので、未達のまま残します")
             continue
+        problem = tables.branch_problem(goal, dut_text) if goal.kind == "branch" else None
+        if problem is not None:
+            outcomes[point.target.id] = _outcome(
+                "UNSUPPORTED", "CONDITIONAL_NOT_SUPPORTED", EXIT_UNDECIDED,
+                f"目標 {goal.id}: {problem}。未達のまま残します")
+            continue
+        if goal.kind != "toggle":
+            # The monitors read the module's names: every statement of the chain must see the same ones.
+            statements = [goal, *table.chain(goal)]
+            problem = next((f"目標 {s.id}: {found}" for s in statements
+                            if (found := tables.scope_problem(s, dut_text, plan.formal_top)) is not None), None)
+            if problem is not None:
+                outcomes[point.target.id] = _outcome("UNSUPPORTED", "SCOPE_NOT_SUPPORTED", EXIT_UNDECIDED,
+                                                     f"{problem}。未達のまま残します")
+                continue
         goals[point.target.id] = goal
     plan_hits = {}
     for point in prep.points:

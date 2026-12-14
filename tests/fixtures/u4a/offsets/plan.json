@@ -1,0 +1,108 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "runs/idle-result.json",
+    "coverage": "runs/idle.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": [
+      "offsets.sv",
+      "tb.sv"
+    ]
+  },
+  "formal": {
+    "top": "offsets",
+    "source": "offsets.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {
+        "name": "en",
+        "width": 1
+      }
+    ],
+    "assumptions": [],
+    "depth": 3,
+    "backends": [
+      "informal"
+    ],
+    "timeout_s": 45,
+    "assumption_roles": {}
+  },
+  "targets": [
+    {
+      "id": "c_rise0",
+      "kind": "toggle",
+      "name": "tb.dut",
+      "source": [
+        0,
+        2,
+        15
+      ],
+      "ordinal": 0,
+      "arm": "rise@0"
+    },
+    {
+      "id": "c_fall0",
+      "kind": "toggle",
+      "name": "tb.dut",
+      "source": [
+        0,
+        2,
+        15
+      ],
+      "ordinal": 1,
+      "arm": "fall@0"
+    },
+    {
+      "id": "c_rise1",
+      "kind": "toggle",
+      "name": "tb.dut",
+      "source": [
+        0,
+        2,
+        15
+      ],
+      "ordinal": 2,
+      "arm": "rise@1"
+    },
+    {
+      "id": "b_fall0",
+      "kind": "toggle",
+      "name": "tb.dut",
+      "source": [
+        0,
+        3,
+        8
+      ],
+      "ordinal": 1,
+      "arm": "fall@0"
+    },
+    {
+      "id": "b_rise1",
+      "kind": "toggle",
+      "name": "tb.dut",
+      "source": [
+        0,
+        3,
+        8
+      ],
+      "ordinal": 2,
+      "arm": "rise@1"
+    }
+  ],
+  "code_targets": "targets.json",
+  "code_target_runs": [
+    {
+      "result": "runs/drive-result.json",
+      "coverage": "runs/drive.json"
+    }
+  ],
+  "proof": {
+    "routes": [
+      "certificate"
+    ],
+    "timeout_s": 60
+  }
+}

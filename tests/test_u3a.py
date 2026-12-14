@@ -29,6 +29,7 @@ from kirimasim_unr.scan import prepare
 
 EXAMPLE = REPO / "docs" / "example-u3"
 FIXTURES = REPO / "tests" / "fixtures" / "u3a"
+C01 = FIXTURES / "c01"
 PLAN = "docs/example-u3/plan.json"
 KIRIMASIM = os.environ.get("KIRIMASIM", "")
 POINTS = ("seen10_branch", "seen10_line", "seen11_branch", "seen11_line")
@@ -164,7 +165,9 @@ class TableForm(U3aCase):
                       "循環"),
             # A later row's unknown parent, met while an earlier row walks up (review of U3c, finding 5).
             "unknown parent above": (_unknown_parent_last, "branch の目標ではありません"),
-            "case item": (lambda d: d["targets"][1].update(arm="0"), "case の項目"),
+            # An arm is the simulator's: true, false, a case item's decimal index, or default (C01).
+            "case item with a zero": (lambda d: d["targets"][1].update(arm="01"), "case の項目の番号"),
+            "case item by value": (lambda d: d["targets"][1].update(arm="2'd1"), "case の項目の番号"),
         }
         for name, (change, needle) in cases.items():
             with self.subTest(name):
@@ -323,6 +326,170 @@ class Monitors(U3aCase):
         targets.check_counts(table, result, prep.coverage.code, "tb.dut", run, 15)
         self.assertEqual(result.record["counts"]["status"], "NOT_RUN")
         self.assertEqual(len(result.problems), len(table.targets))
+
+
+def c01_model(en: int, edges: int = 4) -> dict[str, int]:
+    """How often each statement and arm of tests/fixtures/u3a/c01/c01.sv runs, from the declared st = 0."""
+    st = 0
+    counts: dict[str, int] = {}
+
+    def run(name: str, condition: bool = True) -> None:
+        counts[name] = counts.get(name, 0) + (1 if condition else 0)
+
+    for _ in range(edges):
+        run("if_en"), run("if_en_true", en == 1), run("if_en_false", en == 0)
+        run("if_st3", en == 1), run("if_st3_true", en == 1 and st == 3), run("if_st3_false", en == 1 and st != 3)
+        run("n_set", en == 1 and st == 3)
+        run("a_set"), run("b_set"), run("case_st")
+        for item in range(3):
+            run(f"case_st_{item}", st == item), run(f"st_from_{item}", st == item)
+        run("case_st_default", st == 3), run("d_set", st == 3)
+        st = {0: 1, 1: 2, 2: 0}.get(st, st)
+    return counts
+
+
+class CaseC01(ScanCase):
+    """C01: a nested if under a false outer condition, two statements on one line, a case with a default.
+
+    tests/fixtures/u3a/c01 holds the circuit, its idle and drive runs with
+    ``--code-coverage=line,branch`` (kirimasim b88a32a6, the timing set to 0),
+    a hand-written table and a plan of the points idle misses.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        shutil.copytree(C01, self.tree.root / "c01")
+
+    def table(self) -> targets.Table:
+        return targets.load(C01 / "targets.json", "targets.json")
+
+    def changed(self, change: Any) -> targets.Table:
+        document = json.loads((C01 / "targets.json").read_text(encoding="utf-8"))
+        change({t["id"]: t for t in document["targets"]})
+        path = self.tree.root / "changed.json"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        return targets.load(path, "changed.json")
+
+    def prepared(self, mode: str) -> Any:
+        other = "drive" if mode == "idle" else "idle"
+        self.tree.edit("c01/plan.json", lambda doc: (
+            doc["simulation"].update(result=f"{mode}-result.json", coverage=f"{mode}.json"),
+            doc.update(code_target_runs=[{"result": f"{other}-result.json", "coverage": f"{other}.json"}])))
+        return prepare(str(self.tree.path("c01/plan.json")))
+
+    def test_counts_against_the_model(self) -> None:
+        # The simulator: the inner if runs only under en; each line of the case is its own statement; the two
+        # statements on line 8 are two points; the written default is never taken (st stays in 0, 1, 2).
+        for mode, en in (("idle", 0), ("drive", 1)):
+            document = json.loads((C01 / f"{mode}.json").read_text(encoding="utf-8"))
+            measured = {(p["kind"], p["source"][1], p["source"][2], p["ordinal"]): (p["arm"], p["count"])
+                        for p in document["code"]["points"] if p["instance"] == "tb.dut"}
+            expected = c01_model(en)
+            for target in self.table().targets:
+                with self.subTest(mode=mode, target=target.id):
+                    self.assertEqual(measured[(target.kind, target.line, target.column, target.ordinal)],
+                                     (target.arm, expected[target.id]))
+
+    def test_scan(self) -> None:
+        run = self.scan(out="scan", plan="c01/plan.json")
+        self.assertEqual(run.code, 0, run.stdout + run.stderr)
+        points = self.documents("scan")["points"]["points"]
+        self.assertEqual({p["scan"] for p in points}, {"MISS"})
+        self.assertEqual(len(points), 7)
+
+    def test_mapping(self) -> None:
+        prep = self.prepared("idle")
+        problems = lambda table: {k: v[0] for k, v in
+                                  targets.check_mapping(table, prep.coverage.code, "tb.dut").problems.items()}
+        self.assertEqual(problems(self.table()), {})
+        # The items' indices swapped with their ordinals kept: the arms tell (C08 for a case).
+        swapped = self.changed(lambda t: (t["case_st_0"].update(arm="1"), t["case_st_1"].update(arm="0")))
+        self.assertEqual(problems(swapped), {i: targets.ARM_MISMATCH
+                                             for i in ("case_st_0", "case_st_1", "case_st_2", "case_st_default")})
+        # Without the default the arms do not cover the statement's points.
+        without = targets.Table(**{**self.table().__dict__, "targets": tuple(
+            t for t in self.table().targets if t.id not in ("case_st_default", "d_set"))})
+        self.assertEqual(set(problems(without).values()), {targets.DECISION_INCOMPLETE})
+
+    def test_structure(self) -> None:
+        table = self.table()
+        by_id = table.by_id()
+        chain = lambda i: [s.id for s in table.chain(by_id[i])]
+        self.assertEqual(chain("d_set"), ["d_set", "case_st"])
+        self.assertEqual(chain("case_st_default"), ["case_st"])
+        self.assertEqual(chain("n_set"), ["n_set", "if_st3", "if_en"])
+        self.assertEqual(chain("b_set"), ["b_set"])
+        statement = by_id["case_st"]
+        condition = targets.structure_condition(statement, table.arms(statement), None)
+        # Four arms: one of them while the statement runs, and no two at once (six pairs).
+        self.assertEqual(condition.count("&&"), 6)
+        self.assertIn("!(st == 2'd0 || st == 2'd1 || st == 2'd2)", condition)
+
+    def test_branch_statements(self) -> None:
+        # Where kirimasim b88a32a6 puts branch points: at an if or case statement, its unique or priority
+        # included; a ?: has its arms at its condition, which may count both on X (spec section 7).
+        dut = ("module t(input logic clk, en);\n"
+               "  always_ff @(posedge clk) begin\n"
+               "    a <= en ? 1'b1 : b;\n"
+               "    unique case (en) 1'b0: b <= 1'b0; default: ; endcase\n"
+               "    priority if (en) b <= 1'b1; else if (b) b <= 1'b0; /* if */ c <= 1'b0;\n"
+               "  end\n"
+               "endmodule\n")
+        arm = lambda line, column: targets.Target("x", "branch", "", line, column, 0, "true", "en")
+        self.assertIsNone(targets.branch_problem(arm(4, 5), dut))
+        self.assertIsNone(targets.branch_problem(arm(5, 5), dut))
+        self.assertIsNone(targets.branch_problem(arm(5, 38), dut))
+        commented = dut.split("\n")[4].index("/* if") + 4  # The column of the if in the comment.
+        for line, column in ((3, 11), (5, 50), (5, commented), (9, 1)):
+            self.assertIn("?:", targets.branch_problem(arm(line, column), dut), (line, column))
+        for target in self.table().targets:
+            if target.kind == "branch":
+                self.assertIsNone(targets.branch_problem(target, (C01 / "c01.sv").read_text(encoding="utf-8")))
+
+    def test_scope(self) -> None:
+        # Review of U4a, finding 3, for statements: the monitors read the module's names, so a statement must be
+        # in a procedural block of the module itself that declares no names of its own.
+        dut = (C01 / "c01.sv").read_text(encoding="utf-8")
+        for target in self.table().targets:
+            self.assertIsNone(targets.scope_problem(target, dut, "c01"), target.id)
+        line = lambda number, column: targets.Target("x", "line", "", number, column, 0, "", "1'b1")
+        cases = {
+            "if (1) begin : g\n  always_ff @(posedge clk) if (en) n <= 1'b1;\nend": (17, 28, "generate"),
+            "function automatic logic f(logic en);\n  if (en) return 1'b1;\n  return 1'b0;\nendfunction": (
+                17, 3, "function"),
+            "always_ff @(posedge clk) begin : b\n  logic en;\n  if (en) n <= 1'b1;\nend": (18, 3, "宣言"),
+        }
+        for text, (number, column, needle) in cases.items():
+            with self.subTest(text):
+                changed = dut.replace("endmodule", text + "\nendmodule")
+                self.assertEqual(changed.split("\n")[number - 1][column - 1:column + 1], "if")
+                self.assertIn(needle, targets.scope_problem(line(number, column), changed, "c01"))
+
+
+@unittest.skipUnless(KIRIMASIM and os.access(KIRIMASIM, os.X_OK),
+                     "未実施: KIRIMASIM に P12 M1 以降の kirimasim を指定すると、実際に監視を加えて確かめます")
+class RealCaseC01(CaseC01):
+    def test_outputs_match_the_fixtures(self) -> None:
+        work = self.tree.root / "c01"
+        for mode in ("idle", "drive"):
+            process = subprocess.run(
+                [KIRIMASIM, "--state=4", "--top=tb", "--code-coverage=line,branch", f"--coverage={mode}.json",
+                 f"--result={mode}-result.json", "c01.sv", "tb.sv", f"+{mode}"],
+                cwd=work, capture_output=True, text=True, timeout=300)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            fixture = json.loads((C01 / f"{mode}.json").read_text(encoding="utf-8"))
+            self.assertEqual(json.loads((work / f"{mode}.json").read_text(encoding="utf-8")), fixture, mode)
+
+    def test_tables(self) -> None:
+        # The table passes both runs; swapping the conditions of items 0 and 1 fails on the counts.
+        swapped = self.changed(lambda t: (t["case_st_0"].update(condition="st == 2'd1"),
+                                          t["case_st_1"].update(condition="st == 2'd0")))
+        for name, table, status in (("example", self.table(), "CHECKED"), ("swapped", swapped, "FAILED")):
+            for mode in ("idle", "drive"):
+                with self.subTest(table=name, mode=mode):
+                    result = targets.check(table, self.prepared(mode), Path(KIRIMASIM),
+                                           self.tree.root / "monitors" / f"{name}-{mode}")
+                    self.assertEqual(result.record["status"], status, result.record)
 
 
 @unittest.skipUnless(KIRIMASIM and os.access(KIRIMASIM, os.X_OK),

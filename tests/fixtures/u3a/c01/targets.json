@@ -1,0 +1,199 @@
+{
+  "schema": "kirimasim-unr.targets/1",
+  "generator": {
+    "name": "hand-written",
+    "version": "c01"
+  },
+  "definitions": "code-1",
+  "top": "c01",
+  "source_sha256": "c7422ef2e3b07164c294b3be9ab35368c8ccf1b9ae86f4c3ea135c6ca8a3d6a0",
+  "clock": "clk",
+  "targets": [
+    {
+      "id": "if_en",
+      "kind": "line",
+      "instance": "",
+      "line": 5,
+      "column": 5,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "1'b1"
+    },
+    {
+      "id": "if_en_true",
+      "kind": "branch",
+      "instance": "",
+      "line": 5,
+      "column": 5,
+      "ordinal": 0,
+      "arm": "true",
+      "condition": "en"
+    },
+    {
+      "id": "if_en_false",
+      "kind": "branch",
+      "instance": "",
+      "line": 5,
+      "column": 5,
+      "ordinal": 1,
+      "arm": "false",
+      "condition": "!en"
+    },
+    {
+      "id": "if_st3",
+      "kind": "line",
+      "instance": "",
+      "line": 6,
+      "column": 7,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "en",
+      "parent": "if_en_true"
+    },
+    {
+      "id": "if_st3_true",
+      "kind": "branch",
+      "instance": "",
+      "line": 6,
+      "column": 7,
+      "ordinal": 0,
+      "arm": "true",
+      "condition": "en && st == 2'd3"
+    },
+    {
+      "id": "if_st3_false",
+      "kind": "branch",
+      "instance": "",
+      "line": 6,
+      "column": 7,
+      "ordinal": 1,
+      "arm": "false",
+      "condition": "en && st != 2'd3"
+    },
+    {
+      "id": "n_set",
+      "kind": "line",
+      "instance": "",
+      "line": 6,
+      "column": 23,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "en && st == 2'd3",
+      "parent": "if_st3_true"
+    },
+    {
+      "id": "a_set",
+      "kind": "line",
+      "instance": "",
+      "line": 8,
+      "column": 5,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "1'b1"
+    },
+    {
+      "id": "b_set",
+      "kind": "line",
+      "instance": "",
+      "line": 8,
+      "column": 14,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "1'b1"
+    },
+    {
+      "id": "case_st",
+      "kind": "line",
+      "instance": "",
+      "line": 9,
+      "column": 5,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "1'b1"
+    },
+    {
+      "id": "case_st_0",
+      "kind": "branch",
+      "instance": "",
+      "line": 9,
+      "column": 5,
+      "ordinal": 0,
+      "arm": "0",
+      "condition": "st == 2'd0"
+    },
+    {
+      "id": "case_st_1",
+      "kind": "branch",
+      "instance": "",
+      "line": 9,
+      "column": 5,
+      "ordinal": 1,
+      "arm": "1",
+      "condition": "st == 2'd1"
+    },
+    {
+      "id": "case_st_2",
+      "kind": "branch",
+      "instance": "",
+      "line": 9,
+      "column": 5,
+      "ordinal": 2,
+      "arm": "2",
+      "condition": "st == 2'd2"
+    },
+    {
+      "id": "case_st_default",
+      "kind": "branch",
+      "instance": "",
+      "line": 9,
+      "column": 5,
+      "ordinal": 3,
+      "arm": "default",
+      "condition": "!(st == 2'd0 || st == 2'd1 || st == 2'd2)"
+    },
+    {
+      "id": "st_from_0",
+      "kind": "line",
+      "instance": "",
+      "line": 10,
+      "column": 13,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "st == 2'd0",
+      "parent": "case_st_0"
+    },
+    {
+      "id": "st_from_1",
+      "kind": "line",
+      "instance": "",
+      "line": 11,
+      "column": 13,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "st == 2'd1",
+      "parent": "case_st_1"
+    },
+    {
+      "id": "st_from_2",
+      "kind": "line",
+      "instance": "",
+      "line": 12,
+      "column": 13,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "st == 2'd2",
+      "parent": "case_st_2"
+    },
+    {
+      "id": "d_set",
+      "kind": "line",
+      "instance": "",
+      "line": 13,
+      "column": 16,
+      "ordinal": 0,
+      "arm": "",
+      "condition": "!(st == 2'd0 || st == 2'd1 || st == 2'd2)",
+      "parent": "case_st_default"
+    }
+  ]
+}

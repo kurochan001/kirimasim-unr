@@ -115,11 +115,13 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | クラス | 確かめること |
 |---|---|
 | `ExpectedValues`（3件） | 手で写したモデルの到達集合が `{00, 01, 10}`。対応表の13点の `idle`・`drive` の回数が、固定入力とモデルで一致。`scan` が `idle` で4点とも `MISS`、`drive` で `seen10` の2点が `HIT` |
-| `TableForm`（2件） | 対応表の形の誤り（`parent` の5種と `case` の項目を含む23種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
+| `TableForm`（2件） | 対応表の形の誤り（`parent` の5種と、本体の名前でない分岐の `arm` の2種を含む24種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
 | `Structure`（3件） | `parent` をたどった文の列（`chain`）、構造の監視が成り立ったときに使わない目標（`affected`）、構造の監視の条件（分岐文の網羅・排他と、親の向きとの一致）、DUT の4値の書き方の検出 |
 | `Mapping`（4件） | 例の対応表は通る。番号のずれは `ARM_MISMATCH` でその文の全目標。向きの入れ替えは対応の検査では見つからない。欠けた向き、文の `line` の目標の欠落は `DECISION_INCOMPLETE`、測定にない点は `TARGET_NOT_FOUND` |
 | `Monitors`（6件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば、その文と向きと代入文が `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
 | `RealMonitors`（2件） | `KIRIMASIM` を指定したときだけ。実行し直した出力が固定入力と同じ。実際に監視を加えて、例と狭い目標は通り、入れ替えと番号のずれは通らない |
+| `CaseC01`（6件） | C01。[C01 の回路](fixtures/u3a/c01)（`en` が偽のときの入れ子の `if`、同じ行の2つの代入、`default` を書いた `case`）の18目標の回数が、固定入力と手で写したモデルで一致。`scan` で7点とも `MISS`。`case` の項目の番号を入れ替えると `ARM_MISMATCH`、`default` を外すと `DECISION_INCOMPLETE`。文の列と `case` の網羅・排他の監視（4つの向き、6つの組）。分岐の目標は `if` 文か `case` 文（`unique`・`priority` を含む）の位置だけで、`?:` の条件の位置や注釈の中の `if` は違う。文はモジュールの直下の手続きのブロックの中だけ（generate、関数、名前を宣言するブロックの中は `SCOPE_NOT_SUPPORTED`） |
+| `RealCaseC01`（8件） | `KIRIMASIM` を指定したときだけ。`CaseC01` に加えて、実行し直した出力が固定入力と同じ。実際に監視を加えて、例は通り、項目0と1の条件の入れ替えは通らない |
 
 2026年12月14日に、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
@@ -151,7 +153,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | `Changes`（3件） | C12。生成器の版や目標を変えると、証明の場所・run_key・対応表のハッシュが変わり、シェルを動かし直す。測定定義の違う対応表は終了2 |
 | `Plans`（3件） | `code_target_runs` の検査（`code_targets` なし、違う設計の実行、同じファイル） |
 | `Assumptions`（1件） | C12 の P08。L0 の `fsm.sv` に `en=0` の仮定を足し、`cp_10` を必須動作にすると、cover の点が `OVERCONSTRAINED`。コードの点は `drive`（`code_target_runs`）で到達しているので `DISAGREEMENT`（偽の kirimasim は仮定を検査しない。実際の本体なら `drive` の実行が仮定に反して断られる） |
-| `Real`（5件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし・同じ回数の2つ目の実行）を実際のツールで |
+| `Real`（7件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし・同じ回数の2つ目の実行）を実際のツールで。C01 の回路では、入れ子の真側・その代入・`default`・その代入が `UNREACHABLE`（候補4件）、`default` と項目2の条件を入れ替えると到達不能は出ず終了2 |
 
 2026年12月14日に、フォーク 2e6dd928 と同梱の上流シェル、独自版 78069b3、検査器の固定版、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
@@ -161,11 +163,21 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 | クラス | 確かめること |
 |---|---|
-| `Table`（5件） | 対応表のトグルの形（`code-2` だけ、`arm`、`signal` とビットの添字、`parent` なし）、トグルの監視の文、レジスタの検査（ポート、代入の種類と場所、`force`・`++`、比較は代入でない）、宣言との照合（幅のある宣言の添字） |
+| `Table`（6件） | 対応表のトグルの形（`code-2` だけ、`arm`、添字のない `signal`、`parent` なし）、ビットを最下位ビットからの位置で読む監視の文（`((q) >> 3) & 1'b1`）、レジスタの検査（ポート、代入の種類と場所、`force`・`++`・`.*`、構造体のメンバー・入れ子の括弧・連結・呼び出しの引数・ポートの接続への書き込み、文字列の中の `endmodule` や `//`、関数・generate の中、遅延、他のイベント。読むだけの使い方・比較・注釈は通る）、宣言がモジュールの直下にあること（generate の中の同じ名前）、宣言との照合 |
 | `Toggles`（9件） | C13。`seen10_rise` が `REACHABLE`（再生で `rise@0` の回数が2回で0、3回で1）、他の3点が `UNREACHABLE` で候補3件（トグルの監視の証明書と試験を流した写しを証拠に持つ）、`en` は `NO_FORMAL_TARGET`。シェルは2回（探す写しと、影のレジスタのある写し）。探索だけなら未決着。C07 の誤った目標（回数で種類全体が `MAPPING_ERROR`、1つ遅い立ち上がり）。シェルがトグルの監視に到達すれば `DECISION_VIOLATED`、監視が決着しなければ `MAPPING_NOT_PROVEN`、1つの実行だけでも同じ。入力の目標は `TOGGLE_NOT_EDGE_SAMPLED`。`drive` で到達した点の到達不能の証明は `DISAGREEMENT` |
-| `Real`（4件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ。C13（証明あり・なし）、C07、C02（[c02 の回路](fixtures/u4a/c02)を kirimasim で実行し、同じ時刻で戻るパルス・逆向きのビット・X からの変化の回数を本体の測定と照合） |
+| `Real`（6件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ。C13（証明あり・なし）、C07、C02（[c02 の回路](fixtures/u4a/c02)を kirimasim で実行し、同じ時刻で戻るパルス・逆向きのビット・X からの変化の回数を本体の測定と照合）、[offsets の回路](fixtures/u4a/offsets)（`logic [4:3]` と `byte` のトグルが到達し、到達不能の2点が候補。`[0:1]` にして添字で書いた条件は `MAPPING_ERROR`） |
 
 2026年12月14日に、U3c と同じ版の実ツールで合格しました。
+
+## RTL の文字列の読み取りの試験
+
+`test_rtl.py` は、対応表の検査が使う DUT の文字列の読み取り（`kirimasim_unr/rtl.py`）を確かめます。読めないものは断り、読めたものだけを受け付けるので、断る側と受け付ける側の両方を固定します。
+
+| クラス | 確かめること |
+|---|---|
+| `Blank`（1件） | 注釈と文字列の中身を空白にし、位置と改行を保つ |
+| `Items`（5件） | モジュールの項目（宣言、`assign`、手続きのブロックとそのイベント制御、`if`-`else` の続く文、属性）、generate・関数・タスク・プロパティの構文、文の読み飛ばし（ラベル、`unique case`、`for`、即時の `assert`）、ブロックの中の宣言（`logic`、ユーザーの型、パッケージの型、パックした次元、`automatic`、`var`）と文の区別、入れ子のモジュール・クラス・閉じない括弧やブロックを断る |
+| `Uses`（2件） | 名前の使われ方。読むだけ（右辺、比較、連結、添字、条件、`case`、イベント、`$past`、assert、宣言の初期値）、別の名前（メンバー、パッケージ、インスタンスのポート名）、書く（左辺、添字・メンバー・連結・ストリーミングの左辺、`+=`、`++`、呼び出しの引数、`$readmemh`、位置・名前・省略形のポート接続、`for` の見出し、`case` のラベル） |
 
 ## U1d の試験
 

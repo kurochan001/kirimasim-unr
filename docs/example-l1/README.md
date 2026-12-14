@@ -80,7 +80,7 @@ for plan in command-unit-proof guarded-unit-proof guarded-unit-functional-proof 
 done
 ```
 
-証明用の計画は、元の計画に `formal.assumption_roles`（`as_initial_reset` は `reset`、`as_functional_mode` と `as_always_permitted` は `environment`）、`formal.parameter_overrides: {}`（テストベンチはパラメーターを上書きしない）、`proof` を足したものです。環境の仮定を使う2つの計画には `formal.required` に必須の動作を並べます。最初の3つは終了値0、強すぎる仮定の計画は終了値2です。
+証明用の計画は、元の計画に `formal.assumption_roles`（`as_initial_reset` は `reset`、`as_functional_mode` と `as_always_permitted` は `environment`）、`formal.parameter_overrides: {}`（テストベンチはパラメーターを上書きしない）、`proof` を足したものです。仮定を使う計画には、役割によらず `formal.required` に必須の動作を並べます。環境の仮定を使う2つの計画は教材の `goals` の4つ、リセットの仮定だけの2つの計画は教材が到達可能とした項目（`command_unit` の8つ、`guarded_unit` の `gu-deny` と `gu-stall`）です。最初の3つは終了値0、強すぎる仮定の計画は終了値2です。
 
 ## 結果
 

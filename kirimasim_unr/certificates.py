@@ -77,6 +77,9 @@ class Btor2Model:
     constraints: tuple[str, ...]
     states: tuple[tuple[str, int], ...]
     inputs: tuple[tuple[str, int], ...]
+    # States without an init line: free at time 0 in the two-valued model,
+    # X in kirimasim's four-valued simulation until something assigns them.
+    uninitialized: tuple[str, ...] = ()
 
 
 class ModelError(Exception):
@@ -87,6 +90,8 @@ def read_btor2(path: Path) -> Btor2Model:
     sorts: dict[str, int | None] = {}
     inputs: list[tuple[str, int]] = []
     states: list[tuple[str, int]] = []
+    state_ids: dict[str, str] = {}
+    initialized: set[str] = set()
     bad: list[str] = []
     constraints: list[str] = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -106,13 +111,23 @@ def read_btor2(path: Path) -> Btor2Model:
             assert width is not None
             name = fields[3] if len(fields) > 3 else ""
             (inputs if op == "input" else states).append((name, width))
+            if op == "state":
+                state_ids[nid] = name
+        elif op == "init":
+            if len(fields) < 5:
+                raise ModelError(f"{path.name}:{number}: init の形が想定と違います")
+            initialized.add(fields[3])
         elif op in ("bad", "constraint"):
             name = fields[3] if len(fields) > 3 else ""
             (bad if op == "bad" else constraints).append(name)
         elif op in ("fair", "justice", "output"):
             raise ModelError(f"{path.name}:{number}: {op} は想定していません")
+    unknown = initialized - set(state_ids)
+    if unknown:
+        raise ModelError(f"{path.name}: init が状態でない節点 {sorted(unknown)} を指しています")
+    uninitialized = tuple(name for nid, name in state_ids.items() if nid not in initialized)
     return Btor2Model(sum(w for _, w in inputs), sum(w for _, w in states), tuple(bad),
-                      tuple(constraints), tuple(states), tuple(inputs))
+                      tuple(constraints), tuple(states), tuple(inputs), uninitialized)
 
 
 @dataclass(frozen=True)

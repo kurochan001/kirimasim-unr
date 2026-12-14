@@ -104,6 +104,8 @@ class RealProof(ScanCase):
         self.assertEqual(sum(v == REACHED for v in verdicts.values()), 8)
         self.assertEqual([c["id"] for c in review["candidates"]], ["cu-line-l26-default", "cu-fsm-arc-default-idle"])
         self.assertEqual({c["scope"]["kind"] for c in review["candidates"]}, {"reset"})
+        # The states have no initial value; the reset assumption sets them, and the review sees the list.
+        self.assertIn("command_unit.state", review["candidates"][0]["uninitialized_states"])
 
     def test_l04_guarded_unit(self) -> None:
         # GU_GUARD needs the helper held<LIMIT in the handbook; IC3 finds it on its own.
@@ -135,6 +137,47 @@ class RealProof(ScanCase):
         self.assertEqual(verdicts["gu-guard"], ("INCONSISTENT", "OVERCONSTRAINED"))
         self.assertEqual(report["analysis"]["proof"]["required"]["g_deny"], "UNREACHABLE")
         self.assertEqual(review["candidates"], [])
+
+
+    def xgap(self, dut: str) -> tuple[int, dict, dict]:
+        """A DUT of tests/fixtures/u2b whose cover the two-valued proof misses (spec PR-02), with the idle test."""
+        shutil.copytree(REPO / "tests" / "fixtures" / "u2b", self.tree.root / "docs" / "xgap")
+        (self.tree.root / "runs" / "xgap").mkdir(parents=True)
+        self.simulate(f"runs/xgap/{dut}.json", f"runs/xgap/{dut}-result.json", f"docs/xgap/{dut}.sv",
+                      "docs/xgap/tb_xgap.sv")
+        text = (self.tree.root / "docs" / "xgap" / f"{dut}.sv").read_text(encoding="utf-8").splitlines()
+        line = next(n for n, row in enumerate(text, 1) if "c_flag:" in row)
+        plan = {
+            "schema": "kirimasim-unr.plan/1",
+            "simulation": {"result": f"../../runs/xgap/{dut}-result.json", "coverage": f"../../runs/xgap/{dut}.json",
+                           "top": "tb", "instance": "tb.dut", "sources": [f"{dut}.sv", "tb_xgap.sv"]},
+            "formal": {"top": "xgap", "source": f"{dut}.sv", "clock": "clk", "edge": "posedge",
+                       "initial": "declared_or_free", "inputs": [{"name": "en", "width": 1}], "assumptions": [],
+                       "depth": 3, "backends": ["informal"], "timeout_s": 60, "assumption_roles": {}},
+            "proof": {"routes": ["certificate"], "timeout_s": 60},
+            "targets": [{"id": "flag", "kind": "cover-property", "name": "tb.dut.c_flag", "source": [1, line, 3],
+                         "label": "c_flag"}],
+        }
+        (self.tree.root / "docs" / "xgap" / f"plan-{dut}.json").write_text(json.dumps(plan), encoding="utf-8")
+        return self.analyze(f"docs/xgap/plan-{dut}.json", dut)
+
+    def test_four_state_gap(self) -> None:
+        # The idle test misses c_flag and the shell proves it unreachable, but kirimasim reaches it with +drive
+        # (2026-12-14): an X literal, an undriven signal, a state without an initial value. No candidate.
+        expected = {"xgap_literal": ("free_inputs", ["informal_x_0"], "FOUR_STATE_GAP"),
+                    "xgap_undriven": ("free_inputs", ["xgap.s_undriven"], "FOUR_STATE_GAP"),
+                    "xgap_uninit": ("uninitialized_states", ["xgap.s"], "UNINITIALIZED_STATE")}
+        for dut, (field, names, code) in expected.items():
+            with self.subTest(dut=dut):
+                code_, report, review = self.xgap(dut)
+                self.assertEqual(code_, 0)
+                self.assertEqual(self.verdicts(report), {"flag": CHECKED})
+                row = report["results"][0]
+                self.assertEqual(row["proof"][field], names)
+                self.assertEqual([w["code"] for w in row["withheld"]], [code])
+                self.assertEqual(review["candidates"], [])
+                shutil.rmtree(self.tree.root / "docs" / "xgap")
+                shutil.rmtree(self.tree.root / "runs" / "xgap")
 
 
 if __name__ == "__main__":

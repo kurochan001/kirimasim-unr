@@ -5,23 +5,32 @@ upstream shell proved, but only through a certificate that the independent
 tools confirmed (route A). The rules, in order:
 
 1. A proof against a witness (a replayed one, or a checker's COVERED
-   status) or against a simulation hit is a DISAGREEMENT.
+   status) or against a simulation hit is a DISAGREEMENT. Every cover of
+   the instance that the simulation hit counts, selected or not: a hit
+   cover outside the plan makes the run's other answers notices of the
+   disagreement.
 2. A confirmed proof decides a point that U1 left undecided (exit 4).
    Points that U1 answered with an error or a contradiction keep that answer.
    When neither decides, the worse exit code wins; between two undecided
    answers the proof's is shown (U1's goes to ``search``), unless a checker
    found a witness that the replay could not confirm.
-3. With assumptions, every required cover (``formal.required``) must be
-   covered in the same run with a confirmed trace. One proven unreachable
-   makes every proof of the run INCONSISTENT / OVERCONSTRAINED; one not
-   confirmed leaves them INCONCLUSIVE.
+3. With assumptions, every required cover (``formal.required``) and every
+   cover the simulation hit must be covered in the same run with a
+   confirmed trace. A required cover proven unreachable makes every proof of
+   the run INCONSISTENT / OVERCONSTRAINED; one not confirmed leaves them
+   INCONCLUSIVE.
 4. The run without the environment assumptions is recorded next to each
    proof: a cover that the shell covers there depends on them.
 
 A proven point becomes a review candidate only from a run without errors,
-contradictions or mapping errors, after the baseline rerun, and when the
-parameters are known to be the DUT's own (no ``parameter`` in the DUT, or the
-plan declares that the simulation instance overrides none).
+contradictions or mapping errors (on any point, notices included), after the
+baseline rerun, when the parameters are known to be the DUT's own (no
+parameter in the DUT, or the plan declares that the simulation instance
+overrides none), and when nothing shows that the two-valued proof may miss
+the four-valued simulation (spec PR-02): no free input in the point's model
+that is not a DUT port (an X or Z literal, an undriven signal), no state
+without an initial value unless an assumption has the role reset, and no
+replay of another point that found a four-valued difference.
 """
 
 from __future__ import annotations
@@ -41,8 +50,11 @@ CHECKED_SCOPE = (
     "確認しました。確認の対象は InFormal が作ったビットレベルのモデルで、SystemVerilog の展開、Btor2 への変換、"
     "ビット展開は InFormal を信頼しています（仕様 PR-01 の経路 A）"
 )
-PARAMETER = re.compile(r"\bparameter\b")
+# The keyword, or a parameter port list or override without it (`module m #(int W = 1)`).
+# Comments count too: a false alarm only asks for the declaration.
+PARAMETER = re.compile(r"\bparameter\b|#\s*\(")
 BLOCKING = ("ERROR", "DISAGREEMENT", "INCONSISTENT", "MAPPING_ERROR")
+FOUR_STATE = ("FOUR_STATE_DIFFERENCE", "WITNESS_NEEDS_INITIAL_STATE")
 EXIT_ORDER = (EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED, EXIT_OK)
 
 
@@ -149,11 +161,17 @@ def required_state(run: ProofRun, labels: tuple[str, ...]) -> dict[str, str]:
     return states
 
 
-def apply_required(outcomes: dict[str, dict[str, Any]], states: dict[str, str], assumptions: tuple[str, ...]) -> None:
-    """Rule 3: the required covers under the assumptions."""
+def apply_required(outcomes: dict[str, dict[str, Any]], states: dict[str, str], assumptions: tuple[str, ...],
+                   hits: set[str]) -> None:
+    """Rule 3: the required covers and the simulation's hits under the assumptions.
+
+    A hit that the shell calls unreachable is not an overconstraint: the
+    simulation obeyed the same assumptions, so ``apply_hits`` makes it a
+    disagreement.
+    """
     if not assumptions:
         return
-    lost = sorted(label for label, s in states.items() if s == "UNREACHABLE")
+    lost = sorted(label for label, s in states.items() if s == "UNREACHABLE" and label not in hits)
     open_ = sorted(label for label, s in states.items() if s == "NOT_CONFIRMED")
     for outcome in outcomes.values():
         if outcome["verdict"] != "UNREACHABLE":
@@ -164,24 +182,49 @@ def apply_required(outcomes: dict[str, dict[str, Any]], states: dict[str, str], 
                                    "この仮定に頼る証明は採用しません")
         elif open_:
             outcome.update(verdict="INCONCLUSIVE", reason="REQUIRED_NOT_CONFIRMED", exit_code=EXIT_UNDECIDED,
-                           message=f"必須の動作 {', '.join(open_)} に仮定の下で到達できることを確かめられませんでした。"
+                           message=f"必須の動作かシミュレーションで到達した cover（{', '.join(open_)}）に、"
+                                   "仮定の下で到達できることを確かめられませんでした。"
                                    "仮定が強すぎないと言えないので、証明は採用しません")
 
 
-def apply_hits(outcomes: dict[str, dict[str, Any]], points: list[PointResult], run: ProofRun) -> None:
-    """Rule 1 for the points the simulation hit: the shell must not call them unreachable."""
+def apply_hits(outcomes: dict[str, dict[str, Any]], points: list[PointResult], hits: set[str],
+               run: ProofRun) -> list[dict[str, Any]]:
+    """Rule 1 for every cover the simulation hit: the shell must not call it unreachable.
+
+    ``hits`` are the labels of the instance's covers with successes, selected
+    or not. A selected one becomes a DISAGREEMENT; one outside the plan is a
+    finding and a notice on every selected point, since the same model
+    proved them. Returns the findings.
+    """
     if run.problem is not None:
-        return
-    for point in points:
-        prop = run.properties.get(point.target.label)
-        if point.scan != HIT or prop is None or prop.status != "unreachable":
+        return []
+    message = ("シミュレーションで到達した cover を、上流シェルは到達不能と答えました。"
+               "シミュレーションは DUT の仮定を検査して通っているので、どちらかのモデルが違います")
+    targets = {p.target.label: p for p in points}
+    findings = []
+    for label in sorted(hits):
+        prop = run.properties.get(label)
+        if prop is None or prop.status != "unreachable":
             continue
-        outcome = outcomes[point.target.id]
-        outcome.update(verdict="DISAGREEMENT", reason="PROOF_AGAINST_SIMULATION", exit_code=EXIT_FAILURE,
-                       message="シミュレーションで到達した点を、上流シェルは到達不能と答えました。"
-                               "シミュレーションは DUT の仮定を検査して通っているので、どちらかのモデルが違います",
-                       proof=_record(run, None, point.target.label))
-        outcome["evidence"] = sorted(set(outcome.get("evidence", [])) | {run.evidence})
+        point = targets.get(label)
+        if point is not None and point.scan == HIT:
+            outcome = outcomes[point.target.id]
+            outcome.update(verdict="DISAGREEMENT", reason="PROOF_AGAINST_SIMULATION", exit_code=EXIT_FAILURE,
+                           message=message.replace("cover", "点", 1), proof=_record(run, None, label))
+            outcome["evidence"] = sorted(set(outcome.get("evidence", [])) | {run.evidence})
+            continue
+        findings.append({"kind": "disagreement", "id": label, "reason": "PROOF_AGAINST_SIMULATION",
+                         "evidence": run.evidence, "message": message + "（計画の対象外の cover）"})
+    if findings:
+        labels = [f["id"] for f in findings]
+        for outcome in outcomes.values():
+            if outcome["verdict"] == "DISAGREEMENT":
+                continue
+            outcome["notices"] = list(outcome.get("notices", [])) + [
+                {"backend": "proof", "verdict": "DISAGREEMENT", "reason": "PROOF_AGAINST_SIMULATION",
+                 "covers": labels}]
+            outcome["exit_code"] = EXIT_FAILURE
+    return findings
 
 
 def scope(assumptions: tuple[str, ...], roles: dict[str, str]) -> dict[str, Any]:
@@ -195,14 +238,39 @@ def scope(assumptions: tuple[str, ...], roles: dict[str, str]) -> dict[str, Any]
     return {"kind": kind, "text": text, "assumptions": [{"label": a, "role": roles.get(a)} for a in assumptions]}
 
 
+def _problems(outcomes: dict[str, dict[str, Any]]) -> list[str]:
+    """Verdicts and notices that keep every candidate of the run back."""
+    found = set()
+    for outcome in outcomes.values():
+        if outcome["verdict"] in BLOCKING:
+            found.add(outcome["verdict"])
+        if outcome["exit_code"] in (EXIT_FAILURE, EXIT_INPUT):
+            found.update(f"{n['verdict']}（{n['reason']}）" for n in outcome.get("notices", []))
+    return sorted(found)
+
+
+def _four_state(outcomes: dict[str, dict[str, Any]]) -> list[str]:
+    """Points whose replay found the four-valued simulation away from the two-valued witness."""
+    found = []
+    for point_id, outcome in outcomes.items():
+        reasons = {outcome["reason"], *(n["reason"] for n in outcome.get("notices", [])),
+                   *(r.get("witness") for r in outcome.get("backends", {}).values())}
+        if reasons & set(FOUR_STATE):
+            found.append(point_id)
+    return sorted(found)
+
+
 def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
-             overrides: dict[str, int] | None, required_ids: set[str]) -> None:
+             overrides: dict[str, int] | None, required_ids: set[str], run: ProofRun,
+             labels: dict[str, str], reset_assumed: bool) -> None:
     """Mark each UNREACHABLE point with ``candidate`` and the missing checks (spec PR-02, P07, P13)."""
-    blocking = sorted({o["verdict"] for o in outcomes.values()} & set(BLOCKING))
+    blocking = _problems(outcomes)
+    four_state = _four_state(outcomes)
     for point_id, outcome in outcomes.items():
         if outcome["verdict"] != "UNREACHABLE":
             continue
         reasons = []
+        prop = run.properties.get(labels[point_id])
         if point_id in required_ids:
             reasons.append({"code": "REQUIRED_BEHAVIOUR",
                             "message": "計画が必須の動作（formal.required）とした cover です。除外せず、"
@@ -215,8 +283,22 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
                             "message": "--rerun-baseline で元の実行を再現していません（IN-02.5）"})
         if PARAMETER.search(dut_text) and overrides is None:
             reasons.append({"code": "PARAMETERS_UNCONFIRMED",
-                            "message": "DUT に parameter があり、シミュレーションのインスタンスが上書きしていないことを"
-                                       "確かめられません。計画の formal.parameter_overrides に {} と申告してください"})
+                            "message": "DUT にパラメーター（parameter か #(...)）があり、シミュレーションのインスタンスが"
+                                       "上書きしていないことを確かめられません。計画の formal.parameter_overrides に {} と"
+                                       "申告してください"})
+        free = prop.free_inputs if prop else []
+        if free or four_state:
+            where = (f"モデルに DUT のポートでない自由な入力 {', '.join(free)} があります（X・Z のリテラルや"
+                     "未接続の信号を、2値のモデルは任意の値に置き換えます）" if free else
+                     f"点 {', '.join(four_state)} の再生で、4値のシミュレーションが2値の到達例と食い違いました")
+            reasons.append({"code": "FOUR_STATE_GAP",
+                            "message": where + "。2値の証明が4値の動作を取りこぼすおそれがあります（仕様 PR-02）"})
+        uninitialized = prop.uninitialized if prop else []
+        if uninitialized and not reset_assumed:
+            reasons.append({"code": "UNINITIALIZED_STATE",
+                            "message": f"初期値のない状態 {', '.join(uninitialized)} があり、reset の役割の仮定が"
+                                       "ありません。4値のシミュレーションでは X から始まり、2値の証明が"
+                                       "取りこぼす動作があり得ます（仕様 PR-02）"})
         outcome["candidate"] = not reasons
         if reasons:
             outcome["withheld"] = reasons
@@ -252,6 +334,8 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "engine": proof.get("engine"),
             "evidence_kind": proof.get("evidence_kind"),
             "without_environment": proof.get("without_environment"),
+            # For the review: these start as X in the four-valued simulation (spec PR-02).
+            "uninitialized_states": proof.get("uninitialized_states", []),
             "evidence": evidence,
             "manifest": "manifest.json",
             "exclude_draft": {

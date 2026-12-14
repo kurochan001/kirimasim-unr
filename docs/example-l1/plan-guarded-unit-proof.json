@@ -30,6 +30,7 @@
     "assumption_roles": {
       "as_initial_reset": "reset"
     },
+    "required": ["gu_deny", "gu_stall"],
     "parameter_overrides": {}
   },
   "targets": [

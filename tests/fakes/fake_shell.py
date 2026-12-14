@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -38,6 +39,9 @@ SCENARIO = {
     "drop_marks": [],        # UNR- lines not to print.
     "assumptions": None,     # Replaces the listed assumptions (without the top).
     "dut_suffix": "",        # Appended to dut.sv.
+    "free_inputs": [],       # Extra model inputs that are not DUT ports (informal_x_0, fsm.s_undriven).
+    "uninitialized": False,  # Leave out the init lines of hi and lo.
+    "no_certs": False,       # Write no certs/ directory at all.
     "sleep": 0,
 }
 COVER = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
@@ -94,14 +98,20 @@ def main() -> int:
         properties.append(prop)
         stem = f"prop_{n}.btor2"
         constraints = s["constraints"] if s["constraints"] is not None else enabled
-        lines = ["1 sort bitvec 1", "2 input 1 en", "3 state 1 hi", "4 state 1 lo"]
-        lines += [f"{10 + k} constraint 2 {name}" for k, name in enumerate(constraints)]
+        # As the real model of fsm.sv: the clock and en are inputs, hi and lo states with initial value 0.
+        lines = ["1 sort bitvec 1", f"2 input 1 {top}.clk", f"3 input 1 {top}.en", f"4 state 1 {top}.hi",
+                 f"5 state 1 {top}.lo", "6 zero 1"]
+        if not s["uninitialized"]:
+            lines += ["7 init 1 4 6", "8 init 1 5 6"]
+        lines += [f"{30 + k} input 1 {name}" for k, name in enumerate(s["free_inputs"])]
+        lines += [f"{10 + k} constraint 3 {name}" for k, name in enumerate(constraints)]
         lines.append(f"20 bad 3 {s['bad_name'].get(label, f'{top}.{label}')}")
         (work / stem).write_text("\n".join(lines) + "\n", encoding="utf-8")
         if label in s["no_summary"] or status not in ("covered", "unreachable"):
             continue
         safe = status == "unreachable"
-        header = s["header"] or f"aig 4 1 2 0 0 1 {len(constraints)}"
+        inputs = 2 + len(s["free_inputs"])
+        header = s["header"] or f"aig {inputs + 2} {inputs} 2 0 0 1 {len(constraints)}"
         (certs / f"{stem}.model.aig").write_text(header + f"\nlabel={label}\n", encoding="utf-8")
         cert = f"{stem}.cert.aig" if safe else f"{stem}.trace"
         (certs / cert).write_text(f"label={label}\n", encoding="utf-8")
@@ -118,6 +128,8 @@ def main() -> int:
         }
         summary.update(s["summary_patch"].get(label, {}))
         (certs / f"{stem}.cert.json").write_text(json.dumps(summary), encoding="utf-8")
+    if s["no_certs"]:
+        shutil.rmtree(certs)
     report = {"schema": "informal.shell/1", "top": top, "properties": properties, "summary": {}}
     report.update(s["probe_patch"])
     if s["probe"] is not None:

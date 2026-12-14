@@ -117,11 +117,11 @@ python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-0
 
 [tools/build-proof-tools.sh](tools/build-proof-tools.sh) は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56、いずれも MIT ライセンス）を GitHub から取得し、指定したまだないディレクトリでビルドします。git、make、C コンパイラと C++23 のコンパイラが要ります。フォークの1行の手順が macOS で通らない2つの問題（[U2a の調査記録](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版)）を回避しています。このリポジトリには何も加えません。`analyze` は検査器のハッシュを `manifest.json` とキーに記録します。
 
-計画の `formal` には、仮定ごとの役割（`assumption_roles` の `reset` か `environment`）と、必須の動作の cover（`required`）を書きます。仮定があるときは、必須の cover が同じ仮定の下で到達することも確かめ、1つでも到達不能なら仮定が強すぎるとして `INCONSISTENT`（`OVERCONSTRAINED`）にします。`environment` の仮定は、外した実行の結果も点ごとに並べます。DUT に `parameter` があるときは、シミュレーションのインスタンスが上書きしていないことを `parameter_overrides: {}` で申告します。
+計画の `formal` には、仮定ごとの役割（`assumption_roles` の `reset` か `environment`）と、必須の動作の cover（`required`）を書きます。仮定があるときは、役割によらず `required` が1つ以上要ります。必須の cover とシミュレーションで既達の cover が同じ仮定の下で到達することも確かめ、必須の cover が1つでも到達不能なら仮定が強すぎるとして `INCONSISTENT`（`OVERCONSTRAINED`）にします。`environment` の仮定は、外した実行の結果も点ごとに並べます。DUT にパラメーター（`parameter` か `#(`）があるときは、シミュレーションのインスタンスが上書きしていないことを `parameter_overrides: {}` で申告します。
 
 例題 L0 では `state_11`（`cp_11`）が `UNREACHABLE` になり、レビュー候補が1件出ます（終了値0）。[例題 L1](docs/example-l1/README.md) では、教材が到達不能とした `default` の2項目と `gu-guard`、機能モードの契約の下の `gu-test` が `UNREACHABLE` になり、教材の強すぎる仮定の負例は `OVERCONSTRAINED` になります。
 
-レビュー候補（`review-candidates.json`）は、基準再実行（`--rerun-baseline`）をした、エラーや食い違いのない実行からだけ出します。候補には根拠のファイルのハッシュ、仮定と適用範囲、回帰の除外の行の下書きが付きますが、除外するかどうかは人がレビューで決めます。UNR は除外を適用しません。判定と理由の一覧は [HANDOFF.md](HANDOFF.md#u2b-の実装記録2026年12月14日) にあります。
+レビュー候補（`review-candidates.json`）は、基準再実行（`--rerun-baseline`）をした、エラーや食い違いのない実行からだけ出します。2値の証明が4値のシミュレーションの動作を取りこぼすおそれがある点（モデルに X・Z のリテラルや未接続の信号がある、リセットの仮定なしに初期値のない状態がある）も候補にしません。候補には根拠のファイルのハッシュ、仮定と適用範囲、回帰の除外の行の下書きが付きますが、除外するかどうかは人がレビューで決めます。UNR は除外を適用しません。判定と理由の一覧は [HANDOFF.md](HANDOFF.md#u2b-の実装記録2026年12月14日) にあります。
 
 ## 何を判断するか
 

@@ -164,7 +164,7 @@ U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形�
 
 ### UNREACHABLE になった点はどうすればよいですか？
 
-まず `review-candidates.json` を開きます。候補には、点のキー、適用範囲（`scope` が `reset` なら初期化の仮定だけ、`environment` なら環境の仮定の下での到達不能）、確かめた範囲（`checked_scope`）、根拠にした証拠のパスとハッシュ、仮定を外した実行の結果（`without_environment`）が入っています。そのうえで、仕様ではその点が本当に起きないはずかを確かめます。起きるはずなら RTL の不具合です。起きないはずで除外するなら、理由・根拠・承認者と一緒に kirimasim-regress の計画に書きます。`UNREACHABLE` でも候補にならなかった点は、`report.json` の点の `withheld` に理由があります（`BASELINE_NOT_RERUN` なら `--rerun-baseline` を付けて実行し直します）。
+まず `review-candidates.json` を開きます。候補には、点のキー、適用範囲（`scope` が `reset` なら初期化の仮定だけ、`environment` なら環境の仮定の下での到達不能）、確かめた範囲（`checked_scope`）、根拠にした証拠のパスとハッシュ、仮定を外した実行の結果（`without_environment`）が入っています。そのうえで、仕様ではその点が本当に起きないはずかを確かめます。起きるはずなら RTL の不具合です。起きないはずで除外するなら、理由・根拠・承認者と一緒に kirimasim-regress の計画に書きます。`UNREACHABLE` でも候補にならなかった点は、`report.json` の点の `withheld` に理由があります（`BASELINE_NOT_RERUN` なら `--rerun-baseline` を付けて実行し直します）。`FOUR_STATE_GAP` と `UNINITIALIZED_STATE` は、2値の証明が4値のシミュレーションの動作を取りこぼすおそれがあるという意味です。X・Z のリテラル、未接続の信号、初期値もリセットもないレジスタを通った X は、4値のシミュレーションでは `case` の `default` などに入れますが、2値のモデルでは入れません（[実例](../tests/fixtures/u2b/README.md)）。候補の `uninitialized_states` に並ぶ状態も、リセットで必ず値が決まるかをレビューで確かめてください。
 
 ### 証明に何が要りますか？
 

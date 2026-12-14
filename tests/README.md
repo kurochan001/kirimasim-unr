@@ -92,11 +92,13 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 | `RequiredWithoutAssumptions` | P07 | 仮定なしで必須の cover が到達不能なら所見に残し、その点は `REQUIRED_BEHAVIOUR` で候補にしない |
 | `ModelIdentity`（7件） | P10 | 別の cover・DUT にない名前の `bad`、別の制約、数の合わないビットレベルのモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違いは `ERROR` |
 | `ShellFailures`（4件） | — | シェルの終了値、報告の欠落、一覧の欠落、時間切れ |
+| `Soundness`（7件）、`SoundnessBothCheckers` | — | 2026年12月14日の独立レビューの指摘。別の cover の証明書やビットレベルのモデルを借りた要約は `CERTIFICATE_MODEL_MISMATCH`。`reset` の仮定でも `formal.required` がなければ終了2。対象外の既達の cover を到達不能と答えた実行は、所見と全点への通知で終了3、候補0。`ERROR` の通知がある実行と、`#(int W = 1)` のパラメーターは候補にしない。`certs/` のない実行、決着していない cover の要約は異常終了しない |
+| `FourStateGap`（5件） | P14 | モデルの自由な入力（`informal_x_0`）と、他の点の再生の `FOUR_STATE_DIFFERENCE` は `FOUR_STATE_GAP`。初期値のない状態は、`reset` の仮定がなければ `UNINITIALIZED_STATE`、あれば候補の `uninitialized_states`。仮定があるときの既達の cover の未確認は `REQUIRED_NOT_CONFIRMED` |
 | `PlanChecks`（8件） | — | 役割の欠落、経路 `induction`、cover でない必須の動作、空でない `parameter_overrides`、`proof` の未知の欄、検査器の欠落は終了2で何も書かない。`proof` のない計画では証明しない |
 
-偽の上流シェル（[fakes/fake_shell.py](fakes/fake_shell.py)）は、`prove.tcl` と `dut.sv` を読み、例題について実際のシェルと同じく `cp_10` を到達（トレース）、`cp_11` を到達不能（不変条件）と答えます。証明書とトレースには `label=<cover>` を書きます。偽の検査器（[fakes/fake_checker.py](fakes/fake_checker.py)）は、その名前で cover ごとに答えを変えられます。どちらも `FAKE_SHELL`、`FAKE_CHECKERS` の JSON で壊し方を指定し、起動を記録します。検査器は `PROOF_TOOLS` の配置（`certifaiger/bin/certifaiger`、`aiger/aigsim` など）で一時ディレクトリに置きます。
+偽の上流シェル（[fakes/fake_shell.py](fakes/fake_shell.py)）は、`prove.tcl` と `dut.sv` を読み、例題について実際のシェルと同じく `cp_10` を到達（トレース）、`cp_11` を到達不能（不変条件）と答えます。モデルの入力（`fsm.clk`、`fsm.en`）、状態（`fsm.hi`、`fsm.lo`）、初期値も実際の L0 のモデルと同じです。証明書とトレースには `label=<cover>` を書きます。偽の検査器（[fakes/fake_checker.py](fakes/fake_checker.py)）は、その名前で cover ごとに答えを変えられます。どちらも `FAKE_SHELL`、`FAKE_CHECKERS` の JSON で壊し方を指定し、起動を記録します。検査器は `PROOF_TOOLS` の配置（`certifaiger/bin/certifaiger`、`aiger/aigsim` など）で一時ディレクトリに置きます。
 
-`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 を実際の上流シェルと固定版の検査器で確かめます（P02、P03、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で6件とも合格しました。
+`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で7件とも合格しました。
 
 ```bash
 tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ

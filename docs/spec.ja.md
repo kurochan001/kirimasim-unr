@@ -56,7 +56,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.depth` ・ `timeout_s` | 深さは2〜256の整数。時間制限は検証器ごとの正の整数秒。起動と解析も含む |
 | `formal.backends` | `informal`、`native` の重複のない非空リスト。選択した方式の未実行や欠落を成功扱いしない |
 | `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
-| `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。`environment` の仮定を使う証明では1つ以上が必要（PR-01） |
+| `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
 | `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があれば候補を出さない（PR-02） |
 | `proof` | U2b。省略可能な節。`routes`（U2b は `["certificate"]` だけ。`induction` は独自版の N2 まで拒否）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
 | `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定 |
@@ -255,10 +255,10 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 2026年12月14日の U2b は、開発の優先順位の D5 の推奨案（経路 A を先に実装し、確かめた範囲を表示して候補に含める）で実装しました。保守者が別案を選んだら直します。
 
 1. `analyze` は U1 の探索の後、DUT を証拠のディレクトリに写し、上流シェルに `analyze -sv12`、`elaborate -top`、`clock`、`reset -none`、`set_engines informal-bmc informal-ic3`、`prove -all` の Tcl と `--certificate` を渡して、DUT のすべての cover を1回で証明にかけます。2以上の k-induction は証明書を出さないので使いません。
-2. シェルの性質と仮定の一覧、`informal.shell/1` の報告、証明書の要約を計画とカバレッジに照らします。要約が指す Btor2 のモデルは、この実行の `work/` にあり、唯一の `bad` が `<formal.top>.<ラベル>`、制約が有効な仮定とちょうど一致しなければなりません。ビットレベルのモデルの入力・ラッチ・bad・制約の数も Btor2 と合わせます。違えば `ERROR`（`CERTIFICATE_MODEL_MISMATCH`、`ASSUMPTIONS_MISMATCH`、`PROOF_REPORT_INVALID`）です。
+2. シェルの性質と仮定の一覧、`informal.shell/1` の報告、証明書の要約を計画とカバレッジに照らします。要約が指す Btor2 のモデルは、この実行の `work/` にあり、唯一の `bad` が `<formal.top>.<ラベル>`、制約が有効な仮定とちょうど一致しなければなりません。要約の `file` と `bit_level_model` は、そのモデルの名前から決まるファイル（`prop_N.btor2.cert.aig` か `prop_N.btor2.trace`、`prop_N.btor2.model.aig`）だけを認めます。別の cover の証明書を借りられないようにするためです。ビットレベルのモデルの入力・ラッチ・bad・制約の数も Btor2 と合わせます。違えば `ERROR`（`CERTIFICATE_MODEL_MISMATCH`、`ASSUMPTIONS_MISMATCH`、`PROOF_REPORT_INVALID`）です。
 3. 到達不能の証明書は Certifaiger、`aigsplit`、`aigtocnf`、Kissat ですべての条件が充足不能（終了値20）、到達の証明書は `aigsim` で bad に届くことを確かめます。1つでも認められなければ、その実行の結論をすべて使わず `ERROR`（`CERTIFICATE_INVALID`）、時間切れは `INCONCLUSIVE`（`CERTIFICATE_CHECK_TIMEOUT`）、証明書がなければ `INCONCLUSIVE`（`NO_CERTIFICATE`）です。
-4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。
-5. 仮定があるときは、`formal.required` のすべての cover が同じ実行で到達し、その到達の証明書を `aigsim` で確かめられなければなりません。1つでも到達不能なら、その実行で到達不能にした点はすべて `INCONSISTENT`（`OVERCONSTRAINED`、終了値2）、確かめられなければ `INCONCLUSIVE`（`REQUIRED_NOT_CONFIRMED`）です。仮定がないときに必須の cover が到達不能なら、RTL の不具合の候補として所見に残します。
+4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。既達の cover は、計画の対象かどうかによらず、インスタンス直下のすべてを調べます。対象外の cover なら、所見（`findings` の `kind=disagreement`）に残し、同じ実行の点すべてに通知を付けて終了値3にします。
+5. 仮定があるときは、`formal.required` のすべての cover と、シミュレーションで既達のすべての cover が、同じ実行で到達し、その到達の証明書を `aigsim` で確かめられなければなりません。必須の cover が1つでも到達不能なら、その実行で到達不能にした点はすべて `INCONSISTENT`（`OVERCONSTRAINED`、終了値2）、確かめられなければ `INCONCLUSIVE`（`REQUIRED_NOT_CONFIRMED`）です（既達の cover の到達不能は4の `DISAGREEMENT`）。仮定がないときに必須の cover が到達不能なら、RTL の不具合の候補として所見に残します。
 6. `environment` の仮定があるときは、それらを `assume -disable` で外した2回目の実行の結果を、点ごとに `without_environment` に記録します（証明書は検査しない参考情報）。
 
 経路 A だけの結果の候補には、`checked_scope` に「InFormal の証明エンジンと SAT ソルバーを独立に確認。SV の展開、Btor2 への変換、ビット展開は InFormal を信頼」と書きます。
@@ -267,7 +267,8 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 
 - シミュレーション時の設計、インスタンス、パラメーター、リセット、仮定、目標、観測時点の対応を確認します。フォーマルの2値モデルが対象の4値動作を取りこぼす場合、除外候補を出しません。過去のファイルと RTL の同一性が不明なら、記録付きで再実行します。
 - 証明が正しくても仕様上は到達すべき分岐なら RTL の不具合候補です。到達不能の理由を設計仕様、構成固定、環境制約、防御用の経路、RTL 不具合、検証条件不備、要調査に分類してレビューします。2値の証明は、故障や X の伝搬でだけ通る経路を対象にしません。防御用の経路は、除外の前に故障注入で確かめる必要がないかを判断します。
-- `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（`RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、`PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`）、判定は `UNREACHABLE` のまま残します。
+- `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（同じ実行のどこかに `ERROR`・`DISAGREEMENT`・`INCONSISTENT`・`MAPPING_ERROR` の判定か、終了値を上げた通知がある `RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、DUT に `parameter` の語か `#(` があって上書きなしの申告がない `PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`、下の `FOUR_STATE_GAP` と `UNINITIALIZED_STATE`）、判定は `UNREACHABLE` のまま残します。
+- U2b は、2値の証明が4値の動作を取りこぼすおそれを次の3つで機械的に見ます。点のモデル（Btor2）に DUT のポート（`formal.clock` と `formal.inputs`）でない自由な入力があるとき（InFormal は X・Z のリテラルを `informal_x_N`、未接続の信号を `<名前>_undriven` という自由な入力に置き換えます）と、同じ実行の他の点の再生が `FOUR_STATE_DIFFERENCE` か `WITNESS_NEEDS_INITIAL_STATE` を見つけたときは `FOUR_STATE_GAP`。モデルに初期値（`init`）のない状態があり、`reset` の役割の仮定がないときは `UNINITIALIZED_STATE`。初期値のない状態の一覧は、候補の `uninitialized_states` にも書き、レビューで確かめます。どれも、`idle` では未達で `+drive` では4値のシミュレーションが到達する cover を、シェルが到達不能と証明する例（`tests/fixtures/u2b`）で確かめました。リセットの仮定があっても、リセットされないレジスタを通る X の伝搬は機械的には見ていません。
 - 候補には、kirimasim-regress の計画の `[[coverage.exclude]]` に人が写せる項目（ビルド、種類、点、理由の分類、根拠にする証拠の相対パスと `manifest.json` のハッシュ）を添えます。承認者の欄は UNR が書きません。点の名前の書式と、根拠から UNR の証拠を指す方法は回帰側と決めます。
 - 承認時は人が理由、対象版、承認者、日時、有効範囲を別記録に残します。記録先は kirimasim-regress の計画の除外の行です。RTL、入力条件、測定定義、検証器や検査器の版が変われば再確認します。対象の実ヒットが見つかった場合は適用を停止します。
 - UNR は自動除外しません。将来の回帰連携でも生の既達数・測定点数と、承認済み除外数・調整後の分母を併記します。調整後の分母が0なら率は未定義です。失敗、未試行、未決着、未計測の区分を保持します。
@@ -316,6 +317,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 | 版 | 日付 | 変更 |
 |---|---|---|
 | 0.1 | 2026年12月13日 | 初版 |
+| 0.2 追記 | 2026年12月14日 | U2b の独立レビューを反映。証明書のファイルをモデルの名前に結び付け、既達の cover を対象外も含めて調べ、仮定があれば役割によらず `formal.required` を求め、通知のある実行と `#(` のパラメーターと4値・2値の差（`FOUR_STATE_GAP`、`UNINITIALIZED_STATE`）で候補を出さない（PR-01、PR-02、IN-01） |
 | 0.2 追記 | 2026年12月14日 | U2b の経路 A を実装。IN-01 に `formal.assumption_roles`、`formal.required`、`formal.parameter_overrides`、`proof` を追加。CLI-01 に証明の有効化と `--proof-tools`、OUT-01 に候補の欄、PR-01 に経路 A の手順と判定を追記。D5 の推奨案で、経路 A だけの結果も範囲を表示して候補に含める |
 | 0.2 追記 | 2026年12月14日 | U2a の調査結果を PR-01 に追記。経路 A を L0 と L1 で実行した結果、経路 A だけの結果の扱いと必須の動作の一覧の形式の提案へのリンク。仕様の規則は変えていない |
 | 0.2 追記 | 2026年12月14日 | U1c の例題 L1 で決めた点を追記。IN-01 の `formal.inputs` で U1c から多ビットを受理。BMC-02 の状態の照合をビットごとにし、時点0の X・Z は時点1以降の照合と到達時点の確認が通れば `REACHABLE` を妨げない。再生では出力ポートを開放した警告だけを止める |

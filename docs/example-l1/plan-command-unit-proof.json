@@ -30,6 +30,7 @@
     "assumption_roles": {
       "as_initial_reset": "reset"
     },
+    "required": ["cu_branch_l20_else", "cu_branch_l25_else", "cu_branch_l38_if", "cu_branch_l43_if", "cu_line_l24", "cu_fsm_state_deny", "cu_fsm_arc_deny_resp", "cu_fsm_arc_resp_resp"],
     "parameter_overrides": {}
   },
   "targets": [

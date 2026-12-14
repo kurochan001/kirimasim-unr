@@ -179,10 +179,12 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     proof = _proof(data["proof"], display) if "proof" in data else None
     roles = _roles(formal.get("assumption_roles"), display, assumptions, proof is not None)
     required = _required(formal.get("required", []), display)
-    if proof is not None and any(r == "environment" for r in roles.values()) and not required:
+    if proof is not None and assumptions and not required:
+        # Any assumption can be too strong, whatever its declared role (an `assume (!en)` called reset, a
+        # reset held for ever): the required covers are what shows it (spec PR-01).
         raise InputError(display, "formal.required",
-                         "環境の仮定（role が environment）を使う証明には、必須の動作の cover が1つ以上要ります"
-                         "（仕様 PR-01。強すぎる仮定を見つけるため）")
+                         "仮定を使う証明には、仮定の下でも到達すべき必須の動作の cover が1つ以上要ります"
+                         "（仕様 PR-01。役割によらず、強すぎる仮定を見つけるため）")
     overrides = _overrides(formal["parameter_overrides"], display) if "parameter_overrides" in formal else None
 
     targets = _targets(data["targets"], display, instance)

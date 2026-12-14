@@ -1,0 +1,12 @@
+# U2b の試験用の入力：2値の証明が4値の動作を取りこぼす DUT
+
+受け入れ試験 P14 と仕様 PR-02 の `FOUR_STATE_GAP`、`UNINITIALIZED_STATE` を、実際の上流シェルと kirimasim で確かめるための DUT です。UNR の試験のために手で書きました。どれも `c_flag` は、2ビットの値の4通りを全部並べた `case` の `default` でだけ立つ `flag` を見ます。2値のモデルでは値は必ず4通りのどれかなので `default` に入らず、4値のシミュレーションでは X が `default` に入ります。
+
+| ファイル | X の出どころ | 上流シェル（フォーク 2e6dd928） | kirimasim 0.6.1（7576f3bf） | UNR の記録 |
+|---|---|---|---|---|
+| `xgap_literal.sv` | `s <= 2'bxx`（明示的な X） | `c_flag` は IC3 で到達不能、証明書あり。モデルでは X が自由な入力 `informal_x_0` | `idle` は未達、`+drive` は5回中3回成功 | `FOUR_STATE_GAP`（`free_inputs`） |
+| `xgap_undriven.sv` | 代入のない `s` | 同じ。`s` が自由な入力 `xgap.s_undriven` | 同じ | `FOUR_STATE_GAP`（`free_inputs`） |
+| `xgap_uninit.sv` | 初期値もリセットもなく、自分を保持するだけの `s` | 同じ。`s` は `init` のない状態 | 同じ | `UNINITIALIZED_STATE`（`uninitialized_states`） |
+| `tb_xgap.sv` | — | — | `+drive` のときだけ最初のクロックで `en=1` | — |
+
+`tests/test_example_proof.py` の `test_four_state_gap` が、`idle` の結果を入力にして、3つとも `UNREACHABLE`（`CERTIFICATE_CHECKED`）で候補0になることを確かめます。2026年12月14日に、上の版と固定版の検査器で合格しました。仕様のこの規則がなければ、3つとも除外の候補になっていました。

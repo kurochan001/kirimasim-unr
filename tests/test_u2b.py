@@ -44,6 +44,7 @@ class ProofCase(AnalyzeCase):
     def assert_proved(self, run: Any, code: int, name: str = "analyze") -> dict[str, Any]:
         """A finished analyze with a proof: exit code, manifest hashes and the candidates' hashes."""
         self.assertEqual(run.code, code, run.stdout + run.stderr)
+        self.assertNotIn("内部エラー", run.stderr)  # Exit 3 must come from the verdicts, not from a crash.
         out = self.out(name)
         docs = self.documents(name)
         manifest, report = docs["manifest"], docs["report"]
@@ -310,6 +311,132 @@ class ShellFailures(ProofCase):
         docs = self.assert_proved(self.analyze(), 4)
         self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "PROOF_TIMEOUT"))
         self.assertEqual(self.verdicts(docs)["state_10"], REACHED)
+
+
+class Soundness(ProofCase):
+    """The independent review of 2026-12-14: ways to a wrong candidate, and crashes."""
+
+    def test_certificate_files_of_another_cover(self) -> None:
+        # cp_11's own certificate would be refused; its summary borrows cp_10's files instead.
+        self.checker_scenario(refuse=["cp_11"])
+        self.shell_scenario(no_certificate=["cp_10"],
+                            summary_patch={"cp_11": {"file": "prop_1.btor2.trace",
+                                                     "bit_level_model": "prop_1.btor2.model.aig"}})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "CERTIFICATE_MODEL_MISMATCH"))
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_bit_level_model_of_another_cover(self) -> None:
+        self.shell_scenario(summary_patch={"cp_11": {"bit_level_model": "prop_1.btor2.model.aig"}})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "CERTIFICATE_MODEL_MISMATCH"))
+
+    def test_reset_role_needs_required_covers(self) -> None:
+        # An overconstraining assumption called reset must not skip the required covers.
+        self.change_dut(EN_LOW)
+        self.set_formal(assumptions=["as_en_low"], assumption_roles={"as_en_low": "reset"})
+        self.assert_rejected(self.analyze(), 2, "formal.required", out="analyze")
+
+    def test_unselected_hit_proven_unreachable(self) -> None:
+        self.tree.use_mode("drive")
+        self.tree.edit(PLAN, lambda d: d.update(targets=[t for t in d["targets"] if t["id"] == "state_11"]))
+        self.shell_scenario(statuses={"cp_10": "unreachable"})
+        run = self.analyze("--rerun-baseline")
+        docs = self.assert_proved(run, 3)
+        self.assertIn("所見: cp_10 は DISAGREEMENT（PROOF_AGAINST_SIMULATION）", run.stdout)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertEqual(state_11["notices"], [{"backend": "proof", "verdict": "DISAGREEMENT",
+                                                "reason": "PROOF_AGAINST_SIMULATION", "covers": ["cp_10"]}])
+        findings = docs["report"]["analysis"]["findings"]
+        self.assertEqual([(f["kind"], f["id"]) for f in findings], [("disagreement", "cp_10")])
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["RUN_HAS_PROBLEMS"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_parameter_port_list_without_keyword(self) -> None:
+        self.tree.edit_text("docs/example/fsm.sv", "module fsm(", "module fsm #(int W = 1) (")
+        self.change_dut("")
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["PARAMETERS_UNCONFIRMED"])
+
+    def test_no_certs_directory(self) -> None:
+        self.shell_scenario(no_certs=True)
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs), {"state_10": REACHED, "state_11": ("INCONCLUSIVE", "NO_CERTIFICATE")})
+
+    def test_summary_for_an_undecided_cover(self) -> None:
+        probe = {"schema": "informal.shell/1", "top": "fsm", "summary": {}, "properties": [
+            {"name": "fsm.cp_10", "kind": "cover", "status": "covered", "engine": "informal-bmc", "depth": 2},
+            {"name": "fsm.cp_11", "kind": "cover", "status": "undetermined"}]}
+        self.shell_scenario(probe=probe, summary_patch={"cp_11": {"verdict": None}})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("ERROR", "PROOF_REPORT_INVALID"))
+
+
+class SoundnessBothCheckers(ProofCase):
+    backends = ("informal", "native")
+
+    def test_error_notice_holds_back_candidates(self) -> None:
+        # The native witness of cp_10 fails its replay; the fork's replays, so cp_10 stays REACHABLE with a notice.
+        self.native_scenario(property_patch={"cp_10": {"trace": [{"en": 1, "hi": 1, "lo": 1}] * 3}})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 3)
+        self.assertEqual(self.verdicts(docs)["state_10"], REACHED)
+        self.assertEqual(self.rows(docs)["state_10"]["notices"][0]["verdict"], "ERROR")
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["RUN_HAS_PROBLEMS"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+
+class FourStateGap(ProofCase):
+    """Spec PR-02: where the two-valued proof may miss what the four-valued simulation does."""
+
+    def test_free_input_in_the_model(self) -> None:
+        # An X literal (or an undriven signal) becomes a free input of the model.
+        self.shell_scenario(free_inputs=["informal_x_0"])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertEqual(state_11["proof"]["free_inputs"], ["informal_x_0"])
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["FOUR_STATE_GAP"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_four_state_difference_in_another_replay(self) -> None:
+        self.sim_scenario(flip=[{"sample": 1, "signal": "hi", "value": "x"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["state_10"], ("UNSUPPORTED", "FOUR_STATE_DIFFERENCE"))
+        self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["FOUR_STATE_GAP"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_uninitialized_state_without_reset(self) -> None:
+        self.shell_scenario(uninitialized=True)
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(state_11["proof"]["uninitialized_states"], ["fsm.hi", "fsm.lo"])
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["UNINITIALIZED_STATE"])
+
+    def test_uninitialized_state_with_reset(self) -> None:
+        # With a reset assumption the states are listed for the review instead.
+        self.change_dut("as_reset: assume property (@(posedge clk) 1'b1);\n")
+        self.set_formal(assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["cp_10"])
+        self.fork_scenario(report_patch={"assumptions": ["as_reset"]})
+        self.shell_scenario(uninitialized=True)
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["id"], "state_11")
+        self.assertEqual(candidate["uninitialized_states"], ["fsm.hi", "fsm.lo"])
+        self.assertEqual(candidate["scope"]["kind"], "reset")
+
+    def test_hit_not_confirmed_under_assumptions(self) -> None:
+        # Every cover the simulation hit must be reached again under the assumptions.
+        self.tree.use_mode("drive")
+        self.tree.edit(PLAN, lambda d: d.update(targets=[t for t in d["targets"] if t["id"] == "state_11"]))
+        self.change_dut("as_reset: assume property (@(posedge clk) 1'b1);\n")
+        self.set_formal(assumptions=["as_reset"], assumption_roles={"as_reset": "reset"}, required=["cp_10"])
+        self.fork_scenario(report_patch={"assumptions": ["as_reset"]})
+        self.shell_scenario(statuses={"cp_10": "undetermined"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
+        self.assertEqual(self.verdicts(docs)["state_11"], ("INCONCLUSIVE", "REQUIRED_NOT_CONFIRMED"))
+        self.assertEqual(docs["report"]["analysis"]["proof"]["hits"], {"cp_10": "NOT_CONFIRMED"})
 
 
 class PlanChecks(ProofCase):

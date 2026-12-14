@@ -11,8 +11,15 @@ assumptions of spec PR-01.
 The shell's report (``informal.shell/1``) and its lists of properties are
 checked against the plan and the simulation. Each certificate summary must
 name a Btor2 model of this run whose only bad property is one cover of the
-DUT and whose constraints are exactly the enabled assumptions; then the
-independent tools of ``certificates`` check the certificate.
+DUT and whose constraints are exactly the enabled assumptions, and its files
+must be the ones the shell derives from that model's name (so a summary
+cannot borrow another cover's certificate); then the independent tools of
+``certificates`` check the certificate.
+
+Each model also says where the two-valued proof may miss four-valued
+behaviour: free inputs that are not ports of the DUT (an X or Z literal, an
+undriven signal) and states without an initial value. ``unreachable`` holds
+back the review candidates on them (spec PR-02).
 """
 
 from __future__ import annotations
@@ -58,6 +65,9 @@ class ShellProperty:
     detail: str = ""
     check_dir: str | None = None      # check/<name>/, relative to the run.
     files: list[str] = field(default_factory=list)  # Certificate and model, relative to the run.
+    model: str | None = None          # prop_N.btor2, the name of the model in work/.
+    free_inputs: list[str] = field(default_factory=list)     # Model inputs that are not DUT ports.
+    uninitialized: list[str] = field(default_factory=list)   # Model states without an initial value.
 
     def record(self) -> dict[str, Any]:
         out: dict[str, Any] = {"status": self.status}
@@ -67,6 +77,9 @@ class ShellProperty:
                 out[key] = value
         if self.files:
             out["files"] = list(self.files)
+        if self.model is not None:
+            out["free_inputs"] = list(self.free_inputs)
+            out["uninitialized_states"] = list(self.uninitialized)
         if self.detail:
             out["detail"] = self.detail
         return out
@@ -114,10 +127,15 @@ def script(top: str, clock: str, disabled: tuple[str, ...], timeout_s: int) -> s
     return "\n".join(lines) + "\n"
 
 
-def run(shell: Path, tools: CheckTools | None, top: str, clock: str, dut: bytes,
+def run(shell: Path, tools: CheckTools | None, top: str, clock: str, ports: tuple[str, ...], dut: bytes,
         assumptions: tuple[str, ...], disabled: tuple[str, ...], covers: set[str], labels: list[str],
         directory: Path, evidence: str, timeout_s: int) -> ProofRun:
-    """One shell run in ``directory``; with ``tools`` every certificate is checked too."""
+    """One shell run in ``directory``; with ``tools`` every certificate is checked too.
+
+    ``ports`` are the DUT's inputs as the plan gives them (``formal.clock`` and
+    ``formal.inputs``): any other free input of a model is a value that the
+    two-valued model chose for an X.
+    """
     directory.mkdir(parents=True)
     (directory / "dut.sv").write_bytes(dut)
     (directory / "prove.tcl").write_text(script(top, clock, disabled, timeout_s), encoding="utf-8")
@@ -132,7 +150,7 @@ def run(shell: Path, tools: CheckTools | None, top: str, clock: str, dut: bytes,
             f"上流シェルの出力先に通常のファイルでないもの（{', '.join(unsafe)}）がありました。"
             "消して、この実行の結果を使いません")
         return result
-    result.problem = _read(result, top, dut, assumptions, disabled, covers, labels)
+    result.problem = _read(result, top, {f"{top}.{p}" for p in ports}, dut, assumptions, disabled, covers, labels)
     if result.problem is None and tools is not None:
         result.problem = _check_all(result, tools, timeout_s)
     return result
@@ -142,8 +160,8 @@ def _problem(reason: str, message: str) -> Problem:
     return Problem("ERROR", reason, EXIT_FAILURE, message)
 
 
-def _read(result: ProofRun, top: str, dut: bytes, assumptions: tuple[str, ...], disabled: tuple[str, ...],
-          covers: set[str], labels: list[str]) -> Problem | None:
+def _read(result: ProofRun, top: str, ports: set[str], dut: bytes, assumptions: tuple[str, ...],
+          disabled: tuple[str, ...], covers: set[str], labels: list[str]) -> Problem | None:
     execution = result.execution
     assert execution is not None
     directory = result.directory
@@ -184,7 +202,7 @@ def _read(result: ProofRun, top: str, dut: bytes, assumptions: tuple[str, ...], 
     absent = [label for label in labels if label not in found]
     if absent:
         return _problem("PROPERTY_INVENTORY_MISMATCH", f"計画の対象 {', '.join(absent)} が上流シェルの結果にありません")
-    return _read_certificates(result, top, enabled)
+    return _read_certificates(result, top, enabled, ports)
 
 
 def _marked_lists(path: Path) -> dict[str, list[str]] | str:
@@ -243,12 +261,10 @@ def _inside(directory: Path, text: Any) -> Path | None:
     return path if path.is_file() else None
 
 
-def _read_certificates(result: ProofRun, top: str, enabled: list[str]) -> Problem | None:
+def _read_certificates(result: ProofRun, top: str, enabled: list[str], ports: set[str]) -> Problem | None:
     directory = result.directory
     certs, work = directory / "certs", directory / "work"
-    if not certs.is_dir():
-        return None
-    for path in sorted(certs.iterdir()):
+    for path in sorted(certs.iterdir()) if certs.is_dir() else []:
         if not path.name.endswith(".cert.json"):
             continue
         where = f"certs/{path.name}"
@@ -286,16 +302,27 @@ def _read_certificates(result: ProofRun, top: str, enabled: list[str]) -> Proble
                             f"work/{model_name} の制約 {sorted(model.constraints)} が有効な仮定 {enabled} と違います")
         verdict = summary.get("verdict")
         expected = {"unreachable": "safe", "covered": "unsafe"}.get(prop.status)
-        if verdict != expected:
+        if expected is None or verdict != expected:
             return _problem("PROOF_REPORT_INVALID",
                             f"{where} の verdict {verdict!r} が cover {label} の状態 {prop.status} と合いません")
         prop.summary = where
+        prop.model = model_name
+        prop.free_inputs = sorted(name for name, _ in model.inputs if name not in ports)
+        prop.uninitialized = sorted(model.uninitialized)
         prop.engine = prop.engine or (summary.get("engine") if type(summary.get("engine")) is str else None)
         prop.evidence_kind = summary.get("evidence") if type(summary.get("evidence")) is str else None
         if summary.get("file") is None:
             prop.check = NONE
             prop.detail = str(summary.get("note") or "証明書がありません")
             continue
+        # The shell names every file after the model; anything else could be another cover's certificate.
+        names = {"bit_level_model": model_name + ".model.aig",
+                 "file": model_name + {"safe": ".cert.aig", "unsafe": ".trace"}[verdict]}
+        wrong = [f"{key} {summary.get(key)!r}（{name} のはず）" for key, name in names.items()
+                 if summary.get(key) != name]
+        if wrong:
+            return _problem("CERTIFICATE_MODEL_MISMATCH",
+                            f"{where} の {', '.join(wrong)} がモデル {model_name} のファイルではありません")
         aig = _inside(certs, summary.get("bit_level_model"))
         cert = _inside(certs, summary.get("file"))
         if aig is None or cert is None:
@@ -326,7 +353,8 @@ def _check_all(result: ProofRun, tools: CheckTools, timeout_s: int) -> Problem |
         if prop.check is not None or not prop.files:
             continue
         cert, aig = directory / prop.files[0], directory / prop.files[1]
-        stem = cert.name.split(".", 1)[0]
+        assert prop.model is not None
+        stem = prop.model.split(".", 1)[0]  # One model per summary, so one directory per cover.
         work = directory / "check" / stem
         prop.check_dir = f"check/{stem}/"
         if prop.status == "unreachable":

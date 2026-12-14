@@ -212,7 +212,8 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 | `kirimasim_unr/unreachable.py` | U1 の答えと証明の組み合わせ、必須の動作と既達の点の検査、適用範囲、候補にしない理由、`review-candidates.json` の候補 |
 | `kirimasim_unr/plan.py` | `formal.assumption_roles`、`formal.required`、`formal.parameter_overrides`、`proof` |
 | `kirimasim_unr/keys.py` | `proof_key`（証明の実行の証拠 `evidence/<proof_key>/`） |
-| `tests/fakes/fake_shell.py`、`tests/fakes/fake_checker.py` | 偽の上流シェルと偽の検査器。証明書に `label=<cover>` を書き、検査器が cover ごとに答えを変えられる |
+| `tests/fakes/fake_shell.py`、`tests/fakes/fake_checker.py` | 偽の上流シェルと偽の検査器。証明書に `label=<cover>` を書き、検査器が cover ごとに答えを変えられる。偽のシェルのモデルは実際の L0 と同じ入力・状態・初期値を持つ |
+| `tests/fixtures/u2b/` | 2値の証明が4値の動作を取りこぼす3つの DUT（X のリテラル、未接続の信号、初期値のない状態）と、そのテストベンチ（P14） |
 | `tests/test_u2b.py`、`tests/test_example_proof.py` | P 試験（偽のツール）と、L0・L1 の実ツール試験（`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したとき） |
 | `tools/build-proof-tools.sh` | 検査器の固定版（AIGER、Certifaiger、Kissat）を GitHub から取得し、コミットを確かめてビルドする。macOS の回避策を含む |
 | `docs/example/plan-proof.json`、`docs/example-l1/plan-*-proof.json`、`plan-guarded-unit-overconstrained.json`、`guarded_unit_overconstrained.sv` | 例題の証明用の計画と、教材の強すぎる仮定の負例 |
@@ -231,7 +232,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 | `DISAGREEMENT` | `PROOF_AGAINST_WITNESS`、`PROOF_AGAINST_SIMULATION` | 3 | 検証器の到達例、またはシミュレーションの既達と、シェルの到達不能が食い違う（P06、P09） |
 | `ERROR` | `CERTIFICATE_INVALID` ほか上の実行ごとの問題 | 3 | 検査器が証明書を認めない、モデルが対象と合わないなど（P05、P10） |
 
-`UNREACHABLE` の点は、候補になるかを `candidate` に、ならない理由を `withheld` に記録します（`RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、`PARAMETERS_UNCONFIRMED`、`REQUIRED_BEHAVIOUR`）。
+`UNREACHABLE` の点は、候補になるかを `candidate` に、ならない理由を `withheld` に記録します（`RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、`PARAMETERS_UNCONFIRMED`、`REQUIRED_BEHAVIOUR`、`FOUR_STATE_GAP`、`UNINITIALIZED_STATE`）。
 
 ### 仕様に書かれていない点で実装が決めたこと
 
@@ -240,22 +241,26 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 3. シェルの時間制限は `prove -all -time_limit T -total_time_limit T`（T は `proof.timeout_s`）で、UNR は 2T+5 秒で外から止める。検査器の1回の呼び出しの制限も T。
 4. DUT は証拠のディレクトリに `dut.sv` として写し、シェルはそこで動かす。実行の後にハッシュを比べる。Tcl に計画の文字列を入れるのは、識別子として検査した `formal.top`、`formal.clock`、仮定のラベルだけ。
 5. Tcl の `puts` で `UNR-PROPERTIES`、`UNR-ASSUMPTIONS`、`UNR-ENABLED` を標準出力に出させ、仮定の一覧と有効な仮定を計画と比べる。`informal.shell/1` の報告は仮定を含まないため。
-6. 証明書の要約は `model` がこの実行の `work/prop_N.btor2` を指し、要約の名前がそれと対応し、`file` と `bit_level_model` が `certs/` の中の通常の名前でなければならない。Btor2 の `bad` は1つで `<top>.<ラベル>`、`constraint` の名前は有効な仮定と一致。AIGER の見出しの入力・ラッチ・bad・制約の数を Btor2 の入力のビット数・状態のビット数・bad の数・制約の数と比べ、出力は0。
+6. 証明書の要約は `model` がこの実行の `work/prop_N.btor2` を指し、要約の名前がそれと対応し、`file` と `bit_level_model` がそのモデルの名前から決まるファイル（`prop_N.btor2.cert.aig` か `.trace`、`prop_N.btor2.model.aig`）でなければならない（独立レビューの指摘1。別の cover の証明書を借りられた）。要約のない cover、`certs/` がない実行、決着していない cover の要約も異常終了せずに扱う。Btor2 の `bad` は1つで `<top>.<ラベル>`、`constraint` の名前は有効な仮定と一致。AIGER の見出しの入力・ラッチ・bad・制約の数を Btor2 の入力のビット数・状態のビット数・bad の数・制約の数と比べ、出力は0。
 7. 1つでも検査器が認めない証明書があれば、その実行のすべての点を `ERROR`（`CERTIFICATE_INVALID`）にする。到達の証明書（トレース）も対象。
 8. U1 が `ERROR`、`MAPPING_ERROR`、`INCONSISTENT`、`DISAGREEMENT` にした点は、証明があっても判定を変えない。U1 が `REACHABLE` で証明の実行が失敗したら、判定はそのままで `notices` に残し、終了値を上げる。どちらも未決着なら証明の答えを出し、U1 の答えを `search` に残す（検証器の到達例がある点は U1 の答えのまま）。
-9. 必須の動作の検査は、仮定が1つでもあるときに行う（`reset` だけでも）。仮定がないときに必須の cover が到達不能なら所見（`findings` の `kind=required`）に残し、その cover が対象なら候補にしない（P07）。
+9. 必須の動作の検査は、仮定が1つでもあるときに行う（`reset` だけでも）。仮定があれば `formal.required` は役割によらず1つ以上が必要（独立レビューの指摘2。`reset` と書いた `!en` の仮定で、すべての未達が候補になった）。シミュレーションで既達の cover も、対象外を含めて、仮定の下で到達を確かめる（`analysis.proof.hits`）。仮定がないときに必須の cover が到達不能なら所見（`findings` の `kind=required`）に残し、その cover が対象なら候補にしない（P07）。
+9a. 既達の cover をシェルが到達不能と答えたら、対象なら `DISAGREEMENT`、対象外なら所見（`kind=disagreement`）と、同じ実行の全点への通知（終了値3）にする（指摘3）。候補を止めるのは、判定だけでなく、終了値2・3の通知があるときも（指摘4）。
 10. `environment` の仮定を外した2回目の実行は、証明書を検査せず、点ごとの状態だけを `without_environment` に残す。仮定を1つずつ外す実行はしない。
-11. `formal.parameter_overrides` は `{}` だけを受理する。DUT の文字列に `parameter` の語があり（`localparam` は含まない、コメントでも当たる）、申告がなければ候補にしない。
+11. `formal.parameter_overrides` は `{}` だけを受理する。DUT の文字列に `parameter` の語か `#(` があり（`localparam` は含まない、コメントでも当たる）、申告がなければ候補にしない（`#(` は指摘5。`module m #(int W = 1)` はキーワードがない）。
 12. 候補は、証明の実行の Tcl、標準出力、報告、要約、証明書、ビットレベルのモデル、Btor2、検査の記録の相対パスと SHA-256 を持つ。`manifest.json` のハッシュは候補に書けない（`manifest.json` が候補のハッシュを持つため）ので、人が写す。
 13. 証拠の配置は `evidence/<proof_key>/` に `dut.sv`、`prove.tcl`、`stdout.txt`、`stderr.txt`、`probe.json`、`work/`、`certs/`、`check/prop_N/`（各手順の出力と `check.json`）、`proof.json`。
+14. 4値と2値の差（PR-02）は点のモデルで見る。DUT のポートでない自由な入力（`informal_x_N` の X・Z リテラル、`<名前>_undriven` の未接続の信号）があるか、他の点の再生が `FOUR_STATE_DIFFERENCE`・`WITNESS_NEEDS_INITIAL_STATE` なら `FOUR_STATE_GAP`。`init` のない状態があって `reset` の役割の仮定がなければ `UNINITIALIZED_STATE`。`init` のない状態は候補の `uninitialized_states` にも並べる（L1 はリセットで与えるので全状態が並ぶ）。どちらも判定は変えず、候補を止めるだけ。
 
 ### 試験結果
 
-`./check.sh` が Python 3.14.7（ツールなし）と 3.12.14（`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` を指定）の両方で通りました。単体試験は198件で、ツールを指定しないときは実ツールの25件（U1 までの19件と U2b の6件）が skip になります。`PROOF_TOOLS` は U2a で作業用のディレクトリに作った固定版の検査器です（リポジトリには入れていません）。その後、[tools/build-proof-tools.sh](tools/build-proof-tools.sh) で新しく作った検査器でも `test_example_proof.py` の6件が通りました。
+`./check.sh` が Python 3.14.7（ツールなし）と 3.12.14（`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` を指定）の両方で通りました。単体試験は212件で、ツールを指定しないときは実ツールの26件（U1 までの19件と U2b の7件）が skip になります。`PROOF_TOOLS` は U2a で作業用のディレクトリに作った固定版の検査器です（リポジトリには入れていません）。その後、[tools/build-proof-tools.sh](tools/build-proof-tools.sh) で新しく作った検査器でも `test_example_proof.py` の6件が通りました。
 
 | ID | 結果 |
 |---|---|
 | P01、P05、P09、P10、P13 | 偽のツールで合格。証明書のない到達不能、充足可能な条件・Certifaiger の拒否・トレースの不一致・検査の時間切れ、到達例との食い違い、別のモデルの証明書（別の cover、DUT にない bad、別の制約、数の合わないモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違い）、基準再実行なし、パラメーターの申告なし |
+| 独立レビュー | 2026年12月14日、実装を見ていないエージェントに、誤った `UNREACHABLE` と候補に至る経路を探させた。誤った候補に至る5つの経路と、読んで見つけた1つ、異常終了3つの指摘をすべて直し、`test_u2b.py` の `Soundness`・`SoundnessBothCheckers`・`FourStateGap` の13件にした。13件とも修正前のコードで落ちることを確かめた |
+| P14 | 実ツールで合格。`tests/fixtures/u2b` の3つの DUT で、シェルは `c_flag` を到達不能と証明し（`+drive` の kirimasim は到達する）、UNR は `UNREACHABLE` で候補0、`FOUR_STATE_GAP` か `UNINITIALIZED_STATE` |
 | P02、P03 | 実ツールで合格。L0 の `state_11` が `UNREACHABLE`、候補1、`PENDING`、入力は不変。宣言初期値を外すと、シェルが `cp_11` を到達と答え、`model_key` が変わり、候補0 |
 | P06、P07、P08、P11 | 偽のツールで合格。既達の点の到達不能は `DISAGREEMENT`、仮定なしで必須の cover が到達不能なら所見と `REQUIRED_BEHAVIOUR`、`en=0` の仮定で必須の `cp_10` が到達不能なら `OVERCONSTRAINED`（2回目の実行で `cp_10` は到達）、経路 A だけの候補に `checked_scope` |
 | L04 | 実ツールで合格。`command_unit` の `default` の2項目（`reset` の範囲）、`guarded_unit` の `gu-guard`、機能モードの `gu-guard` と `gu-test`（`environment` の範囲。`gu-test` は契約を外すと到達）が `UNREACHABLE`。教材が人手で与えた補助不変条件 `held<LIMIT` は要らなかった（IC3 が見つけた） |
@@ -265,7 +270,7 @@ U1a（フォーク）、U1b（独自版を加えた両方式の比較）、U1c�
 
 - 経路 B（独自版の帰納的検査、要求 N2）と、人が RTL の名前で書く補助不変条件（P12）。独自版は1ビットだけなので、L1 には多ビット対応も要る。
 - 不変条件を RTL の名前に戻した表示（U2a の3節）は候補に入れていない。モデルに記号表がなく、ビット展開の順序を信頼するため。フォークの要求 F7 が入れば加える。
-- 4値の再生と2値の証明の差（PR-02 の「フォーマルの2値モデルが対象の4値動作を取りこぼす場合」）は機械的に検査していない。到達不能の点は再生する到達例がないので、X の伝搬でだけ通る経路はレビューで判断する。
+- 4値の再生と2値の証明の差（PR-02）は、モデルの自由な入力、初期値のない状態、他の点の再生の3つでだけ機械的に見ている。`reset` の仮定があるときに、リセットされないレジスタを通る X の伝搬（L1 は全状態が `init` なし）は、候補の `uninitialized_states` を見てレビューで判断する。
 - `without_environment` は仮定をまとめて外した1回の結果で、証明書を検査していない。どの仮定に頼るかを1つずつ示すなら、仮定ごとの実行を足す。
 - パラメーターは上書きなし（`{}`）の申告だけ。本体の K2（`kirimasim inspect`）が入れば照合に切り替える。
 - 候補の `exclude_draft` の書式と、回帰の除外の行から UNR の証拠を指す方法は、回帰側の G1・G2 と合わせて U5 で決める。

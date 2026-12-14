@@ -121,13 +121,14 @@ def _outcome(verdict: str, reason: str, exit_code: int, message: str | None = No
     return out
 
 
-def _covers_in_instance(prep: Prepared) -> set[str]:
-    """Labels of every cover directly in the DUT instance, selected or not."""
+def _covers_in_instance(prep: Prepared, hit: bool = False) -> set[str]:
+    """Labels of every cover directly in the DUT instance, selected or not; with ``hit`` only those with successes."""
     prefix = prep.plan.instance + "."
     labels = set()
     for d in prep.coverage.directives:
         if d.name.startswith(prefix) and "." not in d.name[len(prefix):]:
-            labels.add(d.name[len(prefix):])
+            if not hit or d.counts.get("successes", 0) > 0:
+                labels.add(d.name[len(prefix):])
     return labels
 
 
@@ -218,9 +219,11 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     review: list[dict[str, Any]] = []
     if targets and plan.proof is not None:
         assert shell is not None and check_tools is not None
-        _prove(prep, out, shell, check_tools, tools["proof"], targets, covers, outcomes, analysis)
+        main = _prove(prep, out, shell, check_tools, tools["proof"], targets, covers, outcomes, analysis)
         required_ids = {p.target.id for p in prep.points if p.target.label in plan.required}
-        unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids)
+        unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids, main,
+                             {p.target.id: p.target.label for p in prep.points},
+                             "reset" in plan.assumption_roles.values())
         review = unreachable.candidates(outcomes, rows, out.path,
                                         unreachable.scope(plan.assumptions, plan.assumption_roles),
                                         plan.parameter_overrides)
@@ -256,16 +259,19 @@ def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTool
 
 def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certificates.CheckTools,
            tool_hashes: dict[str, Any], targets: list[PointResult], covers: set[str],
-           outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any]) -> None:
+           outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any]) -> proof.ProofRun:
     """Run the proof (and the run without the environment assumptions) and fold it into ``outcomes``."""
     plan = prep.plan
     assert plan.proof is not None
     labels = [p.target.label for p in targets]
+    ports = (plan.clock, *(i.name for i in plan.inputs))
+    hits = _covers_in_instance(prep, hit=True)
 
     def run(disabled: tuple[str, ...], tools: certificates.CheckTools | None) -> proof.ProofRun:
         key = proof_key(plan, [prep.dut.sha256], tool_hashes, disabled)
-        return proof.run(shell, tools, plan.formal_top, plan.clock, prep.dut.data, plan.assumptions, disabled,
-                         covers, labels, out.path / "evidence" / key, f"evidence/{key}/", plan.proof.timeout_s)
+        return proof.run(shell, tools, plan.formal_top, plan.clock, ports, prep.dut.data, plan.assumptions,
+                         disabled, covers, labels, out.path / "evidence" / key, f"evidence/{key}/",
+                         plan.proof.timeout_s)
 
     main = run((), check_tools)
     environment = plan.environment()
@@ -274,7 +280,8 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
         outcomes[point.target.id] = unreachable.combine(outcomes[point.target.id], main, relaxed,
                                                         point.target.label)
     states = unreachable.required_state(main, plan.required)
-    unreachable.apply_required(outcomes, states, plan.assumptions)
+    confirmed = unreachable.required_state(main, tuple(sorted(hits))) if plan.assumptions else {}
+    unreachable.apply_required(outcomes, {**confirmed, **states}, plan.assumptions, hits)
     if not plan.assumptions:
         for label, state in states.items():
             if state == "UNREACHABLE":
@@ -282,13 +289,14 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
                     "kind": "required", "id": label, "status": state,
                     "message": "必須の動作に、仮定なしで到達できないと上流シェルが答えました。"
                                "RTL の不具合の候補です（仕様 PR-02）。対象の点の除外には使いません"})
-    unreachable.apply_hits(outcomes, prep.points, main)
+    analysis["findings"].extend(unreachable.apply_hits(outcomes, prep.points, hits, main))
     record: dict[str, Any] = {
         "route": unreachable.ROUTE,
         "engines": list(proof.ENGINES),
         "timeout_s": plan.proof.timeout_s,
         "run": main.summary(),
         "required": states,
+        "hits": confirmed,
         "scope": unreachable.scope(plan.assumptions, plan.assumption_roles),
         "checked_scope": unreachable.CHECKED_SCOPE,
     }
@@ -298,6 +306,7 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
     for item in (main, relaxed):
         if item is not None:
             _write_json(item.directory / "proof.json", item.summary())
+    return main
 
 
 def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,
@@ -498,6 +507,9 @@ def summary_lines(report: dict[str, Any]) -> list[str]:
     for finding in report.get("analysis", {}).get("findings", []):
         if finding.get("kind") == "required":
             lines.append(f"  所見: 必須の動作 {finding['id']} は {finding['status']}。{finding['message']}")
+            continue
+        if finding.get("kind") == "disagreement":
+            lines.append(f"  所見: {finding['id']} は DISAGREEMENT（{finding['reason']}）。{finding['message']}")
             continue
         where = finding.get("vcd", "report.json の trace")
         lines.append(f"  所見: {finding['backend']} の assert {finding['id']} がサンプル "

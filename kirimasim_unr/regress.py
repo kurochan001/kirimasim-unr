@@ -13,6 +13,7 @@ candidates or the exclusions goes in (acceptance test R02).
 
 The form was read from kirimasim-regress pull request 2 (d9702782):
 ``src/kirimasim_regress/run/formal.py`` and ``plan/formal_rules.py``.
+The pull request was merged into main as 0ff3547 with the same tree.
 """
 
 from __future__ import annotations

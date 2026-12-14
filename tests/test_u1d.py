@@ -2,8 +2,8 @@
 
 The checkers and kirimasim are the fakes of tests/fakes. With ``REGRESS``
 set to a checkout of kirimasim-regress that has M8 (pull request 2,
-d9702782 or later), its own reader judges the manifest as a runner's
-regression would.
+d9702782, merged into main as 0ff3547), its own reader judges the
+manifest as a runner's regression would.
 """
 
 from __future__ import annotations

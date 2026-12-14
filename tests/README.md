@@ -188,9 +188,9 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | `R01Statuses`（5件） | フォーク単独の深さ3で `state_10` が `reached`（深さ、エンジン、秒数、`out/` からの相対の再生の波形）、`state_11` が `unknown`。両方式では `state_11` が深さ3の `unreached`（エンジン `native`）。フォークに到達例がなければ独自版の再生の波形。時間切れは `timeout`、`DISAGREEMENT` は `error`、既達の点は `unknown`。道具の一覧。指定しなければ書かない |
 | `R01Refused`（3件） | `--regress-out` がない、出力先がその下にない、ID が回帰のチェックの名前にならない（101文字）なら、終了2で何も書かず、検証器も起動しない |
 | `R02SameAsReport` | 証明で `UNREACHABLE` になり候補が出た実行でも、チェックの名前と順序は `report.json` と同じで、`state_11` は探索の答え（`unreached`）。証明・候補・除外の語を書かない |
-| `R01RegressReader` | `REGRESS` に M8 のある kirimasim-regress（[PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2) の d9702782）のチェックアウトを指定したときだけ。回帰の試行の `out/` の下に出力し、回帰の `run/formal.py` で読み、`reached` と `min_depth` 3 の `unreached` の規則が合格、`min_depth` 4 なら不合格、`min_depth` のない `unreached` の規則は回帰の計画が拒む |
+| `R01RegressReader` | `REGRESS` に M8 のある kirimasim-regress（main の 0ff3547 以降。[PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2) の d9702782 と同じツリー）のチェックアウトを指定したときだけ。回帰の試行の `out/` の下に出力し、回帰の `run/formal.py` で読み、`reached` と `min_depth` 3 の `unreached` の規則が合格、`min_depth` 4 なら不合格、`min_depth` のない `unreached` の規則は回帰の計画が拒む |
 
-2026年12月14日に、PR #2 の d9702782 の `run/formal.py` で合格しました。実ツールでは `test_example_formal.py` の B02 が `--regress-out` を付けて `formal.json` の状態とトレースを確かめます。
+2026年12月14日に、PR #2 の d9702782 の `run/formal.py` で合格しました。同じ日にマージされた後の `main`（1ecc11f）でも、10件すべてが通りました。実ツールでは `test_example_formal.py` の B02 が `--regress-out` を付けて `formal.json` の状態とトレースを確かめます。
 
 ```bash
 REGRESS=/path/to/kirimasim-regress ./check.sh

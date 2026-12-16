@@ -11,6 +11,22 @@ python3 -m unittest discover -s tests -v   # 単体試験
 
 各試験は一時ディレクトリに例題（`docs/example`）と[固定入力](fixtures/README.md)を複製して実行します。実行の前後で入力ファイルの SHA-256 が変わらないことも毎回検査します。リポジトリの `runs/` には書き込みません（`check.sh` の出力を除く）。
 
+## 独自版の開発版と共通試験の回路
+
+既存の `KIRIMASIM`、`FORK`、`NATIVE`、`PROOF_TOOLS` に加えて、対応する機能を持つ実行ファイルと手元の [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) を指定します。パスは絶対パスで指定します。共通試験の固定版の独自版には、これらの機能が揃っていません。未指定の機能の実機試験はスキップします。
+
+```bash
+export NATIVE_VECTORS="$NATIVE"    # 多ビットの signals と trace
+export NATIVE_DETAILS="$NATIVE"    # --details、1問と全体の時間予算
+export NATIVE_INDUCTION="$NATIVE"  # --induct、--invariant
+export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
+./check.sh
+```
+
+- `test_native_vectors.py`、`test_example_l1.py` は多ビットの宣言、入力と状態の区別、再生を照合します。`test_native_budget.py`、`test_example_formal.py` は途中まで検査した範囲、打ち切り前の到達例、矛盾する報告を調べます。
+- `test_induction.py`、`test_example_proof.py` は検査済みの証明書に1ビットの帰納的検査を加えます。P12 の回路では帰納ステップの反例が出ますが、補助不変条件自体を証明できると候補になります。
+- `test_formal_machines.py` は指定先の `machines.py` を読み込んで実行します。共通試験の 43058a8 で確認しました。遷移表から幅優先探索で求めた最短時点と、2通りの RTL（1ビットのレジスター2本と2ビットのレジスター1本）に対する両検証器の再生時点を照合します。遷移先の1ビットを変え、違反する遷移と通れない遷移を区別します。未達の状態では独立に検査した証明書と、`$past` の内部状態を波形で確認できないため候補を保留する処理も検査します。
+
 ## 受け入れ試験との対応
 
 [受け入れ試験](../docs/acceptance.ja.md)の S01〜S15 は `test_u0_acceptance.py` にあります。試験名の先頭が ID です。

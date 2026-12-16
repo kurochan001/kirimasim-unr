@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from typing import Any, Iterable
 
 from .errors import InputError
@@ -37,6 +38,27 @@ def _reject_constant(name: str) -> Any:
     raise _Constant(name)
 
 
+def _finite(number: str) -> float:
+    value = float(number)
+    if not math.isfinite(value):
+        raise _Constant(number)
+    return value
+
+
+def _check_utf8(value: Any) -> None:
+    """Escaped lone UTF-16 surrogates decode in Python but cannot be published as UTF-8."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            item.encode("utf-8")
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
 def load_json(data: bytes, source: str) -> Any:
     """Parse UTF-8 JSON, rejecting duplicate keys, NaN and Infinity."""
     try:
@@ -46,7 +68,10 @@ def load_json(data: bytes, source: str) -> Any:
     if not text.strip():
         raise InputError(source, None, "空のファイルです")
     try:
-        return json.loads(text, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+        doc = json.loads(text, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant, parse_float=_finite)
+        if "\\ud" in text or "\\uD" in text:
+            _check_utf8(doc)
+        return doc
     except _DuplicateKey as error:
         raise InputError(source, None, f"JSON のキー {error.key!r} が重複しています") from None
     except _Constant as error:
@@ -55,6 +80,10 @@ def load_json(data: bytes, source: str) -> Any:
         raise InputError(
             source, None, f"JSON として読めません（{error.lineno} 行 {error.colno} 列: {error.msg}）"
         ) from None
+    except UnicodeEncodeError:
+        raise InputError(source, None, "JSON に対になっていないサロゲートがあります") from None
+    except ValueError:
+        raise InputError(source, None, "JSON の整数の桁数が処理系の上限を超えています") from None
     except RecursionError:
         raise InputError(source, None, "JSON の入れ子が深すぎます") from None
 

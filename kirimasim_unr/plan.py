@@ -318,6 +318,8 @@ def source_names(value: Any, display: str, field: str) -> tuple[str, ...]:
 
 def _plan_file(value: Any, display: str, field: str, base: Path) -> PlanFile:
     text = require_text(value, display, field)
+    if "\0" in text:
+        raise InputError(display, field, "ファイル名に NUL があります")
     path = Path(os.path.abspath(base / text))
     if not path.exists():
         raise InputError(display, field, f"{text} がありません")

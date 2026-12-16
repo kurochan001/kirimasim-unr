@@ -199,6 +199,8 @@ def check_result(plan: Plan, result: InputFile, coverage: InputFile) -> Simulati
     for i, arg in enumerate(args):
         if type(arg) is not str:
             raise InputError(src, f"args[{i}]", "文字列ではありません")
+        if "\0" in arg:
+            raise InputError(src, f"args[{i}]", "実行引数に NUL があります")
     options, recorded, sources, plusargs, scopes = _parse_args(args, src)
     expected_seed = int(options.get("seed", "0"))
     if seed != expected_seed:
@@ -282,7 +284,7 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
         if name not in PATH_OPTIONS:
             recorded.append(arg)
     seed = options.get("seed")
-    if seed is not None and (not DECIMAL.fullmatch(seed) or int(seed) > U64):
+    if seed is not None and (len(seed) > 20 or not DECIMAL.fullmatch(seed) or int(seed) > U64):
         raise InputError(src, "args", f"--seed={seed} は 2^64 未満の10進の整数ではありません")
     if options.get("state", "4") != "4":
         raise InputError(src, "args", f"--state={options['state']} の実行は U0 の対象外です（4値だけ）")

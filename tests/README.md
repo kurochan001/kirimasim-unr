@@ -27,6 +27,17 @@ export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
 - `test_induction.py`、`test_example_proof.py` は検査済みの証明書に1ビットの帰納的検査を加えます。P12 の回路では帰納ステップの反例が出ますが、補助不変条件自体を証明できると候補になります。同じ回路を手書きの式と証明書から自動で作った式の両方で調べます。
 - `test_formal_machines.py` は指定先の `machines.py` を読み込んで実行します。共通試験の 43058a8 で確認しました。遷移表から幅優先探索で求めた最短時点と、2通りの RTL（1ビットのレジスター2本と2ビットのレジスター1本）に対する両検証器の再生時点を照合します。遷移先の1ビットを変え、違反する遷移と通れない遷移を区別します。未達の状態では独立に検査した証明書と、`$past` の内部状態を波形で確認できないため候補を保留する処理も検査します。
 
+### 遷移表の組を再検査する
+
+[`sweep_machines.py`](sweep_machines.py) は1つの遷移表から2通りの RTL を作り、深さ5で両検証器の最短到達時点、元の DUT での再生、独自版の検査済みサンプル数、未達の証明書を検査します。1ビット2本の版では証明書から不変条件の候補を取り込んで帰納的にも検査します。上の変数を設定し、`NATIVE_VECTORS` と `NATIVE_INDUCTION` はどちらも `--details` に対応したものを使います。
+
+```bash
+python3 tests/sweep_machines.py --pairs 2
+python3 tests/sweep_machines.py --table 0x0fa5
+```
+
+`--pairs N` は Python の `random.Random(20261217).sample(range(65536), 4096)` の先頭 N 組を順に検査します。最大の4096組には時間がかかります。各組で両方の RTL が検査に合格したら、遷移表の整数値と `cp_q1`〜`cp_q3` の最短サンプルを JSON で1行ずつ出力します。`null` は到達不能を証明した状態です。初回リセット後の `cp_q0` は基準実行で既達です。誤りがあればその表で停止し、表の値と回路名を標準エラーに出力します。
+
 ### 例題 L2
 
 [`test_example_l2.py`](test_example_l2.py) は、信頼できる `FORMAL_TESTS` の [RTL](https://github.com/kurochan001/kirimasim-formal-tests/tree/43058a8/rtl) を一時ディレクトリへ複製し、同じ版の [`oracle.reference`](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a8/oracle.py) を別プロセスで実行します。`KIRIMASIM`、`FORK`、`NATIVE_VECTORS`、`FORMAL_TESTS` を上の手順で指定すると、この試験だけを実行できます。

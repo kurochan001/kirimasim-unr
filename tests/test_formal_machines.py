@@ -58,13 +58,16 @@ class Oracle(unittest.TestCase):
 
 @unittest.skipUnless(READY, "未実施: FORMAL_TESTS、FORK、KIRIMASIM、NATIVE_VECTORS、PROOF_TOOLS を指定")
 class CommonMachines(SharedRTL):
-    def exercise(self, table: int, flip: int | None, top: str, name: str, induct: str = ""):
+    def exercise(self, table: int, flip: int | None, top: str, name: str, induct: str = "", *,
+                 details: bool = False) -> list[dict]:
         api = runpy.run_path(str(GENERATOR))
         machine = api["Machine"](table, flip)
         goals = api["GOALS"]
         self.extra_env = {"NATIVE": os.environ["NATIVE_INDUCTION" if induct else "NATIVE_VECTORS"]}
         plan = self.measure(top, api["source"](top, machine), {"rst_n": 1, "sel": 1}, goals, 5, release=True)
         plan["formal"]["required"] = ["cp_q0"]
+        if details:
+            plan["formal"]["native_budget"] = {}
         plan["proof"] = {"routes": ["certificate"], "timeout_s": 30}
         first, violation = shortest(table, flip)
         if induct:
@@ -81,6 +84,9 @@ class CommonMachines(SharedRTL):
         self.assertEqual([r["id"] for r in rows], list(goals))
         self.assertEqual((rows[0]["scan"], rows[0]["reason"]), ("HIT", "ALREADY_HIT"))
         for q, row in enumerate(rows[1:], 1):
+            if details:
+                checked = first[q] + 1 if q in first else plan["formal"]["depth"]
+                self.assertEqual(row["backends"]["native"]["checked_samples"], checked)
             if q in first:
                 self.assertEqual(row["verdict"], "REACHABLE")
                 for tool in ("informal", "native"):
@@ -97,6 +103,7 @@ class CommonMachines(SharedRTL):
         found = sorted((f["backend"], f["id"], f["sample"]) for f in docs["report"]["analysis"]["findings"])
         expected = [] if violation is None else [(b, "ap_next", violation) for b in ("informal", "native")]
         self.assertEqual(found, expected)
+        return rows[1:]
 
     def test_machines(self):
         for top in ("split_fsm", "packed_fsm"):

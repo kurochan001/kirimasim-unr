@@ -148,7 +148,7 @@ python3 -m kirimasim_unr analyze docs/example-u3/plan-toggle.json --rerun-baseli
 
 C02 の回路（[tests/fixtures/u4a/c02](../../tests/fixtures/u4a/c02)）では、本体は同じ時刻で戻るパルス（ブロッキング代入の1と0）を数えず、2ビットの `q` が同じ立ち上がりで逆向きに変わる回数と、初期値のない `r` の X からの変化（数えない）を測ります。対応表の回数はどちらの実行でも本体と一致し、パルスと `assign` のネットは `UNSUPPORTED`、X から1になる到達例は `WITNESS_NEEDS_INITIAL_STATE` です。
 
-## まだないもの
+## 対応範囲と今後の課題
 
 - [生成器の試作](../../tools/targets/README.md)では `targets.json` と同じ13点を作れます。本体への組み込み方と、対応範囲外の構文への拡張は未決定です。
 - DUT の下の階層の点。対応表は DUT 直下の点だけを受け付けます。`case` の項目と `default`、同じ行の複数の文、入れ子の `if`（C01）は、[C01 の回路](../../tests/fixtures/u3a/c01)で確かめました。`?:` の向きは `UNSUPPORTED` です。監視はモジュールの末尾に書くので、generate の構文、関数、名前を宣言するブロックの中の文と信号も `UNSUPPORTED` です（同じ名前の別の信号を読むおそれがあるため。U4a の独立レビュー）。

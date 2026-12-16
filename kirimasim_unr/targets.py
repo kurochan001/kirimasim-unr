@@ -68,6 +68,7 @@ from pathlib import Path
 from typing import Any
 
 from . import procs, rtl
+from .coverage import read_measurement
 from .errors import InputError
 from .jsonutil import JsonError, load_json_strict, sha256_hex
 from .plan import TABLE_KINDS, TOGGLE_ARM
@@ -655,7 +656,7 @@ def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_a
     coverage = None
     try:
         result = load_json_strict((work / "result.json").read_bytes())
-        coverage = load_json_strict((work / "coverage.json").read_bytes())
+        coverage = read_measurement(work / "coverage.json", result, str(work / "coverage.json"))
     except (OSError, JsonError) as error:
         record["problem"] = f"監視を加えた実行の結果ファイルかカバレッジを読めません（{error}）"
         return MonitorRun(work, record, None)

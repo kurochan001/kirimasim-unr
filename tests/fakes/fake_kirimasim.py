@@ -58,6 +58,7 @@ SCENARIO = {
     "no_wave": False,
     "sleep": 0,
     "baseline_successes_delta": 0,  # baseline: added to the first directive's successes
+    "wrong_digest": False,   # result claims a different coverage file
     "baseline_flip": [],     # baseline with --wave: [{"sample": t, "signal": "hi", "value": "1"}]
     "baseline_wave_text": None,  # baseline with --wave: write this text instead of the waveform
     "inspect_exit": 0,       # inspect: a non-zero exit, as a kirimasim without the subcommand
@@ -207,6 +208,10 @@ def result_document(argv: list[str], options: dict, stage: str, exit_code: int, 
     document["diagnostics"] = diagnostics
     if first_error:
         document["first_error"] = first_error
+    if files["coverage"]:
+        files["coverage_sha256"] = [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in files["coverage"]]
+        if scenario()["wrong_digest"]:
+            files["coverage_sha256"] = ["0" * 64]
     document["files"] = files
     document["timing"] = {"wall_s": 0, "cpu_s": 0}
     return document

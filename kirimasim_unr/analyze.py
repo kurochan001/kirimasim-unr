@@ -726,7 +726,7 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
         # Another run of the same design for the table's counts (spec section 7, U3a: several runs).
         result_input = read_input("code-target-result", "結果ファイル", result_file)
         coverage_input = read_input("code-target-coverage", "カバレッジ", coverage_file)
-        run = check_result(replace(plan, result=result_file, coverage=coverage_file), result_input)
+        run = check_result(replace(plan, result=result_file, coverage=coverage_file), result_input, coverage_input)
         measured = check_coverage(coverage_input)
         display = f"カバレッジ {coverage_file.text}"
         check_code_selection(run, measured, display)

@@ -75,7 +75,7 @@ def prepare(plan_text: str) -> Prepared:
     coverage_file = read_input("coverage", "カバレッジ", plan.coverage)
     sources = [read_input("simulation-source", "ソース", s) for s in plan.sources]
     dut = read_input("formal-source", "DUT ソース", plan.formal_source)
-    run = check_result(plan, result)
+    run = check_result(plan, result, coverage_file)
     coverage = check_coverage(coverage_file)
     check_code_selection(run, coverage, f"カバレッジ {coverage_file.text}")
     points, unselected = classify(plan, coverage, run.dut_name)
@@ -123,6 +123,7 @@ def simulation_record(prep: Prepared) -> dict[str, Any]:
         "plusargs": list(run.plusargs),
         "end_reason": run.end_reason,
         "design": prep.coverage.design,
+        "coverage_sha256_verified": run.coverage_sha256_verified,
         "warnings": {"diagnostics": run.diagnostics_warnings, "reports": run.report_warnings},
     }
 

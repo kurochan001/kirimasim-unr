@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import procs
+from .coverage import read_measurement
 from .errors import InputError, UnrError
 from .jsonutil import JsonError, load_json_strict
 
@@ -64,7 +65,7 @@ def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
             raise _fail(f"{BASELINE_TIMEOUT_S} 秒で終わりませんでした")
         try:
             result = load_json_strict((work / "result.json").read_bytes())
-            new = load_json_strict((work / "coverage.json").read_bytes())
+            new = read_measurement(work / "coverage.json", result, str(work / "coverage.json"))
         except (OSError, JsonError) as error:
             raise _fail(f"結果ファイルかカバレッジを読めません（{error}）。stderr を確かめてください") from None
         reports = result.get("reports") if isinstance(result, dict) else None
@@ -74,8 +75,6 @@ def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
             raise _fail("元の実行と違い、正常に完走しませんでした（エラーかアサーション失敗があります）")
         if result.get("seed") != seed:
             raise _fail(f"seed が {result.get('seed')!r} で、元の実行の {seed} と違います")
-        if not isinstance(new, dict):
-            raise _fail("カバレッジがオブジェクトではありません")
         differences = [key for key in COMPARED if new.get(key) != coverage.get(key)]
         # A newer simulator may supply names for an old run. A name table used
         # to select a point, however, must be reproduced before publishing it.

@@ -14,10 +14,12 @@ from typing import Any
 
 from .errors import InputError
 from .jsonutil import (
+    JsonError,
     U32,
     U64,
     join,
     load_json,
+    load_json_strict,
     require_list,
     require_object,
     require_text,
@@ -112,9 +114,41 @@ class SimulationRun:
     code_scopes: tuple[str, ...] = ()  # Every --coverage-scope; empty for the whole design.
     sources: tuple[str, ...] = ()  # The source arguments as recorded, in order.
     dut_name: str = ""  # The formal source relative to the K1 root, when recoverable.
+    coverage_sha256_verified: bool = False
 
 
-def check_result(plan: Plan, result: InputFile) -> SimulationRun:
+def verify_coverage_digest(result: Any, recorded: str, digest: str) -> bool:
+    """kirimasim #280 binds each successful output to the bytes the writer used.
+
+    UNR accepts a single coverage path. An absent array is a legacy run,
+    never a successful digest comparison.
+    """
+    files = result.get("files") if isinstance(result, dict) else None
+    if not isinstance(files, dict) or "coverage_sha256" not in files:
+        return False
+    if files.get("coverage") != [recorded]:
+        raise JsonError("files.coverage が指定した出力先1件と一致しません")
+    hashes = files["coverage_sha256"]
+    if (not isinstance(hashes, list) or len(hashes) != 1 or not isinstance(hashes[0], str)
+            or not re.fullmatch("[0-9a-f]{64}", hashes[0])):
+        raise JsonError("files.coverage_sha256 は小文字の16進数64桁を1件含む配列にしてください")
+    if hashes[0] != digest:
+        raise JsonError("files.coverage_sha256 とカバレッジの SHA-256 が一致しません。"
+                        "別の実行のファイルで上書きされていないか確認してください")
+    return True
+
+
+def read_measurement(path: Path, result: Any, recorded: str) -> dict[str, Any]:
+    """Check and decode the same bytes on a baseline, monitor run or replay."""
+    data = path.read_bytes()
+    verify_coverage_digest(result, recorded, sha256_hex(data))
+    doc = load_json_strict(data)
+    if not isinstance(doc, dict):
+        raise JsonError("カバレッジがオブジェクトではありません")
+    return doc
+
+
+def check_result(plan: Plan, result: InputFile, coverage: InputFile) -> SimulationRun:
     """Check that the run completed normally and matches the plan (IN-02)."""
     src = f"結果ファイル {result.text}"
     doc = load_json(result.data, src)
@@ -178,6 +212,10 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
     if coverage_files != [options["coverage"]]:
         raise InputError(src, "files.coverage",
                          f"--coverage={options['coverage']} の1件だけではありません（{coverage_files!r}）")
+    try:
+        verified = verify_coverage_digest(doc, options["coverage"], coverage.sha256)
+    except JsonError as error:
+        raise InputError(src, "files.coverage_sha256", str(error)) from None
 
     cwd = _simulation_directory(result.path, options["result"], src)
     _same_file(src, "--coverage", options["coverage"], cwd, plan.coverage.path, "simulation.coverage")
@@ -210,6 +248,7 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
         code_scopes=tuple(scopes),
         sources=tuple(sources),
         dut_name=dut_name,
+        coverage_sha256_verified=verified,
     )
 
 

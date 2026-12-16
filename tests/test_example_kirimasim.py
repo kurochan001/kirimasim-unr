@@ -64,6 +64,8 @@ class RealExample(ScanCase):
         self.assertEqual(run.code, 0, run.stderr)
         docs = self.assert_complete(0)
         self.assertEqual(docs["report"]["scan_counts"]["MISS"], 2)
+        has_digest = "coverage_sha256" in self.tree.read("runs/example/idle-result.json")["files"]
+        self.assertIs(docs["report"]["simulation"]["coverage_sha256_verified"], has_digest)
 
     def test_s02_real_drive(self) -> None:
         self.tree.use_mode("drive")

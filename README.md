@@ -85,6 +85,8 @@ python3 -m venv .venv
 
 Run kirimasim with `--code-coverage=line,branch` or, on builds with P12 M3, `--code-coverage=line,branch,toggle`. See the [line and branch walkthrough (Japanese)](docs/example/README.md#6-行と分岐を分類するu3-の入口) and [plan-code.json](docs/example/plan-code.json). Select each point by `kind`, full instance path, source position, `ordinal` and `arm`. For a toggle on the least significant bit, use `rise@0` or `fall@0` for `arm`.
 
+If the result includes `files.coverage_sha256`, UNR checks the exact bytes of the coverage file and stops on a mismatch. The report records `simulation.coverage_sha256_verified`. Older results without the digest remain readable. Use `analyze --rerun-baseline` to check for changes in the simulated design.
+
 A positive `count` gives `HIT` and zero gives `MISS`. An unmeasured point is `UNSUPPORTED` (`UNMEASURED`). The `--code-coverage` option changes `design`, so keep separate plans for runs with and without it.
 
 Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).

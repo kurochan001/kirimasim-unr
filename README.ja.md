@@ -83,6 +83,8 @@ python3 -m venv .venv
 | 4 | 試行が0回の点（NO_ATTEMPT）か、U0 の対象外の点（UNSUPPORTED）がある |
 | 130 | 割り込み |
 
+結果ファイルに `files.coverage_sha256` があれば、カバレッジのファイル全体の SHA-256 と照合し、不一致なら停止します。照合できたかは `report.json` の `simulation.coverage_sha256_verified` で確認できます。ハッシュがない旧版の結果も読み込めます。実行後の RTL の変更を確かめるには `analyze --rerun-baseline` を使います。
+
 コードカバレッジを調べるには、kirimasim で `--code-coverage=line,branch`、トグルも測る場合は `--code-coverage=line,branch,toggle`（P12 M3 対応版）を指定します。[行と分岐の実行例](docs/example/README.md#6-行と分岐を分類するu3-の入口)と [plan-code.json](docs/example/plan-code.json) を参照してください。計画には `kind`、インスタンスの完全階層名、位置、`ordinal`、`arm` を書きます。トグルの `arm` は最下位ビットの立ち上がりなら `rise@0`、立ち下がりなら `fall@0` です。
 
 `count` が1以上なら `HIT`、0なら `MISS`、未計測なら `UNSUPPORTED`（`UNMEASURED`）です。`--code-coverage` を付けると `design` が変わるため、計測なしの実行とは計画を分けます。

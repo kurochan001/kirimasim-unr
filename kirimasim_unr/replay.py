@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import procs, rtl, screen, vcd
+from .coverage import read_measurement
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
 from .jsonutil import JsonError, load_json_strict
 from .plan import FormalInput
@@ -305,7 +306,10 @@ def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str) -> None:
     expected = 1 if failures else 0
     if execution.returncode != expected or result.get("exit_code") != expected:
         raise _error("REPLAY_FAILED", f"再生の終了値 {execution.returncode} が想定（{expected}）と違います")
-    run.coverage = _load(run.directory / "coverage.json", "カバレッジ")
+    try:
+        run.coverage = read_measurement(run.directory / "coverage.json", result, "coverage.json")
+    except (OSError, JsonError) as error:
+        raise _error("REPLAY_FAILED", f"再生のカバレッジを読めません（{error}）") from None
     try:
         run.wave = vcd.parse((run.directory / "wave.vcd").read_text(encoding="utf-8"))
     except FileNotFoundError:

@@ -27,6 +27,24 @@ export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
 - `test_induction.py`、`test_example_proof.py` は検査済みの証明書に1ビットの帰納的検査を加えます。P12 の回路では帰納ステップの反例が出ますが、補助不変条件自体を証明できると候補になります。同じ回路を手書きの式と証明書から自動で作った式の両方で調べます。
 - `test_formal_machines.py` は指定先の `machines.py` を読み込んで実行します。共通試験の 43058a8 で確認しました。遷移表から幅優先探索で求めた最短時点と、2通りの RTL（1ビットのレジスター2本と2ビットのレジスター1本）に対する両検証器の再生時点を照合します。遷移先の1ビットを変え、違反する遷移と通れない遷移を区別します。未達の状態では独立に検査した証明書と、`$past` の内部状態を波形で確認できないため候補を保留する処理も検査します。
 
+### 例題 L2
+
+[`test_example_l2.py`](test_example_l2.py) は、信頼できる `FORMAL_TESTS` の [RTL](https://github.com/kurochan001/kirimasim-formal-tests/tree/43058a8/rtl) を一時ディレクトリへ複製し、同じ版の [`oracle.reference`](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a8/oracle.py) を別プロセスで実行します。`KIRIMASIM`、`FORK`、`NATIVE_VECTORS`、`FORMAL_TESTS` を上の手順で指定すると、この試験だけを実行できます。
+
+```bash
+python3 -m unittest discover -s tests -p test_example_l2.py -v
+```
+
+基準のシミュレーションではリセットを保持し、検証では最初のサンプルだけリセットを仮定します。両検証器の最短到達時点とアサーションの初回違反を参照計算と比べ、到達例はそれぞれ元の DUT で再生します。サンプルは 0 から数えます。
+
+| 試験 | 照合する結果の例 |
+|---|---|
+| `counter2` | `cp_wrap` は 4。飽和させる変更で `ap_count` が 5、保持を壊す変更で `ap_hold` が 3 で違反します。 |
+| `occupancy` | 満杯での同時読み書きは1段で 2、3段で 4。満杯時に書き込む変更と、入れ替え時に要素を減らす変更を分けて検出します。 |
+| `fifo_data` | 4回目の読み出しは1段で 8、3段で 5。その直前までの検査は `INCONCLUSIVE` です。3段版で先頭の代わりに2番目を読むと、4 で `ap_data` に違反します。 |
+
+`occupancy` は満杯での同時要求で入れ替えを許し、`fifo_data` は読み出しだけを受け付けます。両者で異なる受付条件を使います。
+
 ## 受け入れ試験との対応
 
 [受け入れ試験](../docs/acceptance.ja.md)の S01〜S15 は `test_u0_acceptance.py` にあります。試験名の先頭が ID です。

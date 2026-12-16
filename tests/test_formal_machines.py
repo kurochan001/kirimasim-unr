@@ -11,32 +11,14 @@ import json
 import os
 from pathlib import Path
 import runpy
-import subprocess
 import unittest
 
-from support import ScanCase
+from common_rtl import SharedRTL
 
 ROOT = os.environ.get("FORMAL_TESTS")
 GENERATOR = Path(ROOT) / "machines.py" if ROOT else None
 READY = (GENERATOR and GENERATOR.is_file() and os.path.isdir(os.environ.get("PROOF_TOOLS", ""))
          and all(os.access(os.environ.get(name, ""), os.X_OK) for name in ("FORK", "KIRIMASIM", "NATIVE_VECTORS")))
-TESTBENCH = """`timescale 1ns/1ps
-module tb;
-  logic clk, rst_n, sel;
-  TOP dut(.clk(clk), .rst_n(rst_n), .sel(sel));
-  initial begin
-    clk = 0;
-    rst_n = 0;
-    sel = 0;
-    repeat (2) begin
-      #5 clk = 1;
-      #5 clk = 0;
-      rst_n = 1;
-    end
-    $finish;
-  end
-endmodule
-"""
 
 
 def shortest(table: int, flip: int | None) -> tuple[dict[int, int], int | None]:
@@ -75,36 +57,15 @@ class Oracle(unittest.TestCase):
 
 
 @unittest.skipUnless(READY, "未実施: FORMAL_TESTS、FORK、KIRIMASIM、NATIVE_VECTORS、PROOF_TOOLS を指定")
-class CommonMachines(ScanCase):
-    fixtures = False
-
+class CommonMachines(SharedRTL):
     def exercise(self, table: int, flip: int | None, top: str, name: str, induct: str = ""):
         api = runpy.run_path(str(GENERATOR))
         machine = api["Machine"](table, flip)
         goals = api["GOALS"]
         self.extra_env = {"NATIVE": os.environ["NATIVE_INDUCTION" if induct else "NATIVE_VECTORS"]}
-        root = self.tree.root
-        (root / "fsm.sv").write_text(api["source"](top, machine), encoding="utf-8")
-        (root / "tb.sv").write_text(TESTBENCH.replace("TOP", top), encoding="utf-8")
-        result = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb", "--coverage=cov.json",
-                                 "--result=result.json", "fsm.sv", "tb.sv"],
-                                cwd=root, capture_output=True, text=True, timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        cov = json.loads((root / "cov.json").read_bytes())
-        pos = {r["name"]: r["source"] for r in cov["directives"] if r["kind"] == "cover-property"}
-        self.assertEqual(set(pos), {"tb.dut." + goal for goal in goals})
-        plan = {
-            "schema": "kirimasim-unr.plan/1",
-            "simulation": {"result": "result.json", "coverage": "cov.json", "top": "tb",
-                           "instance": "tb.dut", "sources": ["fsm.sv", "tb.sv"]},
-            "formal": {"top": top, "source": "fsm.sv", "clock": "clk", "edge": "posedge",
-                       "initial": "declared_or_free", "inputs": [{"name": k, "width": 1} for k in ("rst_n", "sel")],
-                       "assumptions": ["as_initial_reset"], "assumption_roles": {"as_initial_reset": "reset"},
-                       "required": ["cp_q0"], "depth": 5, "backends": ["informal", "native"], "timeout_s": 30},
-            "targets": [{"id": goal, "kind": "cover-property", "name": "tb.dut." + goal,
-                         "source": pos["tb.dut." + goal], "label": goal} for goal in goals],
-            "proof": {"routes": ["certificate"], "timeout_s": 30},
-        }
+        plan = self.measure(top, api["source"](top, machine), ("rst_n", "sel"), goals, 5, release=True)
+        plan["formal"]["required"] = ["cp_q0"]
+        plan["proof"] = {"routes": ["certificate"], "timeout_s": 30}
         first, violation = shortest(table, flip)
         if induct:
             plan["proof"]["routes"].append("induction")
@@ -112,7 +73,7 @@ class CommonMachines(ScanCase):
                 plan["proof"]["import_invariants"] = True
             else:
                 plan["proof"]["invariants"] = {goal: invariant(first) for q, goal in enumerate(goals) if q not in first}
-        (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        (self.tree.root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
         run = self.run_unr("analyze", "plan.json", "--out", f"out/{name}", "--rerun-baseline")
         self.assertEqual(run.code, 0, run.stdout + run.stderr)
         docs = self.documents(name)

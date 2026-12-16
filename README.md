@@ -25,7 +25,7 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 | Coverage point | Classify hits and misses | Find and replay witnesses | Prove unreachability and check the proof | Stage |
 |---|---|---|---|---|
-| Named `cover property` | Available | Available | Available (route A) | U0–U2b |
+| Named `cover property` | Available | Available | Route A, plus optional scalar induction (route B) | U0–U2c |
 | Lines (procedural statements) and branches | Available | Available with a hand-written target table (U3b) | Available with a hand-written target table (U3c, route A) | U3a–U3c |
 | Toggles by bit and direction | Available | Available with a hand-written target table (U4a, registers) | Available with a hand-written target table (U4a, route A) | U4a |
 | Expressions and conditions | Synthetic `code-3` inputs | Planned | Planned | U4b |
@@ -35,6 +35,8 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 `scan` matches the points selected in the plan. A `MISS` means that this simulation never hit the point. For missed lines, branches and toggles without a target table, `analyze` reports `UNSUPPORTED` (`NO_FORMAL_TARGET`) because nothing generates the formal targets yet. Lines and branches are searched, and their witnesses replayed on the original DUT, when the plan names a hand-written target table (`code_targets`, U3b). With a `proof` section in the plan their unreachability is proved and checked as well (U3c, [base circuit, Japanese](docs/example-u3/README.md)). A proven point becomes `UNREACHABLE` only when the table's counts were matched on two runs or more (`code_target_runs`) and every structure monitor of its target was proven too. Toggles of registers updated only by nonblocking assignments in `always_ff @(posedge <clock>)` work with the same kind of table (U4a, `plan-toggle.json`); inputs, `assign` nets and pulses that return within a time slot are `UNSUPPORTED`. A search that leaves reachability undetermined yields `INCONCLUSIVE`. Neither outcome qualifies for exclusion review.
 
 ### Roadmap and progress
+
+The [L2 tests](tests/README.md#例題-l2) compare both checkers and witness replay with the exhaustive counter and FIFO models in kirimasim-formal-tests.
 
 UNR reads P12 K1 `sources` and `--coverage-root`. Checks against simulator output for K1, expressions and FSMs await those features in kirimasim. The [development plan](docs/development-priorities.ja.md#コードカバレッジの解析手順) and [acceptance tests](docs/acceptance.ja.md#コードカバレッジの解析試験) describe the steps and completion criteria in Japanese.
 

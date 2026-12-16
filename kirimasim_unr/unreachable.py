@@ -38,6 +38,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from . import induction
 from .certificates import TIMEOUT, VALID
 from .coverage import PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
@@ -442,6 +443,9 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
         extra = (code or {}).get(row["id"], {})
         paths = evidence_paths(proof) + [path for path in extra.get("paths", []) if path not in evidence_paths(proof)]
         paths = list(dict.fromkeys(paths))
+        confirmation = outcome.get("induction")
+        if confirmation:
+            paths += [confirmation["evidence"] + name for name in induction.FILES]
         if parameters_confirmed:
             paths += [f"{INSPECT_EVIDENCE}{name}.json" for name in ("simulation", "dut")]
         evidence = [{"path": path, "sha256": sha256_hex((out_path / path).read_bytes())} for path in paths]
@@ -488,4 +492,9 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "review": "PENDING",
             **extra.get("fields", {}),
         })
+        if confirmation:
+            result[-1]["induction"] = confirmation
+            result[-1]["checked_scope"] += induction.SCOPE
+            if confirmation["requested_invariant"] is not None:
+                result[-1]["helpers"] = [confirmation["requested_invariant"]]
     return result

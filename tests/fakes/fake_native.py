@@ -49,12 +49,37 @@ def scenario() -> dict:
     return data
 
 
+def induct(argv: list[str], data: dict) -> int:
+    if data["sleep"]:
+        time.sleep(data["sleep"])
+    if data["reject"]:
+        return 2
+    out = Path(argv[-1])
+    out.mkdir()
+    report = {
+        "schema": "kirimasim-formal/induction/1", "backend": "native", "top": argv[-3],
+        "target": {"id": argv[1], "kind": "cover"}, "assumptions": [], "invariant": "!(hi && lo)",
+        "signals": {k: {"kind": ("input" if k == "en" else "state"), "width": 1,
+                        "signed": False, "left": 0, "right": 0} for k in TRACE[0]},
+        "checks": {k: {"status": "UNSAT"} for k in ("initiation", "closure", "exclusion")},
+        "status": "ALL_UNSAT",
+        "versions": {"native": "fake", "slang": "fake", "z3": "fake"},
+        "budget": {"query_timeout_ms": 3000, "total_timeout_s": None},
+    }
+    report.update(data["report_patch"])
+    if data["report"] is not False:
+        (out / "induction.json").write_text(json.dumps(report), encoding="utf-8")
+    return data["exit_code"] or 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     log = os.environ.get("FAKE_NATIVE_LOG")
     if log:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
+    if argv[:1] == ["--induct"]:
+        return induct(argv, scenario())
     if len(argv) != 4:
         print("usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR", file=sys.stderr)
         return 2

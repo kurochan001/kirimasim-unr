@@ -30,7 +30,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backends, baseline, certificates, design, proof, regress, replay, screen, simcheck, unreachable
+from . import __version__, backends, baseline, certificates, design, induction, proof, regress, replay, screen, simcheck
+from . import unreachable
 from . import targets as tables
 from .backends import Backend, BackendRun, Problem
 from .coverage import (HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, InputFile, PointResult, check_code_selection,
@@ -260,7 +261,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     simulator = None
     searches: list[Search] = []
     tools: dict[str, Any] = {"kirimasim-unr": __version__, "simulator": prep.run.tool}
-    shell = check_tools = None
+    shell = check_tools = inductor = None
     if targets:
         for name in plan.backends:
             backend = backends.BACKENDS[name]
@@ -277,6 +278,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         if plan.proof is not None:
             shell, check_tools = _proof_tools(executables)
             tools["proof"] = {"informal": sha256_hex(shell.read_bytes()), **check_tools.hashes()}
+            if "induction" in plan.proof.routes:
+                inductor = _checker(backends.NATIVE, executables)
+                tools["proof"]["induction"] = sha256_hex(inductor.read_bytes())
 
     inspection = None
     if targets:
@@ -362,6 +366,12 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         confirmed = inspection is not None and inspection.parameters_confirmed
         labels = {p.target.id: _label(p, generated) for p in prep.points
                   if p.target.label is not None or (generated is not None and p.target.id in generated.goals)}
+        if inductor is not None:
+            model = generated.source if generated is not None and generated.path is not None else prep.dut.data
+            for point_id, outcome in outcomes.items():
+                if outcome["verdict"] == "UNREACHABLE":
+                    induction.confirm(outcome, out.path, run_keys[point_id], plan, point_id, labels[point_id],
+                                      model, inductor, tools["proof"]["induction"])
         constructs = tables.four_state_constructs(dut_text) if generated is not None else []
         # A generated condition may hide an X item of the DUT: no model input shows it (spec PR-02).
         code_gaps = {i: f"DUT に4値の書き方（{', '.join(constructs)}）があり、生成した目標の2値の条件が"
@@ -387,6 +397,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         **{s.backend.name: str(s.executable) for s in searches},
         "kirimasim": str(simulator) if simulator else None,
         **({"informal_shell": str(shell), "proof_tools": str(check_tools.directory)} if check_tools else {}),
+        **({"induction": str(inductor)} if inductor else {}),
     }}
     manifest = manifest_base(COMMAND, argv, prep, exit_code, conditions)
     if generated is not None:
@@ -571,9 +582,7 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
             # as state would change the model on which the bound was checked.
             signals = run.report["signals"]
             planned = {i.name: i.width for i in plan.inputs}
-            declared = {n: s["width"] for n, s in signals.items()
-                        if s.get("kind") == "input" or ("kind" not in s and n in planned)}
-            if planned != declared or plan.clock in signals:
+            if not backends.inputs_match(signals, plan.clock, planned):
                 problem = Problem("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH", EXIT_INPUT,
                                   "独自版の signals が計画の入力の名前、幅またはクロックと一致しません")
     search.problem = problem

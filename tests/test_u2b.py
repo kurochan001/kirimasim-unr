@@ -605,9 +605,9 @@ class PlanChecks(ProofCase):
         self.tree.edit(PLAN, lambda doc: doc["formal"].pop("assumption_roles"))
         self.assert_rejected(self.analyze(), 2, "assumption_roles", out="analyze")
 
-    def test_induction_route_not_yet(self) -> None:
+    def test_induction_requires_independent_certificates(self) -> None:
         self.set_proof(routes=["induction"])
-        self.assert_rejected(self.analyze(), 2, "N2", out="analyze")
+        self.assert_rejected(self.analyze(), 2, "certificate", out="analyze")
 
     def test_required_must_be_a_cover(self) -> None:
         self.set_formal(required=["cp_99"])

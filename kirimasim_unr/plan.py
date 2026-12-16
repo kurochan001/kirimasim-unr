@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import predicate
 from .errors import InputError
 from .jsonutil import (
     U32,
@@ -50,8 +51,8 @@ TARGET_KINDS = DIRECTIVE_KINDS + BIN_KINDS + CODE_KINDS
 SUPPORTED_KIND = "cover-property"
 
 BACKENDS = ("informal", "native")
-# U2b: the certificate route only. The induction route waits for the native checker's N2.
-PROOF_ROUTES = ("certificate",)
+# Native induction is an optional second check of a certified result.
+PROOF_ROUTES = ("certificate", "induction")
 ASSUMPTION_ROLES = ("reset", "environment")
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -85,6 +86,7 @@ class Proof:
 
     routes: tuple[str, ...]
     timeout_s: int
+    invariants: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -217,6 +219,10 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     overrides = _overrides(formal["parameter_overrides"], display) if "parameter_overrides" in formal else None
 
     targets = _targets(data["targets"], display, instance)
+    if proof is not None:
+        unknown = proof.invariants.keys() - {t.id for t in targets}
+        if unknown:
+            raise InputError(display, "proof.invariants", f"計画の対象にない ID です（{sorted(unknown)}）")
     if names is not None:
         for target in targets:
             if target.source[0] >= len(names):
@@ -367,23 +373,31 @@ def _backends(value: Any, display: str) -> tuple[str, ...]:
 
 
 def _proof(value: Any, display: str) -> Proof:
-    section = require_object(value, display, "proof", ("routes", "timeout_s"))
+    section = require_object(value, display, "proof", ("routes", "timeout_s"), ("invariants",))
     items = require_list(section["routes"], display, "proof.routes")
     if not items:
         raise InputError(display, "proof.routes", "空です")
     routes: list[str] = []
     for i, item in enumerate(items):
         route = require_text(item, display, f"proof.routes[{i}]")
-        if route == "induction":
-            raise InputError(display, f"proof.routes[{i}]",
-                             "経路 B（induction）は独自版の帰納的検査（要求 N2）が入るまで使えません")
         if route not in PROOF_ROUTES:
             raise InputError(display, f"proof.routes[{i}]", f"未知の経路 {route!r} です")
         if route in routes:
             raise InputError(display, f"proof.routes[{i}]", f"経路 {route!r} が重複しています")
         routes.append(route)
+    if "certificate" not in routes:
+        raise InputError(display, "proof.routes", "induction は certificate と合わせて指定してください")
+    invariants = require_object(section.get("invariants", {}), display, "proof.invariants", (), allow_unknown=True)
+    if "invariants" in section and "induction" not in routes:
+        raise InputError(display, "proof.invariants", "補助不変条件の検査には induction が必要です")
+    for key, expression in invariants.items():
+        text = require_text(expression, display, f"proof.invariants.{key}")
+        try:
+            predicate.normalize(text)
+        except ValueError as error:
+            raise InputError(display, f"proof.invariants.{key}", str(error)) from None
     timeout_s = require_uint(section["timeout_s"], display, "proof.timeout_s", limit=U32, minimum=1)
-    return Proof(tuple(routes), timeout_s)
+    return Proof(tuple(routes), timeout_s, invariants)
 
 
 def _roles(value: Any, display: str, assumptions: tuple[str, ...], needed: bool) -> dict[str, str]:

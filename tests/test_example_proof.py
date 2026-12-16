@@ -22,6 +22,7 @@ from support import REPO, ScanCase
 FORK = os.environ.get("FORK", "")
 KIRIMASIM = os.environ.get("KIRIMASIM", "")
 PROOF_TOOLS = os.environ.get("PROOF_TOOLS", "")
+NATIVE_INDUCTION = os.environ.get("NATIVE_INDUCTION", "")
 READY = bool(FORK and KIRIMASIM and PROOF_TOOLS and os.access(FORK, os.X_OK) and os.access(KIRIMASIM, os.X_OK)
              and os.path.isdir(PROOF_TOOLS))
 SKIP_REASON = ("未実施: FORK にフォークの kirimasim-formal、KIRIMASIM に kirimasim 0.6.1、PROOF_TOOLS に証明書の"
@@ -80,6 +81,47 @@ class RealProof(ScanCase):
         simulated = review["candidates"][0]["simulation_check"]
         self.assertEqual(simulated["state"], "CONSISTENT")
         self.assertEqual([(w["edges"], w["checked"]) for w in simulated["waves"]][0], (4, 4))
+
+    @unittest.skipUnless(os.access(NATIVE_INDUCTION, os.X_OK), "未実施: NATIVE_INDUCTION に --induct 対応版を指定")
+    def test_native_induction(self) -> None:
+        self.extra_env = {"NATIVE": NATIVE_INDUCTION}
+        plan = "docs/example/plan-proof.json"
+        self.tree.edit(plan, lambda doc: doc["proof"]["routes"].append("induction"))
+        code, report, review = self.l0("default")
+        self.assertEqual(code, 0, report)
+        check = review["candidates"][0]["induction"]
+        self.assertEqual((check["status"], check["invariant"]), ("ALL_UNSAT", "!(hi && lo)"))
+        self.tree.edit(plan, lambda doc: doc["proof"].update(invariants={"state_11": "~(hi & lo)"}))
+        code, report, review = self.l0("explicit")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(review["candidates"][0]["induction"]["invariant"], "!(hi && lo)")
+        self.tree.edit(plan, lambda doc: doc["proof"].update(invariants={"state_11": "1'b1"}))
+        code, report, review = self.l0("rejected")
+        self.assertEqual(code, 4, report)
+        self.assertEqual(self.verdicts(report)["state_11"], ("INCONCLUSIVE", "INVARIANT_REJECTED"))
+        self.assertEqual(review["candidates"], [])
+
+    @unittest.skipUnless(os.access(NATIVE_INDUCTION, os.X_OK), "未実施: NATIVE_INDUCTION に --induct 対応版を指定")
+    def test_p12_helper_must_be_proved(self) -> None:
+        # From a hypothetical aux=1, state 00 can go to 11. The actual
+        # initialization and transition preserve aux=0, so strengthen P.
+        self.extra_env = {"NATIVE": NATIVE_INDUCTION}
+        self.tree.edit_text("docs/example/fsm.sv", "logic lo = 1'b0;", "logic lo = 1'b0, aux = 1'b0;")
+        self.tree.edit_text("docs/example/fsm.sv", "hi <= !hi && lo;", "hi <= aux || (!hi && lo); aux <= aux;")
+        plan = "docs/example/plan-proof.json"
+        self.tree.edit(plan, lambda doc: doc["proof"]["routes"].append("induction"))
+        code, report, review = self.l0("weak")
+        self.assertEqual(code, 4, report)
+        self.assertEqual(report["results"][1]["induction"]["checks"]["closure"]["status"], "SAT")
+        self.assertEqual(review["candidates"], [])
+        helper = "!aux && !(hi && lo)"
+        self.tree.edit(plan, lambda doc: doc["proof"].update(invariants={"state_11": helper}))
+        code, report, review = self.l0("strong")
+        self.assertEqual(code, 0, report)
+        candidate, = review["candidates"]
+        self.assertEqual(candidate["helpers"], [helper])
+        self.assertEqual(candidate["scope"]["assumptions"], [])
+        self.assertEqual(candidate["induction"]["status"], "ALL_UNSAT")
 
     def test_p03_initial_values(self) -> None:
         _, original, _ = self.l0("original")

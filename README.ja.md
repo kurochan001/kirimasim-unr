@@ -42,7 +42,7 @@ P12 K1 の `sources` と `--coverage-root` に対応しました。[ファイル
 | --- | --- | --- |
 | U0 | 既存のシミュレーション結果を読み、計画に登録した名前付き `cover property` を照合・分類する `scan` | 完了。確認記録から作った固定入力と、kirimasim 0.6.1 の実出力で試験済み |
 | U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d（回帰向けの `formal.json`）は、回帰側の M8（2026年12月14日にマージ、0ff3547）の形式で実装 |
-| U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。人が書く補助不変条件と独自版の帰納的検査（経路 B）、U2c は未着手 |
+| U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。経路 B は1ビットの信号に対応し、目標の否定か人が書いた不変条件を独自版で追加検査。U2c は未着手 |
 | U3a〜U3c | 行・分岐の目標生成、元の DUT での再生、証明の独立検査 | [行と分岐の分類](docs/example/plan-code.json)まで実装済み。U3a は、cover のない[基準回路](docs/example-u3/README.md)、対応表の例と負例、対応表の検査（測定との対応、監視を加えた再実行での回数）まで。U3b は、計画の対応表（`code_targets`）による探索と、元の DUT の `count` による再生まで。U3c は、監視を加えた DUT の証明と、目標と測定点の対応の検査（複数の実行での回数、構造の監視の証明）まで。生成器はこれから |
 | U4a〜U4c | トグル、式・条件、FSM の順で解析を拡張 | U4a は、手書きの対応表によるレジスタのトグルの探索・再生・証明まで（トグルの監視でビットの変化に結び付ける）。U4b・U4c は読み取りまで。探索・再生・証明は計画中 |
 | U5 | 機能カバレッジと承認済み除外の受け渡し | 計画中。除外を適用するのは kirimasim-regress |
@@ -144,6 +144,12 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out "$ATTEMPT_OUT/unr"
 tools/build-proof-tools.sh ../proof-tools   # 検査器を固定版で取得してビルドする（初回だけ）
 export PROOF_TOOLS=$PWD/../proof-tools
 python3 -m kirimasim_unr analyze docs/example/plan-proof.json --out runs/proof-01 --rerun-baseline
+```
+
+`--induct` に対応した独自版を `NATIVE` に指定すると、[plan-induction.json](docs/example/plan-induction.json) で経路 A と B を併用できます。独自版が同じ RTL を展開し、初期状態での成立、遷移での保存、目標の排除を調べます。信号は1ビットに限ります。`proof.invariants` に計画の対象 ID ごとの不変条件を書けます。省略した点では cover の否定を使います。検査の失敗や未決着で候補は出ません。帰納ステップの反例は、初期状態からは到達できない状態で始まることがあります。
+
+```bash
+python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/induction-01 --rerun-baseline
 ```
 
 [tools/build-proof-tools.sh](tools/build-proof-tools.sh) は、フォークの [third-party.md](https://github.com/kurochan001/kirimasim-formal/blob/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f/docs/third-party.md) の固定版（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56、いずれも MIT ライセンス）を GitHub から取得し、指定したまだないディレクトリでビルドします。git、make、C コンパイラと C++23 のコンパイラが要ります。フォークの1行の手順が macOS で通らない2つの問題（[U2a の調査記録](docs/notes/u2a-investigation-2026-12-14.ja.md#環境と版)）を回避しています。このリポジトリには何も加えません。`analyze` は検査器のハッシュを `manifest.json` とキーに記録します。

@@ -216,6 +216,27 @@ def check_signals(signals: Any) -> str | None:
     return None
 
 
+def inputs_match(signals: dict[str, Any], clock: str, planned: dict[str, int]) -> bool:
+    """Compare native's signal table with the planned non-clock inputs."""
+    declared = {n: s["width"] for n, s in signals.items()
+                if s.get("kind") == "input" or ("kind" not in s and n in planned)}
+    return planned == declared and clock not in signals
+
+
+def check_details(report: dict[str, Any], query_ms: int, total_s: int | None) -> str | None:
+    """Native records the effective options and solver versions in a detailed run."""
+    budget = report.get("budget")
+    if (not isinstance(budget, dict) or type(budget.get("query_timeout_ms")) is not int
+            or type(budget.get("total_timeout_s")) is not type(total_s)
+            or budget != {"query_timeout_ms": query_ms, "total_timeout_s": total_s}):
+        return "budget が検査器に指定した時間予算と一致しません"
+    versions = report.get("versions")
+    if not isinstance(versions, dict) or not all(isinstance(versions.get(k), str) and versions[k].strip()
+                                                for k in ("native", "slang", "z3")):
+        return "versions に native、slang、z3 の版がありません"
+    return None
+
+
 def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None) -> str | None:
     if not isinstance(trace, list) or len(trace) != sample + 1:
         return f"trace がサンプル0〜{sample} の {sample + 1} 個の配列ではありません"

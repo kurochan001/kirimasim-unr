@@ -7,6 +7,7 @@ from typing import Any
 
 from . import backends, predicate, procs
 from .errors import EXIT_FAILURE, EXIT_UNDECIDED
+from .invariant import Certificate
 from .jsonutil import JsonError, dump_document, load_json_strict, sha256_hex
 from .plan import Plan
 from .report import write_file
@@ -72,10 +73,20 @@ def _check(report: Any, rc: int, plan: Plan, label: str, expression: str | None)
 
 
 def confirm(outcome: dict[str, Any], out: Path, key: str, plan: Plan, point_id: str, label: str,
-            source: bytes, native: Path, expected_hash: str) -> None:
+            source: bytes, native: Path, expected_hash: str, certificate: Certificate | None) -> None:
     """Require route B as well. Even an ALL_UNSAT can never upgrade a verdict."""
     assert plan.proof is not None and outcome["verdict"] == "UNREACHABLE"
     expression = plan.proof.invariants.get(point_id)
+    origin = "plan" if expression is not None else "negated_cover"
+    if expression is None and plan.proof.import_invariants:
+        origin = "certificate"
+        try:
+            expression = predicate.from_certificate(certificate)
+        except ValueError as error:
+            outcome.update(verdict="INCONCLUSIVE", reason="INVARIANT_UNAVAILABLE", exit_code=EXIT_UNDECIDED,
+                           message=f"帰納的検査の候補を取り込めません（{error}）",
+                           induction={"origin": origin, "target": label, "status": "NOT_RUN"})
+            return
     base = f"evidence/{key}/induction/"
     directory = out / base
     directory.mkdir(parents=True)
@@ -91,7 +102,8 @@ def confirm(outcome: dict[str, Any], out: Path, key: str, plan: Plan, point_id: 
     invocation = dict(execution.record(), sha256=expected_hash, dut_sha256=sha256_hex(source))
     write_file(directory / "invocation.json", dump_document(invocation))
     outcome["evidence"].append(base)
-    record = outcome["induction"] = {"evidence": base, "target": label, "requested_invariant": expression,
+    record = outcome["induction"] = {"origin": origin, "evidence": base, "target": label,
+                                     "requested_invariant": expression,
                                      "execution": invocation}
 
     def failed(reason: str, message: str, verdict: str = "INCONCLUSIVE") -> None:

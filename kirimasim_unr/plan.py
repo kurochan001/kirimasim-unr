@@ -104,6 +104,7 @@ class Proof:
     routes: tuple[str, ...]
     timeout_s: int
     invariants: dict[str, str] = field(default_factory=dict)
+    import_invariants: bool = False
 
 
 @dataclass(frozen=True)
@@ -400,7 +401,7 @@ def _backends(value: Any, display: str) -> tuple[str, ...]:
 
 
 def _proof(value: Any, display: str) -> Proof:
-    section = require_object(value, display, "proof", ("routes", "timeout_s"), ("invariants",))
+    section = require_object(value, display, "proof", ("routes", "timeout_s"), ("invariants", "import_invariants"))
     items = require_list(section["routes"], display, "proof.routes")
     if not items:
         raise InputError(display, "proof.routes", "空です")
@@ -424,7 +425,10 @@ def _proof(value: Any, display: str) -> Proof:
         except ValueError as error:
             raise InputError(display, f"proof.invariants.{key}", str(error)) from None
     timeout_s = require_uint(section["timeout_s"], display, "proof.timeout_s", limit=U32, minimum=1)
-    return Proof(tuple(routes), timeout_s, invariants)
+    derive = section.get("import_invariants", False)
+    if "import_invariants" in section and ("induction" not in routes or type(derive) is not bool):
+        raise InputError(display, "proof.import_invariants", "induction を指定して真偽値を与えてください")
+    return Proof(tuple(routes), timeout_s, invariants, derive)
 
 
 def _roles(value: Any, display: str, assumptions: tuple[str, ...], needed: bool) -> dict[str, str]:

@@ -371,7 +371,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             for point_id, outcome in outcomes.items():
                 if outcome["verdict"] == "UNREACHABLE":
                     induction.confirm(outcome, out.path, run_keys[point_id], plan, point_id, labels[point_id],
-                                      model, inductor, tools["proof"]["induction"])
+                                      model, inductor, tools["proof"]["induction"],
+                                      main.properties[labels[point_id]].certificate)
         constructs = tables.four_state_constructs(dut_text) if generated is not None else []
         # A generated condition may hide an X item of the DUT: no model input shows it (spec PR-02).
         code_gaps = {i: f"DUT に4値の書き方（{', '.join(constructs)}）があり、生成した目標の2値の条件が"

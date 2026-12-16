@@ -114,12 +114,20 @@ class RealProof(ScanCase):
         self.assertEqual(code, 4, report)
         self.assertEqual(report["results"][1]["induction"]["checks"]["closure"]["status"], "SAT")
         self.assertEqual(review["candidates"], [])
+        self.tree.edit(plan, lambda doc: doc["proof"].update(import_invariants=True))
+        code, report, review = self.l0("automatic")
+        self.assertEqual(code, 0, report)
+        candidate, = review["candidates"]
+        self.assertEqual(candidate["induction"]["origin"], "certificate")
+        self.assertIn("aux", candidate["induction"]["invariant"])
+        self.assertEqual(candidate["induction"]["status"], "ALL_UNSAT")
         helper = "!aux && !(hi && lo)"
         self.tree.edit(plan, lambda doc: doc["proof"].update(invariants={"state_11": helper}))
         code, report, review = self.l0("strong")
         self.assertEqual(code, 0, report)
         candidate, = review["candidates"]
         self.assertEqual(candidate["helpers"], [helper])
+        self.assertEqual(candidate["induction"]["origin"], "plan")
         self.assertEqual(candidate["scope"]["assumptions"], [])
         self.assertEqual(candidate["induction"]["status"], "ALL_UNSAT")
 

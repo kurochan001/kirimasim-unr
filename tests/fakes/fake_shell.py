@@ -140,6 +140,8 @@ def main() -> int:
                     f"l0 = {hi}\nl1 = {lo}\nc\nlabel={label}\n")
         else:
             text = f"label={label}\n"
+        if safe and s.get("broken_link"):
+            text = text.replace(f"l0 = {hi}", "l0 unknown")
         (certs / cert).write_text(text, encoding="utf-8")
         summary = {
             "informal_certificate": 1,

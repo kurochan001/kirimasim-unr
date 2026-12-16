@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from . import vcd
-from .invariant import Aiger, Certificate
+from .invariant import Certificate, evaluate_sample, support
 
 CONSISTENT = "CONSISTENT"
 VIOLATED = "VIOLATED"
@@ -42,61 +42,6 @@ class Wave:
     path: str               # Relative to the output, for the record.
     dump: vcd.Vcd
     scope: tuple[str, ...]  # The DUT instance in the dump.
-
-
-def _and(a: str, b: str) -> str:
-    if a == "0" or b == "0":
-        return "0"
-    return "1" if a == "1" and b == "1" else "x"
-
-
-def _not(a: str) -> str:
-    return {"0": "1", "1": "0"}.get(a, "x")
-
-
-def _evaluate(aig: Aiger, literal: int, leaf, memo: dict[int, str]) -> str:
-    """The value of literal in three values; leaf(var) gives inputs and latches. No recursion."""
-    stack, entered = [literal & ~1], set()
-    while stack:
-        var = stack[-1]
-        if var in memo:
-            stack.pop()
-            continue
-        if var == 0:
-            memo[0] = "0"
-        elif var in aig.ands:
-            left, right = aig.ands[var]
-            waiting = [x & ~1 for x in (left, right) if x & ~1 not in memo]
-            if waiting and var not in entered:
-                entered.add(var)
-                stack.extend(waiting)
-                continue
-            # A cycle (not AIGER) leaves a child unknown; it counts as X.
-            values = [memo.get(x & ~1, "x") for x in (left, right)]
-            values = [_not(v) if x & 1 else v for v, x in zip(values, (left, right))]
-            memo[var] = _and(*values)
-        else:
-            memo[var] = leaf(var)
-        stack.pop()
-    value = memo[literal & ~1]
-    return _not(value) if literal & 1 else value
-
-
-def _support(aig: Aiger, literals: list[int]) -> set[int]:
-    """The inputs and latches that literals depend on."""
-    seen: set[int] = set()
-    leaves: set[int] = set()
-    stack = [lit & ~1 for lit in literals]
-    while stack:
-        var = stack.pop()
-        if var in seen or var == 0:
-            continue
-        seen.add(var)
-        if var in aig.ands:
-            stack += [x & ~1 for x in aig.ands[var]]
-        else:
-            leaves.add(var)
-    return leaves
 
 
 def _edges(dump: vcd.Vcd, code: str) -> list[int]:
@@ -153,7 +98,6 @@ def _descending(bit_range: str) -> bool:
 
 def check_wave(certificate: Certificate, wave: Wave, clock: str) -> dict[str, Any]:
     """The invariant at every rising edge of one waveform."""
-    model, cert = certificate.model, certificate.cert
     record: dict[str, Any] = {"wave": wave.path, "edges": 0, "checked": 0, "violations": [], "undetermined": []}
     clock_vars = [v for v in wave.dump.scope_vars(wave.scope) if v.name == clock and v.width == 1]
     if not clock_vars:
@@ -163,33 +107,20 @@ def check_wave(certificate: Certificate, wave: Wave, clock: str) -> dict[str, An
     edges = _edges(wave.dump, clock_vars[0].code)
     record["edges"] = len(edges)
     reader = _Reader(wave, certificate.widths)
-    cert_leaves = _support(cert, [cert.bad[0]])
-    model_leaves = _support(model, [*model.constraints,
-                                    *(lit for v in cert_leaves if (lit := certificate.links.get(v)) is not None)])
+    model_leaves = support(certificate)
     violations: list[int] = []
     undetermined: list[int] = []
     certain = True
     for frame, time in enumerate(edges):
         sample = {var: reader.bit(*certificate.bits[var], time) if var in certificate.bits else "x"
                   for var in model_leaves}
-        model_memo: dict[int, str] = {}
-        cert_memo: dict[int, str] = {}
-
-        def model_leaf(var: int) -> str:
-            return sample.get(var, "x")
-
-        def cert_leaf(var: int) -> str:
-            link = certificate.links.get(var)
-            return "x" if link is None else _evaluate(model, link, model_leaf, model_memo)
-
-        constraints = [_evaluate(model, lit, model_leaf, model_memo) for lit in model.constraints]
+        constraints, bad = evaluate_sample(certificate, sample)
         if "0" in constraints:
             record["left_scope"] = frame
             break
         if "x" in constraints:
             certain = False
         record["checked"] = frame + 1
-        bad = _evaluate(cert, cert.bad[0], cert_leaf, cert_memo)
         if bad == "1" and certain:
             violations.append(frame)
         elif bad != "0":

@@ -78,7 +78,7 @@ class Oracle(unittest.TestCase):
 class CommonMachines(ScanCase):
     fixtures = False
 
-    def exercise(self, table: int, flip: int | None, top: str, name: str, induct: bool = False):
+    def exercise(self, table: int, flip: int | None, top: str, name: str, induct: str = ""):
         api = runpy.run_path(str(GENERATOR))
         machine = api["Machine"](table, flip)
         goals = api["GOALS"]
@@ -108,7 +108,10 @@ class CommonMachines(ScanCase):
         first, violation = shortest(table, flip)
         if induct:
             plan["proof"]["routes"].append("induction")
-            plan["proof"]["invariants"] = {goal: invariant(first) for q, goal in enumerate(goals) if q not in first}
+            if induct == "certificate":
+                plan["proof"]["import_invariants"] = True
+            else:
+                plan["proof"]["invariants"] = {goal: invariant(first) for q, goal in enumerate(goals) if q not in first}
         (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
         run = self.run_unr("analyze", "plan.json", "--out", f"out/{name}", "--rerun-baseline")
         self.assertEqual(run.code, 0, run.stdout + run.stderr)
@@ -126,6 +129,7 @@ class CommonMachines(ScanCase):
                 self.assertEqual((row["verdict"], row["proof"]["check"]), ("UNREACHABLE", "VALID"))
                 if induct:
                     self.assertEqual(row["induction"]["status"], "ALL_UNSAT")
+                    self.assertEqual(row["induction"]["origin"], induct)
                 # The assertion uses $past. InFormal's history state has no DUT counterpart in the VCD.
                 self.assertIn("UNINITIALIZED_STATE", {r["code"] for r in row["withheld"]})
         self.assertEqual(docs["review"]["candidates"], [])
@@ -142,4 +146,6 @@ class CommonMachines(ScanCase):
     @unittest.skipUnless(os.access(os.environ.get("NATIVE_INDUCTION", ""), os.X_OK),
                          "未実施: NATIVE_INDUCTION に --induct 対応版を指定")
     def test_induction_preserves_the_four_state_gate(self):
-        self.exercise(0, 0, "split_fsm", "induct", induct=True)
+        for origin in ("plan", "certificate"):
+            with self.subTest(origin=origin):
+                self.exercise(0, 0, "split_fsm", origin, induct=origin)

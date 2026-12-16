@@ -1,4 +1,4 @@
-"""The invariant of a checked certificate over RTL names, for the review only (U2a section 3).
+"""Read a checked certificate and evaluate its invariant (U2a section 3, U2c).
 
 A certificate (``prop_N.btor2.cert.aig``) is an AIGER witness circuit. Its
 symbol table maps each of its inputs and latches to a literal of the
@@ -9,8 +9,8 @@ the Btor2 inputs and states in order, each least significant bit first. That
 is InFormal's bit-blasting order, which this display has to trust until the
 fork writes the symbols (request F7).
 
-Nothing here decides a verdict: a certificate that this module cannot read
-is still checked by Certifaiger and Kissat, and the display is left out.
+The display is for review only. PR-02 and U2c evaluate the AIGER circuit
+itself. A derived candidate still has to pass native induction on the RTL.
 """
 
 from __future__ import annotations
@@ -235,3 +235,82 @@ def describe(certificate: Certificate) -> dict[str, Any]:
 
     return {"bad": expression(cert.bad[0]), "constraints": [expression(lit) for lit in cert.constraints],
             "note": NOTE}
+
+
+def _and(a: str, b: str) -> str:
+    if a == "0" or b == "0":
+        return "0"
+    return "1" if a == "1" and b == "1" else "x"
+
+
+def _not(a: str) -> str:
+    return {"0": "1", "1": "0"}.get(a, "x")
+
+
+def _evaluate(aig: Aiger, literal: int, leaf, memo: dict[int, str]) -> str:
+    """The value of literal in three values; leaf(var) gives inputs and latches. No recursion."""
+    stack, entered = [literal & ~1], set()
+    while stack:
+        var = stack[-1]
+        if var in memo:
+            stack.pop()
+            continue
+        if var == 0:
+            memo[0] = "0"
+        elif var in aig.ands:
+            left, right = aig.ands[var]
+            waiting = [x & ~1 for x in (left, right) if x & ~1 not in memo]
+            if waiting and var not in entered:
+                entered.add(var)
+                stack.extend(waiting)
+                continue
+            # A cycle (not AIGER) leaves a child unknown; it counts as X.
+            values = [memo.get(x & ~1, "x") for x in (left, right)]
+            values = [_not(v) if x & 1 else v for v, x in zip(values, (left, right))]
+            memo[var] = _and(*values)
+        else:
+            memo[var] = leaf(var)
+        stack.pop()
+    value = memo[literal & ~1]
+    return _not(value) if literal & 1 else value
+
+
+def _support(aig: Aiger, literals: list[int]) -> set[int]:
+    """The inputs and latches that literals depend on."""
+    seen: set[int] = set()
+    leaves: set[int] = set()
+    stack = [lit & ~1 for lit in literals]
+    while stack:
+        var = stack.pop()
+        if var in seen or var == 0:
+            continue
+        seen.add(var)
+        if var in aig.ands:
+            stack += [x & ~1 for x in aig.ands[var]]
+        else:
+            leaves.add(var)
+    return leaves
+
+
+def support(certificate: Certificate, *, require_links: bool = False) -> set[int]:
+    """Model leaves used by either the assumptions or the invariant."""
+    leaves = _support(certificate.cert, [certificate.cert.bad[0]])
+    links = [link for v in leaves if (link := certificate.links.get(v)) is not None]
+    if require_links and len(links) != len(leaves):
+        raise ValueError("証明書の入力またはラッチにモデルとの対応がありません")
+    return _support(certificate.model, [*certificate.model.constraints, *links])
+
+
+def evaluate_sample(certificate: Certificate, sample: dict[int, str]) -> tuple[list[str], str]:
+    """Evaluate the model's constraints and certificate's bad bit in 0, 1, X."""
+    model_memo: dict[int, str] = {}
+
+    def model_leaf(var: int) -> str:
+        return sample.get(var, "x")
+
+    def cert_leaf(var: int) -> str:
+        link = certificate.links.get(var)
+        return "x" if link is None else _evaluate(certificate.model, link, model_leaf, model_memo)
+
+    constraints = [_evaluate(certificate.model, lit, model_leaf, model_memo) for lit in certificate.model.constraints]
+    return constraints, _evaluate(certificate.cert, certificate.cert.bad[0], cert_leaf, {})

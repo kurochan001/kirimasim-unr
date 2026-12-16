@@ -1,0 +1,51 @@
+# 行・分岐の目標を作る試作ツール
+
+`unr-targets TOP CLOCK DUT.sv` は、[kirimasim](https://github.com/kurochan001/kirimasim/tree/00e538d1f030) と同じ slang で DUT を展開し、実行条件を [`kirimasim-unr.targets/1`](../../docs/spec.ja.md#u3a目標と測定点の対応) として標準出力に書きます。計画の `code_targets` にこのファイルを指定すると、手書きの対応表と同じ検査を受けます。測定の対象を選ぶのは計画の `targets` です。
+
+D6 の配置案のうちシミュレータ付属ツールの構成を、このディレクトリで試しています。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。本体や独自版への組み込みはしていません。UNR の通常のインストールに C++ は不要です。
+
+## ビルド
+
+CMake 3.28 以降と C++23 コンパイラを使います。リポジトリのルートで実行します。`KIRIMASIM_SOURCE_DIR` には測定に使う本体と同じ版のチェックアウトを指定します。初回の構成時には本体の依存ソースを取得します。
+
+```bash
+cmake -S tools/targets -B runs/build-targets -DCMAKE_BUILD_TYPE=Release \
+  -DKIRIMASIM_SOURCE_DIR="$PWD/../kirimasim"
+cmake --build runs/build-targets --target unr-targets -j 2
+export UNR_TARGETS="$PWD/runs/build-targets/unr-targets"
+```
+
+## 手書きの対応表を使わずに基準回路を検査する
+
+[経路 A](../../README.ja.md#u2b-の証明を動かす)の `KIRIMASIM`、`FORK`、`NATIVE`、`PROOF_TOOLS` を絶対パスで設定します。新しい作業ディレクトリに DUT と計画を複製します。元の例題は変更しません。
+
+```bash
+set -e
+mkdir -p runs
+work=$(mktemp -d "$PWD/runs/target-example.XXXXXX")
+mkdir -p "$work/docs/example-u3" "$work/runs/example-u3"
+cp docs/example-u3/fsm_seen.sv docs/example-u3/tb.sv docs/example-u3/plan-proof.json "$work/docs/example-u3/"
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+(
+  cd "$work"
+  "$UNR_TARGETS" fsm_seen clk docs/example-u3/fsm_seen.sv > docs/example-u3/targets.json
+  for mode in idle drive; do
+    "$KIRIMASIM" --state=4 --top=tb --code-coverage=line,branch \
+      --coverage="runs/example-u3/$mode.json" --result="runs/example-u3/$mode-result.json" \
+      docs/example-u3/fsm_seen.sv docs/example-u3/tb.sv "+$mode"
+  done
+  python3 -m kirimasim_unr analyze docs/example-u3/plan-proof.json --rerun-baseline --out analysis
+)
+```
+
+対応表は13点です。計画の4点のうち、状態 `10` の分岐と代入は元の DUT のサンプル2で到達します。状態 `11` の2点は、実測回数の一致と構造の監視を含む証明書の検査を経てレビュー候補になります。結果は `$work/analysis/report.json` に残ります。除外は自動適用しません。
+
+## 範囲と検査
+
+- 単一のトップ、指定した入力の立ち上がりで動く `always_ff`、無名の逐次ブロック、遅延のないノンブロッキング代入、通常の `if` と `case` を扱います。代入前の値を読むため、ブロッキング代入や副作用のある式は受理しません。
+- 信号は符号なしの4値スカラーまたは64ビットまでのパックド配列です。単純な名前、既知の符号なし整数定数、`!`、`&&`、`||`、同じ幅の `==` と `!=` に限定します。`case` は選択式と同じ幅の異なる整数定数を各項目に1個ずつ使います。暗黙の偽側と `default` も生成します。X・Z を含む動作の一致は、元の測定との照合で検査します。
+- イベント待ちの `@` の行は時刻0にも数えられるため、クロックごとに実行する文の目標には含めません。宣言の初期化やトグルの目標も生成しません。測定定義は行・分岐の `code-1` です。
+- 階層、ループ、ワイルドカードの分岐、複数クロック等は非対応です。バッククォート、バックスラッシュ、NUL を含むファイルはコメント中でも拒否します。入力エラーは終了値2で、対応表を出力しません。シェルのリダイレクト先には新しいファイルを使います。
+- `source_sha256` は読んだ DUT のバイト列から計算します。`generator.version` には生成器のソースの SHA-256、本体が指定する slang のコミット、ライブラリのバージョンを含めます。依存ソースのパスを上書きする場合は、そのチェックアウトの版も確認してください。
+
+[試験手順](../../tests/README.md#対応表の生成器)では、入れ子・同じ行の複数文・日本語コメントの後の列番号・暗黙の分岐先を検査し、基準回路と C01 の既存の期待値を使って証明まで確認します。

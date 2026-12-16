@@ -1,0 +1,144 @@
+"""Optional D6 simulator-side prototype. Compare with the original hand-written tables."""
+
+import json
+import os
+import random
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from kirimasim_unr import targets
+from support import REPO, sha256_file
+
+GENERATOR = os.environ.get("UNR_TARGETS")
+
+
+def design(body):
+    return f"""module m(input logic clk, en);
+  logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    x <= 1'b0;
+    {body}
+  end
+endmodule
+"""
+
+
+@unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
+class Producer(unittest.TestCase):
+    def invoke(self, dut: Path, top="m", clock="clk", ok=True):
+        run = subprocess.run([GENERATOR, top, clock, str(dut)], capture_output=True, timeout=30)
+        if not ok:
+            self.assertEqual(run.returncode, 2, run.stdout)
+            self.assertTrue(run.stderr)
+            self.assertFalse(run.stdout)
+            return None
+        self.assertEqual(run.returncode, 0, run.stderr)
+        data = json.loads(run.stdout)
+        self.assertEqual(data["source_sha256"], sha256_file(dut))
+        self.assertEqual((data["top"], data["clock"]), (top, clock))
+        self.assertIn(sha256_file(REPO / "tools/targets/main.cpp"), data["generator"]["version"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "table.json"
+            path.write_bytes(run.stdout)
+            targets.load(path, str(path))
+        return data["targets"]
+
+    def test_original_tables(self):
+        def by_position(rows):
+            positions = {r["id"]: (r["line"], r["column"], r["kind"], r["ordinal"], r["arm"]) for r in rows}
+            return {positions[r["id"]]: positions.get(r.get("parent")) for r in rows}
+
+        for top, folder in (("fsm_seen", "docs/example-u3"), ("c01", "tests/fixtures/u3a/c01")):
+            with self.subTest(top=top):
+                root = REPO / folder
+                reference = json.loads((root / "targets.json").read_bytes())["targets"]
+                actual = self.invoke(root / f"{top}.sv", top)
+                self.assertEqual(len(actual), len(reference))
+                self.assertEqual(by_position(actual), by_position(reference))
+
+    def test_nested_else_and_byte_columns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            line = "/* あ */ if (en) x <= 1'b1; else if (!x) x <= en;"
+            dut.write_text(design(line), encoding="utf-8")
+            points = self.invoke(dut)
+            outer, inner = [p for p in points if p["arm"] == "false"]
+            self.assertEqual(outer["column"], 1 + ("    " + line).encode().index(b"if"))
+            nested = next(p for p in points if p["column"] == inner["column"] and p["kind"] == "line")
+            self.assertEqual(nested["parent"], outer["id"])
+            self.assertEqual(nested["condition"], outer["condition"])
+            self.assertIn(outer["condition"], inner["condition"])
+
+    def test_implicit_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            dut.write_text(design("case (en) 1'b1: x <= en; endcase"), encoding="utf-8")
+            arms = [(p["arm"], p["ordinal"]) for p in self.invoke(dut) if p["kind"] == "branch"]
+            self.assertEqual(arms, [("0", 0), ("default", 1)])
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_nested_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dut = root / "m.sv"
+            dut.write_text(design("""/* 条件 */ if (en) x <= 1'b1;
+    else case (x) 1'b1: x <= en; endcase"""), encoding="utf-8")
+            rows = self.invoke(dut)
+            rng = random.Random(20261217)
+            for drive in ([1, 0, 0], [0] * 4, [1] * 4, [rng.randrange(2) for _ in range(64)]):
+                with self.subTest(drive=drive):
+                    self.compare_counts(root, rows, drive)
+
+    def compare_counts(self, root, rows, drive):
+        stimulus = "\n".join(f"    en = {bit}; #5 clk = 1; #5 clk = 0;" for bit in drive)
+        (root / "tb.sv").write_text(f"""module tb;
+  logic clk, en;
+  m dut(.clk(clk), .en(en));
+  initial begin
+    clk = 0;
+{stimulus}
+    $finish;
+  end
+endmodule
+""", encoding="utf-8")
+        covers = [f'{r["id"]}: cover property (@(posedge clk) {r["condition"]});' for r in rows]
+        original = (root / "m.sv").read_text(encoding="utf-8")
+        monitored = original.replace("endmodule", "\n".join(covers) + "\nendmodule")
+        for name, content in (("base", original), ("check", monitored)):
+            (root / f"{name}.sv").write_text(content, encoding="utf-8")
+            run = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb",
+                                  "--code-coverage=line,branch", f"--coverage={name}.json",
+                                  f"{name}.sv", "tb.sv"], cwd=root, capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+        measured = json.loads((root / "base.json").read_bytes())["code"]["points"]
+        counts = {(*p["source"][1:], p["kind"], p["ordinal"], p["arm"]): p["count"]
+                  for p in measured if p["instance"] == "tb.dut"}
+        # The event control is entered at time zero and re-entered after
+        # each edge. It is not a statement executed once per clock.
+        self.assertEqual(counts.pop((3, 13, "line", 0, "")), len(drive) + 1)
+        seen = json.loads((root / "check.json").read_bytes())["directives"]
+        hits = {p["name"].removeprefix("tb.dut."): p["successes"] for p in seen}
+        self.assertEqual({(r["line"], r["column"], r["kind"], r["ordinal"], r["arm"]): hits[r["id"]]
+                          for r in rows}, counts)
+        # x before the edge is the previous en, initially zero.
+        falling = sum(before and not now for before, now in zip([0] + drive, drive))
+        self.assertEqual({p["arm"]: hits[p["id"]] for p in rows if p["arm"]},
+                         {"true": sum(drive), "false": drive.count(0),
+                          "0": falling, "default": drive.count(0) - falling})
+
+    def test_unsupported_never_writes_a_partial_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            dut.write_text(design("x <= en;"), encoding="utf-8")
+            self.invoke(dut, top="other", ok=False)
+            self.invoke(dut, clock="en", ok=False)
+            for body in ("x = en;", "x <= #2 en;", "x <= clk;", "x <= 1'bx;", "if (en) x <= $random;",
+                         "unique if (en) x <= en;", "repeat (2) x <= en;", "x <= ;",
+                         "casez (en) 1'b?: x <= en; endcase",
+                         "case (en) 1'b1: x <= en; 1'd1: x <= !en; endcase",
+                         "case (en) 1'b1, 1'b0: x <= en; endcase"):
+                with self.subTest(body=body):
+                    dut.write_text(design(body), encoding="utf-8")
+                    self.invoke(dut, ok=False)

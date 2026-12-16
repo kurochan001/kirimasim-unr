@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+cmake_minimum_required(VERSION 3.28)
+project(unr_targets LANGUAGES C CXX)
+set(KIRIMASIM_SOURCE_DIR "" CACHE PATH "kirimasim checkout with the same slang pin as the simulator")
+if(NOT EXISTS "${KIRIMASIM_SOURCE_DIR}/src/analysis/CMakeLists.txt")
+    message(FATAL_ERROR "Set KIRIMASIM_SOURCE_DIR to the kirimasim source tree")
+endif()
+
+# Build the optional producer with the simulator's own dependencies.
+set(KIRIMASIM_WITH_Z3 OFF CACHE BOOL "")
+set(KIRIMASIM_WITH_DPI OFF CACHE BOOL "")
+set(SLANG_USE_MIMALLOC OFF CACHE BOOL "")
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+add_subdirectory("${KIRIMASIM_SOURCE_DIR}" kirimasim EXCLUDE_FROM_ALL)
+
+add_executable(unr-targets main.cpp)
+target_compile_features(unr-targets PRIVATE cxx_std_23)
+target_link_libraries(unr-targets PRIVATE slang::slang kirimasim_analysis)
+get_directory_property(slang_pin DIRECTORY "${KIRIMASIM_SOURCE_DIR}" DEFINITION KIRIMASIM_SLANG_PIN)
+if(NOT slang_pin)
+    message(FATAL_ERROR "The simulator must specify KIRIMASIM_SLANG_PIN")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS main.cpp)
+file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp" generator_hash)
+target_compile_definitions(unr-targets PRIVATE GENERATOR_HASH="${generator_hash}" SLANG_PIN="${slang_pin}")

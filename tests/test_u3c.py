@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import unittest
 from pathlib import Path
 from typing import Any
@@ -470,7 +471,22 @@ class Real(U3cCase):
         self.tree.edit(PLAN, lambda doc: (doc["formal"].update(backends=backends),
                                           doc["proof"].update(timeout_s=60)))
 
+    def generate(self, root: Path, top: str) -> None:
+        result = subprocess.run([os.environ["UNR_TARGETS"], top, "clk", f"{top}.sv"], cwd=root,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Only replace the hand-written table in the test's temporary tree.
+        (root / "targets.json").write_bytes(result.stdout)
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11(self) -> None:
+        self.generate(self.tree.root / "docs/example-u3", "fsm_seen")
+        self.check_c11()
+
     def test_c11(self) -> None:
+        self.check_c11()
+
+    def check_c11(self) -> None:
         docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
         self.assertEqual(self.verdicts(docs), EXPECTED)
         candidates = self.candidates(docs)
@@ -534,6 +550,22 @@ class Real(U3cCase):
         # written default. State 3 never comes: the inner true arm, its assignment, the default and its
         # assignment are proven unreachable and anchored through the case's structure monitor.
         self.c01()
+        self.check_c01(["d_set", "case_st"])
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c01(self) -> None:
+        self.generate(self.c01(), "c01")
+        if os.environ.get("NATIVE_VECTORS"):
+            self.extra_env["NATIVE"] = os.environ["NATIVE_VECTORS"]
+            self.tree.edit("c01/plan.json", lambda d: d["formal"].update(backends=["informal", "native"]))
+        docs = self.check_c01(["s13_16", "s9_5"])
+        for row in docs["report"]["results"]:
+            if row["verdict"] == "REACHABLE":
+                for backend in self.tree.read("c01/plan.json")["formal"]["backends"]:
+                    detail = row["backends"][backend]
+                    self.assertEqual((detail["sample"], detail["witness"]), (0, "REPLAYED"))
+
+    def check_c01(self, chain: list[str]) -> dict:
         docs = self.assert_proved(self.analyze("--rerun-baseline", out="c01-out", plan="c01/plan.json"), 0,
                                   "c01-out")
         self.assertEqual(self.verdicts(docs), {
@@ -541,10 +573,11 @@ class Real(U3cCase):
             "n_line": CHECKED, "case_default": CHECKED, "d_line": CHECKED})
         candidates = self.candidates(docs)
         self.assertEqual(list(candidates), ["if_st3_true", "n_line", "case_default", "d_line"])
-        self.assertEqual(candidates["d_line"]["structure"]["chain"], ["d_set", "case_st"])
+        self.assertEqual(candidates["d_line"]["structure"]["chain"], chain)
         self.assertEqual((candidates["case_default"]["exclude_draft"]["ordinal"],
                           candidates["case_default"]["exclude_draft"]["arm"]), (3, "default"))
         self.assertEqual(set(docs["report"]["analysis"]["proof"]["structure"].values()), {"PROVEN"})
+        return docs
 
     def test_c01_swapped_items(self) -> None:
         # The default's condition swapped with item 2's (C07 for a case): the counts fail every branch target,

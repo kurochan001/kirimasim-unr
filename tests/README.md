@@ -46,6 +46,20 @@ python3 -m unittest discover -s tests -p test_example_l2.py -v
 
 `occupancy` は満杯での同時要求で入れ替えを許し、`fifo_data` は読み出しだけを受け付けます。両者で異なる受付条件を使います。
 
+## 対応表の生成器
+
+[試作ツール](../tools/targets/README.md)をビルドして、実行ファイルの絶対パスを `UNR_TARGETS` に指定します。通常の試験では未指定で構いません。
+
+```bash
+export UNR_TARGETS="$PWD/runs/build-targets/unr-targets"
+python3 -m unittest discover -s tests -p test_target_producer.py -v
+./check.sh
+```
+
+`test_target_producer.py` は手書きの2表と、位置、分岐先、親子関係を照合します。非対応の入力を途中で検出した場合も、標準出力が空であることを確かめます。`KIRIMASIM` があれば、入れ子の分岐を固定入力と乱数入力で動かし、元の DUT の各点の実測回数と、出力された条件の成立回数、入力列から計算した分岐先の選択回数を比較します。
+
+`test_u3c.py` の C01、C11 は `KIRIMASIM`、`FORK`、`PROOF_TOOLS` も指定すると、自動生成した表から証明まで実行します。C01 は `NATIVE_VECTORS`、C11 は `NATIVE` があれば両検証器を使います。
+
 ## 受け入れ試験との対応
 
 [受け入れ試験](../docs/acceptance.ja.md)の S01〜S15 は `test_u0_acceptance.py` にあります。試験名の先頭が ID です。

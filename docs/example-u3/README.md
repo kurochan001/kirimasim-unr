@@ -1,6 +1,6 @@
 # U3 の基準回路：cover のない FSM の行と分岐
 
-2026年12月14日 · [受け入れ試験の「U3 の基準回路」](../acceptance.ja.md#コードカバレッジの解析試験) · [仕様の第7節](../spec.ja.md#u3a目標と測定点の対応) · [開発の手順](../development-priorities.ja.md#コードカバレッジの解析手順)
+2026年12月17日 · [受け入れ試験の「U3 の基準回路」](../acceptance.ja.md#コードカバレッジの解析試験) · [仕様の第7節](../spec.ja.md#u3a目標と測定点の対応) · [開発の手順](../development-priorities.ja.md#コードカバレッジの解析手順)
 
 [例題 L0](../example/README.md) と同じ初期状態 `00`、遷移、入力 `en` を持ち、手書きの `cover property` を持たない DUT です。L0 の2つの cover の代わりに、`always_ff` の中の2つの `if` が状態 `10` と `11` を見ます。行と分岐の点から到達の目標を作り（U3a）、探して再生し（U3b）、到達不能を証明する（U3c）ための基準にします。L0 とその固定入力は変えていません。
 
@@ -10,7 +10,7 @@
 | [tb.sv](tb.sv) | L0 と同じテストベンチ。4回の立ち上がりで、`+drive` なら `en=1`、そうでなければ `en=0` |
 | [plan.json](plan.json) | `idle` 用の計画。対象は2つの `if` の真側（`branch`）と代入文（`line`）の4点。`code_targets` で対応表を指す（U3b） |
 | [plan-proof.json](plan-proof.json) | U3c の計画。`plan.json` に `proof` と、対応表の回数を比べる2つ目の実行（`drive`、`code_target_runs`）を足した |
-| [targets.json](targets.json) | 生成器の出力の代わりに手で書いた対応表（`kirimasim-unr.targets/1`）。DUT のすべての文と分岐の13点。`if` の中の代入文は、囲む向きを `parent` に書く |
+| [targets.json](targets.json) | 自動生成の結果と照合する手書きの対応表（`kirimasim-unr.targets/1`）。クロックの立ち上がりで実行する文と分岐の13点。`if` の中の代入文は、囲む向きを `parent` に書く |
 
 ## 再現手順
 
@@ -150,7 +150,7 @@ C02 の回路（[tests/fixtures/u4a/c02](../../tests/fixtures/u4a/c02)）では�
 
 ## まだないもの
 
-- 生成器。置き場所（独自版の N3 か本体の付属ツール）は保守者の判断を待っています（D6）。それまで `targets.json` は手で書いた例です。
+- [生成器の試作](../../tools/targets/README.md)では `targets.json` と同じ13点を作れます。本体への組み込み方と、対応範囲外の構文への拡張は未決定です。
 - DUT の下の階層の点。対応表は DUT 直下の点だけを受け付けます。`case` の項目と `default`、同じ行の複数の文、入れ子の `if`（C01）は、[C01 の回路](../../tests/fixtures/u3a/c01)で確かめました。`?:` の向きは `UNSUPPORTED` です。監視はモジュールの末尾に書くので、generate の構文、関数、名前を宣言するブロックの中の文と信号も `UNSUPPORTED` です（同じ名前の別の信号を読むおそれがあるため。U4a の独立レビュー）。
 - 入力、`assign` のネット、時刻スロットの途中で変わる信号のトグル。クロックの立ち上がりの観測では本体の測定を再現できないので `UNSUPPORTED` です。
 - 乱数刺激を含む複数の実行での回数の比較（C07）。いまは `idle` と `drive` の2つの実行で確かめています。2つの実行がどの誤りを見分けられるかは、試験の作り方に依存します。

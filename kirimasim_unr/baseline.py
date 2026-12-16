@@ -77,6 +77,10 @@ def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
         if not isinstance(new, dict):
             raise _fail("カバレッジがオブジェクトではありません")
         differences = [key for key in COMPARED if new.get(key) != coverage.get(key)]
+        # A newer simulator may supply names for an old run. A name table used
+        # to select a point, however, must be reproduced before publishing it.
+        if "sources" in coverage and new.get("sources") != coverage["sources"]:
+            differences.append("sources")
         record["differences"] = differences
         if "design" in differences:
             raise _fail("design が元の実行と違います。シミュレーションの後で DUT かテストベンチが変わっています。"

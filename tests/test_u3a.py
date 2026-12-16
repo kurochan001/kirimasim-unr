@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +233,18 @@ class Mapping(U3aCase):
 
     def test_example(self) -> None:
         self.assertEqual(self.check(self.table()), {})
+
+    def test_other_file_cannot_supply_a_target_count(self) -> None:
+        rows = self.prepared("idle").coverage.code
+        table = self.table()
+        point = next(p for p in rows if p.instance == "tb.dut" and p.kind == "line" and p.source[1:] == (8, 5))
+        foreign = replace(point, source=(21, *point.source[1:]), source_name="other.sv")
+        for order in (rows + (foreign,), (foreign,) + rows):
+            result = targets.check_mapping(table, order, "tb.dut", "fsm_seen.sv")
+            self.assertIn("DUPLICATE_NAME", {reason for reason, _ in result.problems.values()})
+        renamed = tuple(foreign if p == point else p for p in rows)
+        result = targets.check_mapping(table, renamed, "tb.dut", "fsm_seen.sv")
+        self.assertIn("SOURCE_MISMATCH", {reason for reason, _ in result.problems.values()})
 
     def test_shifted_ordinals(self) -> None:
         # C08: the arm tells a shifted ordinal; the whole statement goes.

@@ -78,7 +78,7 @@ def prepare(plan_text: str) -> Prepared:
     run = check_result(plan, result)
     coverage = check_coverage(coverage_file)
     check_code_selection(run, coverage, f"カバレッジ {coverage_file.text}")
-    points, unselected = classify(plan, coverage)
+    points, unselected = classify(plan, coverage, run.dut_name)
     return Prepared(plan_text, plan, result, coverage_file, sources, dut, run, coverage, points, unselected)
 
 
@@ -98,6 +98,8 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
             "name": target.name,
             "label": target.label,
             "source": {"plan": list(target.source), "coverage": list(row.source) if row else None},
+            **({"source_name": prep.coverage.sources[row.source[0]]}
+               if row and prep.coverage.sources is not None else {}),
             **({"ordinal": target.ordinal, "arm": target.arm} if target.ordinal is not None else {}),
             "counters": (dict(point.directive.counts) if point.directive else
                          {"count": point.code.count} if point.code and point.code.count is not None else None),

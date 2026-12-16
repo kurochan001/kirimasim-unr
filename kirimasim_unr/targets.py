@@ -425,16 +425,19 @@ def relative(instance: str, dut: str) -> str | None:
     return None
 
 
-def check_mapping(table: Table, code: tuple[Any, ...], dut: str) -> Check:
+def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str = "") -> Check:
     """Each target against the measured points of the DUT instance ``dut`` (by position, ordinal and arm)."""
     check = Check()
     measured: dict[tuple[str, str, int, int, int], Any] = {}
+    ambiguous = set()
     arms: dict[tuple[str, int, int], set[int]] = {}
     for point in code:
         inside = relative(point.instance, dut)
         if inside is None or point.count is None:
             continue
         key = (point.kind, inside, point.source[1], point.source[2], point.ordinal)
+        if key in measured:
+            ambiguous.add(key)
         measured[key] = point
         if point.kind == "branch":
             arms.setdefault((inside, point.source[1], point.source[2]), set()).add(point.ordinal)
@@ -445,6 +448,12 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str) -> Check:
             check.fail(target, TARGET_NOT_FOUND,
                        f"対応表の {target.id} が指す {target.kind} の点（行 {target.line}、列 {target.column}、"
                        f"番号 {target.ordinal}）が測定にありません")
+        elif target.key in ambiguous:
+            # targets/1 carries no file names. Never let a later row replace
+            # another file's counts in a proof, even when scan can tell them apart.
+            check.fail(target, "DUPLICATE_NAME", f"対応表の {target.id} が複数のファイルの点に一致します")
+        elif point.source_name and point.source_name != dut_name:
+            check.fail(target, "SOURCE_MISMATCH", f"対応表の {target.id} の位置が formal.source と違います")
         elif point.arm != target.arm:
             check.fail(target, ARM_MISMATCH,
                        f"対応表の {target.id} は arm {target.arm!r} ですが、測定の点は {point.arm!r} です。"
@@ -750,14 +759,14 @@ def check(table: Table, prep: Any, simulator: Path, work: Path,
     dut_text = prep.dut.data.decode("utf-8")
     check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
     code = prep.coverage.code or ()
-    result = check_mapping(table, code, plan.instance)
+    result = check_mapping(table, code, plan.instance, prep.run.dut_name)
     monitored, line = monitor_source(dut_text, table, plan.clock)
     run = run_monitors(simulator, prep.run.args, prep.run.directory, dut_argument(plan, prep.run), monitored, work)
     result.record["monitor"] = dict(run.record, line=line)
     check_counts(table, result, code, plan.instance, run, line)
     others = []
     for n, (name, simulation, measured) in enumerate(more, 2):
-        sub = check_mapping(table, measured, plan.instance)
+        sub = check_mapping(table, measured, plan.instance, simulation.dut_name)
         sub_run = run_monitors(simulator, simulation.args, simulation.directory, dut_argument(plan, simulation),
                                monitored, work.parent / f"{work.name}-{n}")
         check_counts(table, sub, measured, plan.instance, sub_run, line)

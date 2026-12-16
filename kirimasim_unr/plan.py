@@ -115,6 +115,9 @@ class Plan:
     code_targets: PlanFile | None = None
     # U3c. More runs of the same design (result, coverage) on which the table's counts are compared.
     code_target_runs: tuple[tuple[PlanFile, PlanFile], ...] = ()
+    # K1: optional snapshot of the producer's name table when the plan was written.
+    # The order of simulation.sources (the command line) has no relation to this table.
+    source_names: tuple[str, ...] | None = None
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -150,8 +153,11 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     base = path.parent
 
     sim = require_object(
-        data["simulation"], display, "simulation", ("result", "coverage", "top", "instance", "sources")
+        data["simulation"], display, "simulation", ("result", "coverage", "top", "instance", "sources"),
+        ("source_names",)
     )
+    names = (source_names(sim["source_names"], display, "simulation.source_names")
+             if "source_names" in sim else None)
     result = _plan_file(sim["result"], display, "simulation.result", base)
     coverage = _plan_file(sim["coverage"], display, "simulation.coverage", base)
     top = _identifier(sim["top"], display, "simulation.top")
@@ -199,6 +205,10 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     overrides = _overrides(formal["parameter_overrides"], display) if "parameter_overrides" in formal else None
 
     targets = _targets(data["targets"], display, instance)
+    if names is not None:
+        for target in targets:
+            if target.source[0] >= len(names):
+                raise InputError(display, f"targets[{target.index}].source[0]", "simulation.source_names の範囲外です")
     code_targets = None
     runs: list[tuple[PlanFile, PlanFile]] = []
     if "code_targets" in data:
@@ -246,7 +256,18 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         proof=proof,
         code_targets=code_targets,
         code_target_runs=tuple(runs),
+        source_names=names,
     )
+
+
+def source_names(value: Any, display: str, field: str) -> tuple[str, ...]:
+    """K1 paths are relative names, never files to open. Empty means outside the coverage root."""
+    entries = require_list(value, display, field)
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, str) or "\0" in entry or (
+                entry and any(part in ("", ".", "..") for part in entry.split("/"))):
+            raise InputError(display, f"{field}[{i}]", "カバレッジのルートからの相対名か空文字列が必要です")
+    return tuple(entries)
 
 
 def _plan_file(value: Any, display: str, field: str, base: Path) -> PlanFile:

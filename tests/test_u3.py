@@ -241,7 +241,7 @@ class Rejected(CodeCase):
         ("a row twice", lambda d: d["code"]["points"].append(d["code"]["points"][0]), "重複"),
         ("negative count", lambda d: d["code"]["points"][0].update(count=-1), "code.points[0].count"),
         ("measured without instance", lambda d: d["code"]["points"][0].update(instance=""), "no-instance"),
-        ("an unknown member", lambda d: d["code"]["points"][0].update(extra=1), "extra"),
+        ("count and reason", lambda d: d["code"]["points"][0].update(reason="loop"), "reason"),
     ]
 
     def test_plans(self) -> None:

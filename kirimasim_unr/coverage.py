@@ -24,7 +24,7 @@ from .jsonutil import (
     require_uint,
     sha256_hex,
 )
-from .plan import CODE_KINDS, DIRECTIVE_KINDS, SUPPORTED_KIND, TOGGLE_ARM, Plan, PlanFile, Target
+from .plan import CODE_KINDS, DIRECTIVE_KINDS, SUPPORTED_KIND, TOGGLE_ARM, Plan, PlanFile, Target, source_names
 
 RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
@@ -32,7 +32,7 @@ COVERAGE_DEFINITIONS = "functional-1"
 
 # The simulator options that U0 accepts (spec IN-02.2): the base form, plus
 # --seed and --fail-on-error, which change neither the design nor the files.
-VALUE_OPTIONS = ("state", "top", "coverage", "result", "seed", "code-coverage", "coverage-scope")
+VALUE_OPTIONS = ("state", "top", "coverage", "result", "seed", "code-coverage", "coverage-scope", "coverage-root")
 # --coverage-scope may be given more than once (the union of the instances).
 REPEATED_OPTIONS = ("coverage-scope",)
 FLAG_OPTIONS = ("fail-on-error",)
@@ -69,7 +69,6 @@ COUNTER_NAMES = {
 }
 POINT_KINDS = ("coverpoint-bin", "cross-bin", "coverpoint-default-bin")
 UNMEASURED_KINDS = ("coverpoint-bin", "cross-bin")
-ITEM_OPTIONS = ("goal", "comment", "cross_num_print_missing")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -109,6 +108,7 @@ class SimulationRun:
     code_kinds: tuple[str, ...] = ()  # --code-coverage, in the order given; empty without it.
     code_scopes: tuple[str, ...] = ()  # Every --coverage-scope; empty for the whole design.
     sources: tuple[str, ...] = ()  # The source arguments as recorded, in order.
+    dut_name: str = ""  # The formal source relative to the K1 root, when recoverable.
 
 
 def check_result(plan: Plan, result: InputFile) -> SimulationRun:
@@ -183,6 +183,16 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
     for i, (arg, planned) in enumerate(zip(sources, plan.sources)):
         _same_file(src, "ソース", arg, cwd, planned.path, f"simulation.sources[{i}]")
 
+    root = Path(options.get("coverage-root", "."))
+    dut_name = ""
+    if cwd is not None or root.is_absolute():
+        try:
+            root = (cwd / root if cwd is not None else root).resolve()
+            dut_name = plan.formal_source.path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            pass  # Outside the root: kirimasim writes the empty string.
+        except (OSError, RuntimeError) as error:
+            raise InputError(src, "args", f"--coverage-root を解決できません（{error}）") from None
     return SimulationRun(
         tool=dict(tool),
         seed=seed,
@@ -196,6 +206,7 @@ def check_result(plan: Plan, result: InputFile) -> SimulationRun:
         code_kinds=tuple(options["code-coverage"].split(",")) if "code-coverage" in options else (),
         code_scopes=tuple(scopes),
         sources=tuple(sources),
+        dut_name=dut_name,
     )
 
 
@@ -218,7 +229,7 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
         if not accepted:
             raise InputError(src, "args",
                              f"受理するオプションではありません: {arg}（基準形と --seed、--fail-on-error、"
-                             "--code-coverage、--coverage-scope だけを受理します）")
+                             "--code-coverage、--coverage-scope、--coverage-root だけを受理します）")
         if name in options and name not in REPEATED_OPTIONS:
             raise InputError(src, "args", f"--{name} が2回あります")
         if equals and not value:
@@ -307,6 +318,7 @@ class CodePoint:
     arm: str
     count: int | None   # None for an unmeasured row.
     reason: str | None  # The unmeasured reason (loop, constant-folded, initializer, ...).
+    source_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -318,6 +330,7 @@ class Coverage:
     code: tuple[CodePoint, ...] | None = None  # None without the code part.
     code_kinds: tuple[str, ...] = ()
     code_scopes: tuple[str, ...] = ()
+    sources: tuple[str, ...] | None = None
 
 
 def check_coverage(coverage: InputFile) -> Coverage:
@@ -326,7 +339,8 @@ def check_coverage(coverage: InputFile) -> Coverage:
     doc = load_json(coverage.data, src)
     require_object(doc, src, None,
                    ("schema", "definitions", "design", "instances", "points", "unmeasured", "directives"),
-                   ("code",))
+                   allow_unknown=True)
+    names = source_names(doc["sources"], src, "sources") if "sources" in doc else None
     if doc["schema"] != COVERAGE_SCHEMA:
         raise InputError(src, "schema", f"未知の版 {doc['schema']!r} です（{COVERAGE_SCHEMA} だけを受理します）")
     if doc["definitions"] != COVERAGE_DEFINITIONS:
@@ -340,7 +354,7 @@ def check_coverage(coverage: InputFile) -> Coverage:
     for i, row in enumerate(require_list(doc["instances"], src, "instances")):
         field_name = f"instances[{i}]"
         require_object(row, src, field_name, ("id", "type", "items", "percentage"),
-                       ("weight", "name", "goal", "comment"))
+                       allow_unknown=True)
         key = _instance_id(row["id"], src, join(field_name, "id"))
         if key in instances:
             raise InputError(src, join(field_name, "id"), "インスタンス ID が重複しています")
@@ -356,8 +370,8 @@ def check_coverage(coverage: InputFile) -> Coverage:
         field_name = f"points[{i}]"
         require_object(row, src, field_name,
                        ("instance", "point", "bin", "kind", "label", "source", "bins", "at_least", "weight",
-                        "hits"), ITEM_OPTIONS)
-        kind = _bin_row(row, src, field_name, instances, POINT_KINDS)
+                        "hits"), allow_unknown=True)
+        kind = _bin_row(row, src, field_name, instances, POINT_KINDS, names)
         require_uint(row["bin"], src, join(field_name, "bin"), limit=U32)
         require_uint(row["hits"], src, join(field_name, "hits"))
         point_kinds[kind] += 1
@@ -367,8 +381,8 @@ def check_coverage(coverage: InputFile) -> Coverage:
         field_name = f"unmeasured[{i}]"
         require_object(row, src, field_name,
                        ("instance", "point", "kind", "label", "source", "bins", "at_least", "weight",
-                        "reason"), ITEM_OPTIONS)
-        kind = _bin_row(row, src, field_name, instances, UNMEASURED_KINDS)
+                        "reason"), allow_unknown=True)
+        kind = _bin_row(row, src, field_name, instances, UNMEASURED_KINDS, names)
         require_text(row["reason"], src, join(field_name, "reason"))
         unmeasured_kinds[kind] += 1
 
@@ -379,13 +393,13 @@ def check_coverage(coverage: InputFile) -> Coverage:
         if type(row) is not dict:
             raise InputError(src, field_name, "JSON のオブジェクトではありません")
         kind = row.get("kind")
-        if kind not in COUNTER_NAMES:
+        if not isinstance(kind, str) or kind not in COUNTER_NAMES:
             raise InputError(src, join(field_name, "kind"), f"未知の種類 {kind!r} です")
-        names = COUNTER_NAMES[kind]
-        require_object(row, src, field_name, ("kind", "name", "source") + names)
+        counters = COUNTER_NAMES[kind]
+        require_object(row, src, field_name, ("kind", "name", "source") + counters, allow_unknown=True)
         name = require_text(row["name"], src, join(field_name, "name"))
-        source = _source(row["source"], src, join(field_name, "source"))
-        counts = {key: require_uint(row[key], src, join(field_name, key)) for key in names}
+        source = _source(row["source"], src, join(field_name, "source"), names)
+        counts = {key: require_uint(row[key], src, join(field_name, key)) for key in counters}
         _check_counters(kind, counts, src, field_name)
         key = (kind, name, source)
         if key in seen:
@@ -393,13 +407,15 @@ def check_coverage(coverage: InputFile) -> Coverage:
         seen.add(key)
         directives.append(Directive(i, kind, name, source, counts))
 
-    code, code_kinds, code_scopes = _check_code(doc["code"], src) if "code" in doc else (None, (), ())
-    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds, code, code_kinds, code_scopes)
+    code, code_kinds, code_scopes = _check_code(doc["code"], src, names) if "code" in doc else (None, (), ())
+    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds, code, code_kinds, code_scopes, names)
 
 
-def _check_code(value: Any, src: str) -> tuple[tuple[CodePoint, ...], tuple[str, ...], tuple[str, ...]]:
+def _check_code(value: Any, src: str, names: tuple[str, ...] | None
+                ) -> tuple[tuple[CodePoint, ...], tuple[str, ...], tuple[str, ...]]:
     """The code part of a --code-coverage run (kirimasim ASSERTION_COVERAGE_SPEC, P12 M1 to M3)."""
-    code = require_object(value, src, "code", ("definitions", "kinds", "scopes", "points", "unmeasured"))
+    code = require_object(value, src, "code", ("definitions", "kinds", "scopes", "points", "unmeasured"),
+                          allow_unknown=True)
     kinds = tuple(require_text(k, src, f"code.kinds[{i}]") for i, k in enumerate(require_list(code["kinds"], src,
                                                                                                "code.kinds")))
     if not kinds or len(set(kinds)) != len(kinds) or any(k not in CODE_KINDS for k in kinds):
@@ -419,7 +435,10 @@ def _check_code(value: Any, src: str) -> tuple[tuple[CodePoint, ...], tuple[str,
         for i, row in enumerate(require_list(code[part], src, f"code.{part}")):
             field_name = f"code.{part}[{i}]"
             last = "count" if counted else "reason"
-            require_object(row, src, field_name, ("kind", "instance", "source", "ordinal", "arm", last))
+            require_object(row, src, field_name, ("kind", "instance", "source", "ordinal", "arm", last),
+                           allow_unknown=True)
+            if ("reason" if counted else "count") in row:
+                raise InputError(src, field_name, "count と reason は同時に指定できません")
             kind = row["kind"]
             if kind not in kinds:
                 raise InputError(src, join(field_name, "kind"), f"選択されていない種類 {kind!r} です")
@@ -430,7 +449,7 @@ def _check_code(value: Any, src: str) -> tuple[tuple[CodePoint, ...], tuple[str,
                 raise InputError(src, join(field_name, "instance"), "空のパスは理由 no-instance の未計測の行だけです")
             if instance and scopes and not any(instance == s or instance.startswith(s + ".") for s in scopes):
                 raise InputError(src, join(field_name, "instance"), f"{instance} は code.scopes の外です")
-            source = _source(row["source"], src, join(field_name, "source"))
+            source = _source(row["source"], src, join(field_name, "source"), names)
             ordinal = require_uint(row["ordinal"], src, join(field_name, "ordinal"), limit=U32)
             if type(row["arm"]) is not str:
                 raise InputError(src, join(field_name, "arm"), "文字列ではありません")
@@ -443,7 +462,8 @@ def _check_code(value: Any, src: str) -> tuple[tuple[CodePoint, ...], tuple[str,
             seen.add(key)
             count = require_uint(row["count"], src, join(field_name, "count")) if counted else None
             reason = None if counted else require_text(row["reason"], src, join(field_name, "reason"))
-            rows.append(CodePoint(len(rows), kind, instance, source, ordinal, row["arm"], count, reason))
+            rows.append(CodePoint(len(rows), kind, instance, source, ordinal, row["arm"], count, reason,
+                                  names[source[0]] if names is not None else ""))
     return tuple(rows), kinds, scopes
 
 
@@ -455,7 +475,8 @@ def _instance_id(value: Any, src: str, field_name: str) -> tuple[int, ...]:
     return tuple(require_uint(n, src, f"{field_name}[{k}]", limit=limits[k]) for k, n in enumerate(items))
 
 
-def _bin_row(row: dict[str, Any], src: str, field_name: str, instances: set, kinds: tuple[str, ...]) -> str:
+def _bin_row(row: dict[str, Any], src: str, field_name: str, instances: set, kinds: tuple[str, ...],
+             names: tuple[str, ...] | None) -> str:
     if _instance_id(row["instance"], src, join(field_name, "instance")) not in instances:
         raise InputError(src, join(field_name, "instance"), "instances にないインスタンスです")
     kind = row["kind"]
@@ -464,17 +485,20 @@ def _bin_row(row: dict[str, Any], src: str, field_name: str, instances: set, kin
     require_uint(row["point"], src, join(field_name, "point"), limit=U32)
     if type(row["label"]) is not str:
         raise InputError(src, join(field_name, "label"), "文字列ではありません")
-    _source(row["source"], src, join(field_name, "source"))
+    _source(row["source"], src, join(field_name, "source"), names)
     for key in ("bins", "at_least", "weight"):
         require_uint(row[key], src, join(field_name, key), limit=U32)
     return kind
 
 
-def _source(value: Any, src: str, field_name: str) -> tuple[int, int, int]:
+def _source(value: Any, src: str, field_name: str, names: tuple[str, ...] | None) -> tuple[int, int, int]:
     items = require_list(value, src, field_name)
     if len(items) != 3:
         raise InputError(src, field_name, "ファイル番号・行・列の3整数ではありません")
-    return tuple(require_uint(n, src, f"{field_name}[{k}]", limit=U32) for k, n in enumerate(items))  # type: ignore[return-value]
+    position = tuple(require_uint(n, src, f"{field_name}[{k}]", limit=U32) for k, n in enumerate(items))
+    if names is not None and position[0] >= len(names):
+        raise InputError(src, f"{field_name}[0]", "sources の範囲外です")
+    return position  # type: ignore[return-value]
 
 
 def _check_counters(kind: str, counts: dict[str, int], src: str, field_name: str) -> None:
@@ -509,13 +533,18 @@ class PointResult:
     code: CodePoint | None = None  # The matched row of a code target.
 
 
-def classify(plan: Plan, coverage: Coverage) -> tuple[list[PointResult], dict[str, Counter]]:
+def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[PointResult], dict[str, Counter]]:
     """Classify each planned target and count the measurement items outside the plan."""
     results: list[PointResult] = []
     matched: set[int] = set()
     matched_code: set[int] = set()
     for target in plan.targets:
-        result = _classify_code(target, coverage) if target.kind in CODE_KINDS else _classify_target(target, coverage)
+        # An old plan knows the source of a point directly in the DUT, but not
+        # the file of an arbitrary child. Never index the command-line sources.
+        expected = (plan.source_names[target.source[0]] if plan.source_names is not None else
+                    dut_name if target.kind in DIRECTIVE_KINDS or target.name == plan.instance else "")
+        result = (_classify_code(target, coverage, expected) if target.kind in CODE_KINDS
+                  else _classify_target(target, coverage, expected))
         if result.directive is not None:
             matched.add(result.directive.index)
         if result.code is not None:
@@ -549,7 +578,15 @@ def check_code_selection(run: SimulationRun, coverage: Coverage, src: str) -> No
                                              f"{list(run.code_scopes)!r} と違います")
 
 
-def _classify_code(target: Target, coverage: Coverage) -> PointResult:
+def _by_source[T: (CodePoint, Directive)](rows: list[T], coverage: Coverage, expected: str) -> list[T]:
+    """Exclude only positively different files. An unnamed twin is still ambiguous."""
+    names = coverage.sources
+    if not expected or names is None:
+        return rows
+    return [r for r in rows if names[r.source[0]] in ("", expected)]
+
+
+def _classify_code(target: Target, coverage: Coverage, expected: str) -> PointResult:
     """A line, branch or toggle point: kind, instance, line, column and ordinal must match (IN-04).
 
     A toggle point is one direction of one bit of a declaration (``rise@3``): kirimasim counts it,
@@ -564,19 +601,22 @@ def _classify_code(target: Target, coverage: Coverage) -> PointResult:
                            detail=f"この実行は {target.kind} を計測していません（{', '.join(coverage.code_kinds)}）")
     same = [r for r in coverage.code if (r.kind, r.instance, r.source[1:], r.ordinal)
             == (target.kind, target.name, target.source[1:], target.ordinal)]
-    if len(same) > 1:
+    matching = _by_source(same, coverage, expected)
+    if same and not matching:
+        return PointResult(target, MAPPING_ERROR, SOURCE_MISMATCH, detail=f"{where} のファイルが {expected} と違います")
+    if len(matching) > 1:
         # Two files with the same line and column: only the file number tells them apart, and the file
         # number is not stable (IN-04), so the plan cannot pick one (an included file, for example).
         return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME,
-                           detail=f"{where} の行が {len(same)} 個あり、ファイル番号でしか区別できません")
-    if not same:
+                           detail=f"{where} の行が {len(matching)} 個あり、ファイル名で区別できません")
+    if not matching:
         return PointResult(target, MAPPING_ERROR, NOT_FOUND, detail=f"カバレッジに {where} の点がありません")
-    row = same[0]
+    row = matching[0]
     if row.arm != target.arm:
         return PointResult(target, MAPPING_ERROR, ARM_MISMATCH,
                            detail=f"{where} の arm が {row.arm!r} で、計画の {target.arm!r} と違います")
     result = PointResult(target, "", code=row)
-    if row.source[0] != target.source[0]:
+    if coverage.sources is None and row.source[0] != target.source[0]:
         result.warnings.append({"code": SOURCE_FILE_NUMBER_CHANGED,
                                 "plan": target.source[0], "coverage": row.source[0]})
     if row.count is None:
@@ -587,7 +627,7 @@ def _classify_code(target: Target, coverage: Coverage) -> PointResult:
     return result
 
 
-def _classify_target(target: Target, coverage: Coverage) -> PointResult:
+def _classify_target(target: Target, coverage: Coverage, expected: str) -> PointResult:
     if target.kind not in DIRECTIVE_KINDS:
         # A bin row has no full hierarchical name to match: its covergroup
         # instance is an opaque id. U0 cannot tell which rows the target
@@ -606,6 +646,10 @@ def _classify_target(target: Target, coverage: Coverage) -> PointResult:
         kinds = ", ".join(sorted({d.kind for d in same_name}))
         return PointResult(target, MAPPING_ERROR, KIND_MISMATCH,
                            detail=f"{target.name} の種類が {kinds} で、計画の {target.kind} と違います")
+    same_kind = _by_source(same_kind, coverage, expected)
+    if not same_kind:
+        return PointResult(target, MAPPING_ERROR, SOURCE_MISMATCH,
+                           detail=f"{target.name} のファイルが {expected} と違います")
     if len(same_kind) > 1:
         return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME,
                            detail=f"{target.kind} {target.name} の行が {len(same_kind)} 個あります")
@@ -617,7 +661,7 @@ def _classify_target(target: Target, coverage: Coverage) -> PointResult:
                     f"計画の行 {target.source[1]} 列 {target.source[2]} と違います"),
         )
     result = PointResult(target, "", directive=row)
-    if row.source[0] != target.source[0]:
+    if coverage.sources is None and row.source[0] != target.source[0]:
         # The file number is opaque: it follows the whole design (plan review R1).
         result.warnings.append({"code": SOURCE_FILE_NUMBER_CHANGED,
                                 "plan": target.source[0], "coverage": row.source[0]})

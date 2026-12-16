@@ -213,6 +213,15 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             outcomes[point.target.id] = _scan_outcome(point)
             continue
         target = point.target
+        row = point.code or point.directive
+        assert row is not None
+        if prep.coverage.sources is not None:
+            name = prep.coverage.sources[row.source[0]]
+            if name and name != prep.run.dut_name:
+                outcomes[target.id] = _outcome(
+                    "UNSUPPORTED", "SOURCE_NOT_IN_DUT", EXIT_UNDECIDED,
+                    f"{name} の位置を単一の formal.source に対応付けられません")
+                continue
         if point.code is not None:
             # A line, branch or toggle is searched through a generated target (U3b, U4a). Without a table
             # there is none: the generator belongs beside the simulator's slang (spec section 7, decision D6).

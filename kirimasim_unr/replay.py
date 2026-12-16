@@ -130,22 +130,23 @@ def read_witness(run_dir: Path, vcd_text: str, top: str, label: str, sample: int
     return Witness(sample, signals, rows, list(inputs))
 
 
-def witness_from_trace(trace: list[dict[str, int]], sample: int,
-                       inputs: tuple[FormalInput, ...]) -> Witness:
+def witness_from_trace(trace: list[dict[str, int | str]], sample: int,
+                       inputs: tuple[FormalInput, ...], signals: dict[str, Any] | None = None) -> Witness:
     """The native checker's ``trace`` as a witness (its shape is checked with the report).
 
-    The trace does not tell inputs from registers; the plan's formal.inputs do.
-    Every value is one bit in the native checker's scope.
+    Legacy traces have only scalars. Native vectors are raw bits in declaration
+    order (leftmost bit first), even for signed or ascending declarations.
     """
     names = list(trace[0])
+    widths = {name: signals[name]["width"] if signals is not None else 1 for name in names}
     for item in inputs:
         if item.name not in names:
             raise _plan_mismatch(f"計画の入力 {item.name} が検証器の到達例（trace）にありません。"
                                  "formal.inputs が DUT の入力ポートと合っているか確かめてください")
-        if item.width != 1:
-            raise _plan_mismatch(f"計画の入力 {item.name} の幅 {item.width} が、到達例の幅 1 と違います")
+        if item.width != widths[item.name]:
+            raise _plan_mismatch(f"計画の入力 {item.name} の幅 {item.width} が、到達例の幅 {widths[item.name]} と違います")
     rows = [{name: str(row[name]) for name in names} for row in trace]
-    return Witness(sample, [(name, 1) for name in names], rows, list(inputs))
+    return Witness(sample, list(widths.items()), rows, list(inputs))
 
 
 # ---------------------------------------------------------------------- replay

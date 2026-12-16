@@ -566,6 +566,16 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         inventory = backends.check_inventory(run, plan.assumptions, _covers_in_instance(prep) | monitors,
                                              [_label(p, generated) for p in targets])
         problem = inventory or problem
+        if inventory is None and backend.witness == "trace" and run.report and "signals" in run.report:
+            # Also check a completed miss with no trace: an input classified
+            # as state would change the model on which the bound was checked.
+            signals = run.report["signals"]
+            planned = {i.name: i.width for i in plan.inputs}
+            declared = {n: s["width"] for n, s in signals.items()
+                        if s.get("kind") == "input" or ("kind" not in s and n in planned)}
+            if planned != declared or plan.clock in signals:
+                problem = Problem("MAPPING_ERROR", "FORMAL_INPUTS_MISMATCH", EXIT_INPUT,
+                                  "独自版の signals が計画の入力の名前、幅またはクロックと一致しません")
     search.problem = problem
     summary = run.summary()
     if problem is not None:
@@ -669,7 +679,8 @@ def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], la
                                    plan.clock, plan.inputs)
         else:
             record["trace"] = "report.json"
-            witness = witness_from_trace(prop["trace"], prop["sample"], plan.inputs)
+            assert run.report is not None
+            witness = witness_from_trace(prop["trace"], prop["sample"], plan.inputs, run.report.get("signals"))
         record["witness"] = {"signals": [{"name": n, "width": w} for n, w in witness.signals],
                              "samples": witness.rows}
         record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay", code))

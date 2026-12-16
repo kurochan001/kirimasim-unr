@@ -56,7 +56,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `schema` | `kirimasim-unr.plan/1` だけを受理 |
 | `simulation` | `result`、`coverage`、`top`、DUT の完全階層名 `instance`、コンパイル順の `sources`。重複ファイルや存在しない入力を拒否 |
 | `formal` | `top`、`source`、`clock=clk`、`edge=posedge`、`initial=declared_or_free`。初期版はテストベンチを含まない単一 DUT ファイルで、simulation 側と同じ RTL を指定 |
-| `formal.inputs` | クロックを除く DUT の入力ポートの全リスト。各要素は `name` と `width`。空の場合も明示。重複、クロックと同じ名前、幅1未満を拒否。到達例の再生に使う。U1a・U1b の幅は1だけ。多ビットは U1c からで、フォーク単独の結果に限る |
+| `formal.inputs` | クロックを除く DUT の入力ポートの全リスト。各要素は `name` と `width`。空の場合も明示。重複、クロックと同じ名前、幅1未満を拒否。到達例の再生に使う。U1a・U1b の幅は1だけ。多ビットはフォークと、信号表を出す独自版で扱う |
 | `formal.assumptions` | 有効な仮定ラベルの全リスト。空の場合も明示。初期版は DUT に書いた仮定だけを許可。仮定を追加・削除した場合は別条件として扱う |
 | `formal.depth` ・ `timeout_s` | 深さは2〜256の整数。時間制限は検証器ごとの正の整数秒。起動と解析も含む |
 | `formal.backends` | `informal`、`native` の重複のない非空リスト。選択した方式の未実行や欠落を成功扱いしない |
@@ -70,7 +70,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
 
-`formal.inputs` を計画に書く理由は2つあります。検証器の到達例からは入力と状態を区別できません。独自版の `trace` は信号名と値の対応だけで、フォークの VCD は共通試験でも設計ごとに手書きした信号表で読んでいます。本体の設計照会（P8 の `kirimasim inspect`）は計画を書いた時点では提案中でした。P8 M1 が入った本体（2026年12月13日に承認。7576f3bf 以降）では、`analyze` が計画の値を照会結果と照合します（BMC-01 の「計画と設計の照合」）。DUT インスタンスのパラメーター上書きも、照会で値を比べて確かめます。照会できない本体では、計画での申告（`formal.parameter_overrides`）だけを根拠にし、申告がなければ除外候補を出しません（PR-02）。
+`formal.inputs` を計画に書く理由は2つあります。旧版の検証器の到達例からは入力と状態を区別できません。旧独自版の `trace` は信号名と値の対応だけで、フォークの VCD は共通試験でも設計ごとに手書きした信号表で読んでいます。本体の設計照会（P8 の `kirimasim inspect`）は計画を書いた時点では提案中でした。P8 M1 が入った本体（2026年12月13日に承認。7576f3bf 以降）では、`analyze` が計画の値を照会結果と照合します（BMC-01 の「計画と設計の照合」）。DUT インスタンスのパラメーター上書きも、照会で値を比べて確かめます。照会できない本体では、計画での申告（`formal.parameter_overrides`）だけを根拠にし、申告がなければ除外候補を出しません（PR-02）。
 
 ### IN-02　シミュレーションの成立確認
 
@@ -183,7 +183,7 @@ kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 
 ### BMC-01　既存の検証器との接続
 
-U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力と状態、同期更新、1サンプルで条件が決まる名前付き `cover property` を共通範囲とします。対象外の構文や未解決モジュールは `UNSUPPORTED` とします。ブラックボックスへの暗黙の置換は禁止です。U1c は InFormal 単独で多ビットの信号と初回リセットの仮定を扱います。共通範囲の外で得た結果は、両方式の試験の合格に数えません。
+U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力と状態、同期更新、1サンプルで条件が決まる名前付き `cover property` を共通範囲とします。対象外の構文や未解決モジュールは `UNSUPPORTED` とします。ブラックボックスへの暗黙の置換は禁止です。U1c は InFormal と、多ビット対応の独自版で多ビットの信号と初回リセットの仮定を扱います。共通範囲の外で得た結果は、両方式の試験の合格に数えません。
 
 1. 実行前にトップ、DUT ソースと展開条件、ラベル、仮定、初期値を照合します。テスト刺激、乱数の値、未達時の固定入力を仮定に取り込みません。
 2. `kirimasim-formal` と `kirimasim-formal-native` の各実行ファイルへ `TOP DEPTH SOURCE.sv NEW_DIR` を引数配列で渡します。同一モデルの cover はまとめて探索できます。コマンド文字列の評価は行いません。各出力先を分離し、時間超過時は子プロセスも停止してログを残します。
@@ -231,7 +231,7 @@ U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力�
 
 到達例の検査は、UNR 自身の構造検査と kirimasim での再生に分けます。UNR は SystemVerilog の式や遷移を自分で評価しません。共通試験の検算は設計ごとに手書きしたモデルを使いますが、UNR は任意の DUT を扱います。遷移、仮定、目標の正しさは、元の DUT を4値で動かして確かめます。
 
-1. **構造検査**　フォークの `vcd` と独自版の `trace` をサンプル列に正規化します。`formal.inputs` の全信号があること、信号名とビット幅、値が0か1であること、サンプル数が `sample+1` であること、`0 <= sample < depth` を検査します。出力先外を指す証拠のパスを拒否します。
+1. **構造検査**　フォークの `vcd` と独自版の `trace` をサンプル列に正規化します。`formal.inputs` の全信号があること、信号名とビット幅、値が0か1であること、サンプル数が `sample+1` であること、`0 <= sample < depth` を検査します。出力先外を指す証拠のパスを拒否します。独自版の `signals` がある場合は、[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a8/docs/spec-0.3.ja.md)に沿って、各信号の幅が左右の整数の添字の差の絶対値に1を足した値で、`signed` が真偽値であることを検査します。全サンプルで信号集合が表と一致し、幅1は整数の0か1、多ビットは左端を最上位とする幅どおりの2進文字列でなければなりません。符号の変換やゼロの補完はしません。`kind` がある場合は入力の集合と幅も計画に照らします。表を持たない旧独自版の形式では幅1の整数だけを受け取ります。
 2. **再生**　`formal.inputs` から再生用のテストベンチを生成し、計画と同じ DUT ファイルを変更せずに実体化します。各サンプルの入力をクロックの立ち上がり前に駆動し、`--state=4`、`--fail-on-error`、波形出力を付けて実行します。再生の結果ファイルの `diagnostics` は警告0・エラー0を要求します。生成したテストベンチは DUT の出力ポートをつながないので、その警告（`unconnected-output-port`）だけを `-Wno-unconnected-output-port` で止めます。計画に書き漏らした入力は、本体の未接続ポートの警告でここで検出し、計画の不備として扱います。内部状態の強制代入、`--init-values` の変更、DUT の書き換えで証拠を成立させてはいけません。
 3. **状態の照合**　再生の波形から各立ち上がり直前の値を読み、到達例の全信号を全サンプルで、ビットごとに比べます。どこかのビットで0と1が食い違えば0と1の食い違い、そうでなく到達例が0か1としたビットが X・Z なら X・Z の食い違いです。時点0の X・Z は、リセットなどで上書きされて時点1以降の照合と到達時点の確認がすべて通れば、到達例はその値に依存していないので `REACHABLE` を妨げません。X・Z だった信号は証拠に記録します。DUT 内の assume は本体がアサーションとして検査するので、再生の `assertion_failures=0` も要求します。これが到達例の遷移と仮定の検査です。
 4. **到達時点の確認**　カバレッジは成功数の合計だけを持ちます。立ち上がりを `sample` 回で打ち切った再生と `sample+1` 回の再生を比べ、対象の `attempts` が各回数に等しく、`successes` の差がちょうど1であることを確認します。`sample=0` では1回の再生で `successes=1` を確認します。再生ごとのカバレッジ、結果、波形を証拠に保存します。
@@ -284,7 +284,7 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 
 2026年12月14日の U2b は、開発の優先順位の D5 の推奨案（経路 A を先に実装し、確かめた範囲を表示して候補に含める）で実装しました。保守者が別案を選んだら直します。
 
-1. `analyze` は U1 の探索の後、DUT を証拠のディレクトリに写し、上流シェルに `analyze -sv12`、`elaborate -top`、`clock`、`reset -none`、`set_engines informal-bmc informal-ic3`、`prove -all` の Tcl と `--certificate` を渡して、DUT のすべての cover を1回で証明にかけます。2以上の k-induction は証明書を出さないので使いません。
+1. `analyze` は U1 の探索の後、DUT を証拠のディレクトリに写し、上流シェルに `analyze -sv12`、`elaborate -top`、`clock`、`reset -none`、`set_engines informal-bmc informal-ic3`、 `prove -property [get_property_list -include {type cover}]` の Tcl と `--certificate` を渡して、DUT のすべての cover を1回で証明にかけます。2以上の k-induction は証明書を出さないので使いません。
 2. シェルの性質と仮定の一覧、`informal.shell/1` の報告、証明書の要約を計画とカバレッジに照らします。要約が指す Btor2 のモデルは、この実行の `work/` にあり、唯一の `bad` が `<formal.top>.<ラベル>`、制約が有効な仮定とちょうど一致しなければなりません。要約の `file` と `bit_level_model` は、そのモデルの名前から決まるファイル（`prop_N.btor2.cert.aig` か `prop_N.btor2.trace`、`prop_N.btor2.model.aig`）だけを認めます。別の cover の証明書を借りられないようにするためです。ビットレベルのモデルの入力・ラッチ・bad・制約の数も Btor2 と合わせます。違えば `ERROR`（`CERTIFICATE_MODEL_MISMATCH`、`ASSUMPTIONS_MISMATCH`、`PROOF_REPORT_INVALID`）です。
 3. 到達不能の証明書は Certifaiger、`aigsplit`、`aigtocnf`、Kissat ですべての条件が充足不能（終了値20）、到達の証明書は `aigsim` で bad に届くことを確かめます。1つでも認められなければ、その実行の結論をすべて使わず `ERROR`（`CERTIFICATE_INVALID`）、時間切れは `INCONCLUSIVE`（`CERTIFICATE_CHECK_TIMEOUT`）、証明書がなければ `INCONCLUSIVE`（`NO_CERTIFICATE`）です。
 4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。既達の cover は、計画の対象かどうかによらず、インスタンス直下のすべてを調べます。対象外の cover なら、所見（`findings` の `kind=disagreement`）に残し、同じ実行の点すべてに通知を付けて終了値3にします。

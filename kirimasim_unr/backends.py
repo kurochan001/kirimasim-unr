@@ -198,21 +198,45 @@ def _check_legality(backend: Backend, report: dict[str, Any], status: str, depth
     return None
 
 
-def _check_trace(trace: Any, sample: int) -> str | None:
+def check_signals(signals: Any) -> str | None:
+    """Validate the optional 0.3 signal table, including declared index direction."""
+    if not isinstance(signals, dict):
+        return "signals がオブジェクトではありません"
+    for name, signal in signals.items():
+        if not LABEL.fullmatch(name) or not isinstance(signal, dict):
+            return f"signals の信号 {name!r} が不正です"
+        width, left, right = (signal.get(k) for k in ("width", "left", "right"))
+        if (any(type(n) is not int for n in (width, left, right)) or width != abs(left - right) + 1
+                or type(signal.get("signed")) is not bool):
+            return f"signals.{name} の幅、添字または signed が不正です"
+        if "kind" in signal and signal["kind"] not in ("input", "state"):
+            return f"signals.{name}.kind は input か state です"
+    if len({"kind" in s for s in signals.values()}) > 1:
+        return "signals の一部だけに kind があります"
+    return None
+
+
+def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None) -> str | None:
     if not isinstance(trace, list) or len(trace) != sample + 1:
         return f"trace がサンプル0〜{sample} の {sample + 1} 個の配列ではありません"
     names = None
     for t, row in enumerate(trace):
         if not isinstance(row, dict) or not row:
             return f"trace[{t}] が空でないオブジェクトではありません"
+        if signals is not None and row.keys() != signals.keys():
+            return f"trace[{t}] の信号が signals と違います"
         if names is None:
-            names = list(row)
-        elif list(row) != names:
+            names = row.keys()
+        elif row.keys() != names:
             return f"trace[{t}] の信号が trace[0] と違います"
         for name, value in row.items():
             if not LABEL.fullmatch(name):
                 return f"trace[{t}] の信号名 {name!r} が単純な名前ではありません"
-            if type(value) is not int or value not in (0, 1):
+            width = 1 if signals is None else signals[name]["width"]
+            if width > 1:
+                if not isinstance(value, str) or len(value) != width or not re.fullmatch("[01]+", value):
+                    return f"trace[{t}].{name} が幅 {width} の2進文字列ではありません"
+            elif type(value) is not int or value not in (0, 1):
                 return f"trace[{t}].{name} が0か1の整数ではありません（{value!r}）"
     return None
 
@@ -235,7 +259,7 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
     if type(report["depth"]) is not int or report["depth"] != depth:
         return f"depth が {report['depth']!r} で、計画の {depth} と違います"
     status = report["status"]
-    if status not in STATUS_EXIT:
+    if not isinstance(status, str) or status not in STATUS_EXIT:
         return f"status {status!r} は知らない値です"
     if STATUS_EXIT[status] != rc:
         return f"status {status} と終了値 {rc} が対応しません"
@@ -255,12 +279,16 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
     if not isinstance(properties, list) or not properties:
         return "properties が空か、配列ではありません。空の結果を成功とは扱いません"
     allowed = {"cover": backend.cover_statuses, "assert": ASSERT_STATUSES}
+    if backend.witness == "trace" and "signals" in report:
+        problem = check_signals(report["signals"])
+        if problem:
+            return problem
     for i, prop in enumerate(properties):
         where = f"properties[{i}]"
         if not isinstance(prop, dict):
             return f"{where} がオブジェクトではありません"
         kind, pid, pstatus = prop.get("kind"), prop.get("id"), prop.get("status")
-        if kind not in allowed:
+        if not isinstance(kind, str) or kind not in allowed:
             return f"{where}.kind {kind!r} は知らない値です"
         if type(pid) is not str or not LABEL.fullmatch(pid):
             return f"{where}.id {pid!r} が単純なラベルではありません"
@@ -282,7 +310,7 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
                 if prop.get("vcd") != f"work/{top}.{pid}.vcd":
                     return f"{where}（{pid}）の vcd {prop.get('vcd')!r} が work/{top}.{pid}.vcd ではありません"
             else:
-                problem = _check_trace(prop.get("trace"), sample)
+                problem = _check_trace(prop.get("trace"), sample, report.get("signals"))
                 if problem:
                     return f"{where}（{pid}）の {problem}"
         run.properties[(kind, pid)] = prop

@@ -88,6 +88,26 @@ class RealL1(ScanCase):
         self.assertEqual(code, 4)
         self.assertEqual(verdicts, {"gu-stall": UNDECIDED})
 
+    @unittest.skipUnless(os.environ.get("NATIVE_VECTORS"), "多ビット対応の NATIVE_VECTORS を指定したときだけ")
+    def test_native_vector_replay(self) -> None:
+        # The original native release rejected multi-bit ports. Exercise
+        # the vector-capable binary separately so legacy builds remain usable.
+        self.extra_env = {"NATIVE": os.environ["NATIVE_VECTORS"]}
+        for plan in ("plan-command-unit.json", "plan-guarded-unit.json", "plan-guarded-unit-functional.json"):
+            with self.subTest(plan):
+                self.tree.edit("docs/example-l1/" + plan,
+                               lambda d: d["formal"].update(backends=["informal", "native"]))
+                code, _, _ = self.analyze(plan)
+                self.assertEqual(code, 4)
+                report = self.documents(plan.removesuffix(".json"))["report"]
+                self.assertNotIn("problem", report["analysis"]["backends"]["native"])
+                reached = [r for r in report["results"] if r["verdict"] == "REACHABLE"]
+                self.assertEqual(len(reached), 8 if "command" in plan else 2 if "functional" in plan else 3)
+                for row in reached:
+                    native = row["backends"]["native"]
+                    self.assertEqual(native["witness"], "REPLAYED")
+                    self.assertEqual(native["sample"], row["backends"]["informal"]["sample"])
+
 
 if __name__ == "__main__":
     unittest.main()

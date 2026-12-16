@@ -15,7 +15,7 @@ import unittest
 from typing import Any
 
 from support import PLAN as COVER_PLAN
-from support import REPO, AnalyzeCase, ScanCase
+from support import REPO, AnalyzeCase, ScanCase, sha256_file
 
 from kirimasim_unr.keys import point_key
 
@@ -351,6 +351,9 @@ class RealKirimasim(CodeCase):
             self.assertEqual(self.tree.read(f"runs/example/{mode}-code.json"), fixture, mode)
             result = self.tree.read(f"runs/example/{mode}-code-result.json")
             fixture = json.loads((FIXTURES / f"{mode}-code-result.json").read_text(encoding="utf-8"))
+            if "coverage_sha256" in result["files"]:
+                # The 0.6.1 fixtures predate #280. Bind the new field to the exact output bytes.
+                fixture["files"]["coverage_sha256"] = [sha256_file(self.tree.path(f"runs/example/{mode}-code.json"))]
             for key in ("tool", "timing"):
                 result.pop(key), fixture.pop(key)
             self.assertEqual(result, fixture, mode)

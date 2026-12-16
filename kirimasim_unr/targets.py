@@ -70,7 +70,7 @@ from typing import Any
 from . import procs, rtl
 from .coverage import read_measurement
 from .errors import InputError
-from .jsonutil import JsonError, load_json_strict, sha256_hex
+from .jsonutil import U32, U64, JsonError, load_json_strict, sha256_hex
 from .plan import TABLE_KINDS, TOGGLE_ARM
 
 SCHEMA = "kirimasim-unr.targets/1"
@@ -668,28 +668,57 @@ def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_a
     return MonitorRun(work, record, coverage)
 
 
-def _key(row: dict[str, Any]) -> tuple[Any, ...]:
-    source = row.get("source") or [0, 0, 0]
-    return row.get("kind"), row.get("instance"), source[1], source[2], row.get("ordinal"), row.get("arm")
+def _monitor_counts(coverage: dict[str, Any], labels: set[str]) -> tuple[dict[tuple, int], dict[str, int]]:
+    """Never pick the last of two rows whose file numbers cannot be compared across runs."""
+    code, directives = coverage.get("code"), coverage.get("directives")
+    points = code.get("points") if isinstance(code, dict) else None
+    if not isinstance(points, list) or not isinstance(directives, list):
+        raise ValueError("code.points または directives が配列ではありません")
+    measured = {}
+    for i, row in enumerate(points):
+        source = row.get("source") if isinstance(row, dict) else None
+        if (not isinstance(source, list) or len(source) != 3
+                or any(type(x) is not int or not 0 <= x <= U32 for x in [*source, row.get("ordinal")])
+                or any(not isinstance(row.get(k), str) for k in ("kind", "instance", "arm"))
+                or type(row.get("count")) is not int or not 0 <= row["count"] <= U64):
+            raise ValueError(f"code.points[{i}] の識別子または回数が不正です")
+        key = (row["kind"], row["instance"], source[1], source[2], row["ordinal"], row["arm"])
+        if key in measured:
+            raise ValueError(f"code.points[{i}] と同じ位置・番号・向きの点が複数あります")
+        measured[key] = row["count"]
+    successes = {}
+    for row in directives:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str) or row["name"] not in labels:
+            continue
+        name, count = row["name"], row.get("successes")
+        if name in successes:
+            raise ValueError(f"監視 {name} の行が複数あります")
+        if row.get("kind") != "cover-property" or type(count) is not int or not 0 <= count <= U64:
+            raise ValueError(f"監視 {name} の種類または回数が不正です")
+        successes[name] = count
+    return measured, successes
 
 
 def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, run: MonitorRun,
                  monitor_line: int) -> None:
     """Each monitor's successes against its point's count, and the DUT's points against the original run."""
     counts: dict[str, Any] = {"status": "CONSISTENT", "mismatches": [], "changed": []}
-    if run.coverage is None or "problem" in run.record:
+    original = {(p.kind, p.instance, p.source[1], p.source[2], p.ordinal, p.arm): p.count
+                for p in code if p.count is not None}
+    try:
+        if run.coverage is None or "problem" in run.record:
+            raise ValueError(run.record.get("problem", "監視のカバレッジがありません"))
+        if len(original) != sum(p.count is not None for p in code):
+            raise ValueError("元の測定に同じ位置・番号・向きの点が複数あります")
+        labels = {f"{dut}.{t.label}" for t in table.targets} | {f"{dut}.{n}" for n in table.monitor_labels()}
+        monitored, successes = _monitor_counts(run.coverage, labels)
+    except ValueError as error:
         counts["status"] = "NOT_RUN"
-        counts["message"] = run.record.get("problem", "")
+        counts["message"] = str(error)
         for target in table.targets:
             check.fail(target, TARGET_COUNT_MISMATCH, "監視の回数を確かめられません: " + counts["message"])
         check.record["counts"] = counts
         return
-    original = {(p.kind, p.instance, p.source[1], p.source[2], p.ordinal, p.arm): p.count
-                for p in code if p.count is not None}
-    monitored = {}
-    for row in run.coverage["code"].get("points", []):
-        if isinstance(row, dict):
-            monitored[_key(row)] = row.get("count")
     for key, count in sorted(original.items(), key=repr):
         if monitored.get(key) != count:
             counts["changed"].append({"point": list(key), "count": count, "monitored": monitored.get(key)})
@@ -697,10 +726,6 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
              and not (k[1] == dut and k[2] == monitor_line)]
     for key in sorted(extra, key=repr):
         counts["changed"].append({"point": list(key), "count": None, "monitored": monitored[key]})
-    successes = {}
-    for row in run.coverage.get("directives", []):
-        if isinstance(row, dict) and isinstance(row.get("name"), str):
-            successes[row["name"]] = row.get("successes")
     for target in table.targets:
         key = (target.kind, dut + (f".{target.instance}" if target.instance else ""), target.line, target.column,
                target.ordinal, target.arm)

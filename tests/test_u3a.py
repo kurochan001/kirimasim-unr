@@ -288,10 +288,11 @@ class Monitors(U3aCase):
         prep = self.prepared(mode)
         coverage = json.loads((FIXTURES / f"{mode}.json").read_text(encoding="utf-8"))
         expected = model([1 if mode == "drive" else 0] * 4)
-        directives = [{"name": f"tb.dut.{t.label}", "successes": expected[t.id] if t.condition ==
+        directives = [{"kind": "cover-property", "name": f"tb.dut.{t.label}", "successes": expected[t.id] if t.condition ==
                        next(u for u in self.table().targets if u.id == t.id).condition else 4 - expected[t.id]}
                       for t in table.targets]
-        directives += [{"name": f"tb.dut.unr_x_{s.id}", "successes": 0} for s, _, _ in table.checks()]
+        directives += [{"kind": "cover-property", "name": f"tb.dut.unr_x_{s.id}", "successes": 0}
+                       for s, _, _ in table.checks()]
         coverage["directives"] = directives
         if change:
             change(coverage)
@@ -304,6 +305,21 @@ class Monitors(U3aCase):
         for mode in ("idle", "drive"):
             result = self.counted(mode, self.table())
             self.assertEqual((result.problems, result.record["counts"]["status"]), ({}, "CONSISTENT"), mode)
+
+    def test_ambiguous_or_invalid_counts(self) -> None:
+        def twin(doc):
+            points = doc["code"]["points"]
+            points.insert(0, dict(points[0], source=[999, *points[0]["source"][1:]], count=999))
+
+        for change in (twin, lambda d: d["directives"].insert(0, dict(d["directives"][0], successes=9)),
+                       lambda d: d["directives"][0].update(kind="cover-sequence"),
+                       lambda d: d["directives"][0].update(successes=False),
+                       lambda d: d["code"]["points"][0].update(source=[1]),
+                       lambda d: d["code"]["points"][0].update(count=False)):
+            with self.subTest(change=change):
+                result = self.counted("idle", self.table(), change)
+                self.assertEqual(result.record["counts"]["status"], "NOT_RUN")
+                self.assertEqual(len(result.problems), len(self.table().targets))
 
     def test_swapped_counts(self) -> None:
         # C08: the directions are told apart by their counts; the whole branch kind fails (spec section 7).

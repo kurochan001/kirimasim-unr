@@ -91,6 +91,8 @@ A positive `count` gives `HIT` and zero gives `MISS`. An unmeasured point is `UN
 
 Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
 
+The [expression and FSM example (Japanese)](docs/example-u4/README.md) separates skipped and masked operands and distinguishes reaching two states from taking a direct transition. Waveforms provide reference counts. Named covers exercise witness replay and proof checking.
+
 ## Running U1 analyze
 
 `analyze` does the same matching as `scan`, then searches for a witness of each missed (`MISS`) named `cover property` with checkers. It replays every witness on the unchanged DUT in kirimasim, and calls a point `REACHABLE` only when every sample matches and the cover first holds at the witness's sample. A point without a witness is `INCONCLUSIVE`. No checker starts for points that were already hit.

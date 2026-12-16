@@ -1,0 +1,130 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-u4/idle-result.json",
+    "coverage": "../../runs/example-u4/idle.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": [
+      "ring.sv",
+      "tb.sv"
+    ]
+  },
+  "formal": {
+    "top": "ring",
+    "source": "ring.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {
+        "name": "en",
+        "width": 1
+      }
+    ],
+    "assumptions": [],
+    "depth": 4,
+    "backends": [
+      "informal",
+      "native"
+    ],
+    "timeout_s": 45,
+    "assumption_roles": {}
+  },
+  "targets": [
+    {
+      "id": "cp_skipped",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_skipped",
+      "source": [
+        0,
+        17,
+        3
+      ],
+      "label": "cp_skipped"
+    },
+    {
+      "id": "cp_rhs_false",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_rhs_false",
+      "source": [
+        0,
+        18,
+        3
+      ],
+      "label": "cp_rhs_false"
+    },
+    {
+      "id": "cp_rhs_true",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_rhs_true",
+      "source": [
+        0,
+        19,
+        3
+      ],
+      "label": "cp_rhs_true"
+    },
+    {
+      "id": "cp_arc_01",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_arc_01",
+      "source": [
+        0,
+        20,
+        3
+      ],
+      "label": "cp_arc_01"
+    },
+    {
+      "id": "cp_arc_12",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_arc_12",
+      "source": [
+        0,
+        21,
+        3
+      ],
+      "label": "cp_arc_12"
+    },
+    {
+      "id": "cp_arc_20",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_arc_20",
+      "source": [
+        0,
+        22,
+        3
+      ],
+      "label": "cp_arc_20"
+    },
+    {
+      "id": "cp_arc_21",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_arc_21",
+      "source": [
+        0,
+        23,
+        3
+      ],
+      "label": "cp_arc_21"
+    },
+    {
+      "id": "cp_state_3",
+      "kind": "cover-property",
+      "name": "tb.dut.cp_state_3",
+      "source": [
+        0,
+        24,
+        3
+      ],
+      "label": "cp_state_3"
+    }
+  ],
+  "proof": {
+    "routes": [
+      "certificate"
+    ],
+    "timeout_s": 60
+  }
+}

@@ -91,6 +91,8 @@ python3 -m venv .venv
 
 `runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
 
+[式と FSM の小回路](docs/example-u4/README.md) では、短絡とマスク、状態への到達と直接遷移を区別します。式と FSM の専用カウンターの期待値は波形から確認し、名前付き cover で到達例の再生と到達不能の証明を試します。
+
 ## U1 の analyze を動かす
 
 `analyze` は `scan` と同じ照合をしてから、未達（`MISS`）の名前付き `cover property` の到達例を検証器で探します。見つかった到達例は、元の DUT のまま kirimasim で再生し、全サンプルの値が一致して、到達例が示すサンプルで初めて cover が成り立つことを確かめてから `REACHABLE` にします。見つからない点は `INCONCLUSIVE` です。既達の点では検証器を起動しません。

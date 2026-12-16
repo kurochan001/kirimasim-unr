@@ -19,7 +19,8 @@ REFERENCE = """
 import json, oracle, sys
 name, depth = sys.argv[1:]
 top, flags = {**oracle.VECTOR_CASES, **oracle.fifo_model.CASES}[name]
-print(json.dumps([top, flags, oracle.INPUTS[top], oracle.COVERS[top], oracle.reference(top, flags, int(depth))]))
+inputs = {k: oracle.width(top, k) for k in oracle.INPUTS[top]}
+print(json.dumps([top, flags, inputs, oracle.COVERS[top], oracle.reference(top, flags, int(depth))]))
 """
 
 
@@ -65,6 +66,12 @@ class RealL2(SharedRTL):
         for name in ("count_ok", "count_sat", "count_hold", "count_both"):
             with self.subTest(case=name):
                 self.assertEqual(self.exercise(name, 6)["cp_wrap"], 4)
+
+    def test_vectors(self):
+        for name in ("add_ok", "add_xor", "sign_ok", "sign_zero", "asc_ok", "asc_reverse",
+                     "patch_ok", "patch_clear", "wide_ok", "wide_truncate"):
+            with self.subTest(case=name):
+                self.exercise(name, 5)
 
     def test_occupancy(self):
         for slots in (1, 3):

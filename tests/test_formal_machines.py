@@ -63,7 +63,7 @@ class CommonMachines(SharedRTL):
         machine = api["Machine"](table, flip)
         goals = api["GOALS"]
         self.extra_env = {"NATIVE": os.environ["NATIVE_INDUCTION" if induct else "NATIVE_VECTORS"]}
-        plan = self.measure(top, api["source"](top, machine), ("rst_n", "sel"), goals, 5, release=True)
+        plan = self.measure(top, api["source"](top, machine), {"rst_n": 1, "sel": 1}, goals, 5, release=True)
         plan["formal"]["required"] = ["cp_q0"]
         plan["proof"] = {"routes": ["certificate"], "timeout_s": 30}
         first, violation = shortest(table, flip)

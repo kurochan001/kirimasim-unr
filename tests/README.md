@@ -39,6 +39,7 @@ python3 -m unittest discover -s tests -p test_example_l2.py -v
 
 | 試験 | 照合する結果の例 |
 |---|---|
+| `add2`、`sign_extend`、`asc2`、`patch4`、`wide65` | 入力2本の加算、符号拡張、昇順の添字、部分更新、65ビットの桁上がりをそれぞれ正常版と故障版で比較します。 |
 | `counter2` | `cp_wrap` は 4。飽和させる変更で `ap_count` が 5、保持を壊す変更で `ap_hold` が 3 で違反します。 |
 | `occupancy` | 満杯での同時読み書きは1段で 2、3段で 4。満杯時に書き込む変更と、入れ替え時に要素を減らす変更を分けて検出します。 |
 | `fifo_data` | 4回目の読み出しは1段で 8、3段で 5。その直前までの検査は `INCONCLUSIVE` です。3段版で先頭の代わりに2番目を読むと、4 で `ap_data` に違反します。 |

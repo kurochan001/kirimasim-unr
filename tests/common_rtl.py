@@ -7,12 +7,15 @@ import subprocess
 from support import ScanCase
 
 
-def testbench(top, inputs, release):
+def testbench(top: str, inputs: dict[str, int], release: bool) -> str:
     ports = ", ".join(f".{name}({name})" for name in ("clk", *inputs))
-    zeros = " ".join(f"{name} = 0;" for name in inputs)
+    declarations = "\n  ".join(f"logic [{width - 1}:0] {name};" if width > 1 else f"logic {name};"
+                                for name, width in inputs.items())
+    zeros = " ".join(f"{name} = '0;" for name in inputs)
     return f"""`timescale 1ns/1ps
 module tb;
-  logic clk, {", ".join(inputs)};
+  logic clk;
+  {declarations}
   {top} dut({ports});
   initial begin
     clk = 0;
@@ -47,7 +50,8 @@ class SharedRTL(ScanCase):
             "simulation": {"result": "result.json", "coverage": "cov.json", "top": "tb",
                            "instance": "tb.dut", "sources": ["dut.sv", "tb.sv"]},
             "formal": {"top": top, "source": "dut.sv", "clock": "clk", "edge": "posedge",
-                       "initial": "declared_or_free", "inputs": [{"name": k, "width": 1} for k in inputs],
+                       "initial": "declared_or_free",
+                       "inputs": [{"name": k, "width": width} for k, width in inputs.items()],
                        "assumptions": ["as_initial_reset"], "assumption_roles": {"as_initial_reset": "reset"},
                        "depth": depth, "backends": ["informal", "native"], "timeout_s": 30},
             "targets": [{"id": goal, "kind": "cover-property", "name": "tb.dut." + goal,

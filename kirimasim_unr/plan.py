@@ -81,6 +81,23 @@ class FormalInput:
 
 
 @dataclass(frozen=True)
+class NativeBudget:
+    """N1. An empty object requests details with the checker's usual limits."""
+
+    query_timeout_ms: int = 3000
+    total_timeout_s: int | None = None
+
+    def record(self) -> dict[str, int | None]:
+        return {"query_timeout_ms": self.query_timeout_ms, "total_timeout_s": self.total_timeout_s}
+
+    def arguments(self) -> list[str]:
+        args = ["--details", "--query-timeout-ms", str(self.query_timeout_ms)]
+        if self.total_timeout_s is not None:
+            args += ["--total-timeout-s", str(self.total_timeout_s)]
+        return args
+
+
+@dataclass(frozen=True)
 class Proof:
     """The plan's ``proof`` section (U2b): which routes, and the shell's time limit."""
 
@@ -132,6 +149,7 @@ class Plan:
     # K1: optional snapshot of the producer's name table when the plan was written.
     # The order of simulation.sources (the command line) has no relation to this table.
     source_names: tuple[str, ...] | None = None
+    native_budget: NativeBudget | None = None
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -193,7 +211,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         "formal",
         ("top", "source", "clock", "edge", "initial", "inputs", "assumptions", "depth", "backends",
          "timeout_s"),
-        ("assumption_roles", "required", "parameter_overrides"),
+        ("assumption_roles", "required", "parameter_overrides", "native_budget"),
     )
     formal_top = _identifier(formal["top"], display, "formal.top")
     formal_source = _plan_file(formal["source"], display, "formal.source", base)
@@ -207,6 +225,14 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     depth = require_uint(formal["depth"], display, "formal.depth", limit=256, minimum=2)
     timeout_s = require_uint(formal["timeout_s"], display, "formal.timeout_s", limit=U64, minimum=1)
     backends = _backends(formal["backends"], display)
+    native_budget = None
+    if "native_budget" in formal:
+        where = "formal.native_budget"
+        if "native" not in backends:
+            raise InputError(display, where, "探索の backends に native が必要です")
+        limits = require_object(formal["native_budget"], display, where, (), ("query_timeout_ms", "total_timeout_s"))
+        native_budget = NativeBudget(**{k: require_uint(v, display, f"{where}.{k}", minimum=1, limit=2**31 - 1)
+                                        for k, v in limits.items()})
     proof = _proof(data["proof"], display) if "proof" in data else None
     roles = _roles(formal.get("assumption_roles"), display, assumptions, proof is not None)
     required = _required(formal.get("required", []), display)
@@ -275,6 +301,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         code_targets=code_targets,
         code_target_runs=tuple(runs),
         source_names=names,
+        native_budget=native_budget,
     )
 
 

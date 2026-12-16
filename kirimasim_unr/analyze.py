@@ -566,7 +566,7 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
     evidence.mkdir(parents=True)
     search.evidence = f"evidence/{key}/"
     run = backends.run(backend, search.executable, plan.formal_top, plan.depth, model_path,
-                       evidence, plan.timeout_s)
+                       evidence, plan.timeout_s, plan.native_budget if backend.name == "native" else None)
     search.run = run
     problem = run.problem
     copied = run.directory / "design.sv"
@@ -596,7 +596,7 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         "execution": run.execution.record() if run.execution else None,
         "executables": tools[backend.name],
         "timeout_s": plan.timeout_s,
-        "internal_budget": dict(backend.internal_budget),
+        "internal_budget": summary["internal_budget"],
         "note": "timeout_s は外側からの打ち切りだけに使います。検証器の内部予算は延びません",
     })
     usable = run.report is not None and (problem is None or problem.verdict == "INCONSISTENT")
@@ -628,6 +628,8 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         prop = run.properties.get(("cover", label)) if usable else None
         status = prop["status"] if prop else None
         record: dict[str, Any] = {"depth": plan.depth, "status": status, "search": search.evidence}
+        if run.native_budget and prop:
+            record.update(reason=prop["reason"], checked_samples=prop["checked_samples"])
         if problem is not None and problem.verdict != "INCONSISTENT":
             search.points[target.id] = _outcome(problem.verdict, problem.reason, problem.exit_code,
                                                 problem.message, backend=record)
@@ -653,6 +655,11 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
                 "INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH", EXIT_UNDECIDED,
                 f"{backend.name} は深さ {plan.depth}（サンプル0〜{plan.depth - 1}）のすべてを調べ、"
                 "到達例はありませんでした。それより先は調べていないので、到達不能の根拠にはなりません")
+        elif run.native_budget and prop:
+            outcome = _outcome(
+                "INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET", EXIT_UNDECIDED,
+                f"native は深さ {plan.depth} のうち先頭 {prop['checked_samples']} サンプルを調べ、"
+                f"{prop['reason']} で打ち切りました。到達不能の根拠にはなりません")
         else:
             outcome = _outcome(
                 "INCONCLUSIVE", "NO_WITNESS_WITHIN_BUDGET", EXIT_UNDECIDED,
@@ -1091,12 +1098,14 @@ def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str,
     if "REACHABLE" in by_verdict:
         name, answer = by_verdict["REACHABLE"][0]
         sample = records[name]["sample"]
-        misses = [n for n, a in answers.items() if a["reason"] == "NOT_REACHED_WITHIN_DEPTH" and sample < depth]
+        misses = [n for n, a in answers.items()
+                  if (a["reason"] == "NOT_REACHED_WITHIN_DEPTH" and sample < depth)
+                  or (a["reason"] == "NO_WITNESS_WITHIN_BUDGET" and sample < records[n].get("checked_samples", 0))]
         if misses:
             return _outcome(
                 "DISAGREEMENT", "WITNESS_AGAINST_BOUNDED_MISS", EXIT_FAILURE,
-                f"{name} の到達例はサンプル {sample} で再生できましたが、{', '.join(misses)} は同じ深さ {depth} の"
-                "探索を終えて到達しないと報告しました。どちらかの検証器のモデルが違います。証拠を残して調べてください",
+                f"{name} の到達例はサンプル {sample} で再生できましたが、{', '.join(misses)} はその時点までを"
+                "調べて到達しないと報告しました。どちらかの検証器のモデルが違います。証拠を残して調べてください",
                 **extra)
         notices = [{"backend": n, "verdict": a["verdict"], "reason": a["reason"]}
                    for n, a in answers.items()

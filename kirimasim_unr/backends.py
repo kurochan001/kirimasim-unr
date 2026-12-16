@@ -26,6 +26,7 @@ from typing import Any
 from . import procs
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED
 from .jsonutil import JsonError, load_json_strict
+from .plan import NativeBudget
 
 REPORT_SCHEMA = "kirimasim-formal/1"
 LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -83,6 +84,7 @@ class BackendRun:
     status: str | None = None
     properties: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     problem: Problem | None = None
+    native_budget: NativeBudget | None = None
 
     @property
     def legal_until(self) -> int | None:
@@ -97,8 +99,12 @@ class BackendRun:
             "status": self.status,
             "exit_code": self.execution.returncode if self.execution else None,
             "timed_out": self.execution.timed_out if self.execution else False,
-            "internal_budget": dict(self.backend.internal_budget),
+            "internal_budget": self.native_budget.record() if self.native_budget else dict(self.backend.internal_budget),
         }
+        if self.native_budget and self.report and self.status:
+            out["versions"] = self.report["versions"]
+            if "stop_reason" in self.report:
+                out["stop_reason"] = self.report["stop_reason"]
         if self.problem:
             out["problem"] = {"verdict": self.problem.verdict, "reason": self.problem.reason,
                               "message": self.problem.message}
@@ -106,12 +112,16 @@ class BackendRun:
 
 
 def run(backend: Backend, executable: Path, top: str, depth: int, source: Path, evidence: Path,
-        timeout_s: int) -> BackendRun:
+        timeout_s: int, native_budget: NativeBudget | None = None) -> BackendRun:
     """Run one checker into ``evidence/<backend>`` and check what it wrote."""
     directory = evidence / backend.name
     argv = [str(executable), top, str(depth), str(source), str(directory)]
     display = [backend.command, top, str(depth), "<formal.source>", backend.name]
-    result = BackendRun(backend, directory)
+    if native_budget:
+        assert backend.name == "native"
+        argv += native_budget.arguments()
+        display += native_budget.arguments()
+    result = BackendRun(backend, directory, native_budget=native_budget)
     result.execution = procs.run(argv, evidence, timeout_s, evidence / "stdout.txt",
                                  evidence / "stderr.txt", display)
     result.problem = _check(result, top, depth)
@@ -262,6 +272,30 @@ def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None)
     return None
 
 
+def _progress_error(prop: dict[str, Any], report: dict[str, Any], depth: int) -> str | None:
+    """A checked prefix is useful even if a later query stopped the search."""
+    checked, reason = prop.get("checked_samples"), prop.get("reason")
+    if type(checked) is not int or not 0 <= checked <= report.get("first_illegal", depth):
+        return "checked_samples が合法なサンプルの範囲にありません"
+    if prop["status"] in ("COVERED", "FAILED"):
+        if reason != "witness" or checked != prop["sample"] + 1:
+            return "証拠の時点と reason または checked_samples が合いません"
+    elif prop["status"] in ("NOT_REACHED", "BOUNDED_SAFE"):
+        if reason != "bound_exhausted" or checked != depth:
+            return "探索完了には reason=bound_exhausted と深さ分の checked_samples が必要です"
+    elif checked == depth:
+        return "未決着なのに checked_samples が深さと同じです"
+    elif reason == "inconsistent":
+        if checked != report.get("first_illegal"):
+            return "仮定が矛盾した時点と checked_samples が合いません"
+    elif reason == "total_timeout":
+        if report.get("stop_reason") != reason:
+            return "全体予算の打ち切りに stop_reason がありません"
+    elif reason not in ("query_timeout", "unknown"):
+        return "未決着の reason が不正です"
+    return None
+
+
 def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -> str | None:
     """The header, exit code and properties of ``kirimasim-formal/1``; None when sound."""
     backend = run.backend
@@ -300,10 +334,23 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
     if not isinstance(properties, list) or not properties:
         return "properties が空か、配列ではありません。空の結果を成功とは扱いません"
     allowed = {"cover": backend.cover_statuses, "assert": ASSERT_STATUSES}
+    limits = run.native_budget
+    if limits:
+        if error := check_details(report, limits.query_timeout_ms, limits.total_timeout_s):
+            return error
+        if "signals" not in report:
+            return "詳細報告に signals がありません"
+        if "stop_reason" in report:
+            stop = report["stop_reason"]
+            if (stop not in ("query_timeout", "total_timeout", "unknown") or status == "INCONSISTENT"
+                    or (stop == "total_timeout" and limits.total_timeout_s is None)):
+                return "stop_reason が不正です"
     if backend.witness == "trace" and "signals" in report:
         problem = check_signals(report["signals"])
         if problem:
             return problem
+        if limits and any("kind" not in signal for signal in report["signals"].values()):
+            return "詳細報告の信号表に kind がありません"
     for i, prop in enumerate(properties):
         where = f"properties[{i}]"
         if not isinstance(prop, dict):
@@ -319,6 +366,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
             return f"{where}（{pid}）の status {pstatus!r} は {backend.name} の {kind} の値ではありません"
         witness = pstatus in ("COVERED", "FAILED")
         extra = set(prop) - {"kind", "id", "status"} - ({"sample", backend.witness} if witness else set())
+        if limits:
+            extra -= {"reason", "checked_samples"}
         if extra:
             return f"{where}（{pid}）に知らない欄 {', '.join(sorted(extra))} があります"
         if witness:
@@ -334,12 +383,14 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
                 problem = _check_trace(prop.get("trace"), sample, report.get("signals"))
                 if problem:
                     return f"{where}（{pid}）の {problem}"
+        if limits and (problem := _progress_error(prop, report, depth)):
+            return f"{where}（{pid}）の {problem}"
         run.properties[(kind, pid)] = prop
     kinds = {k for k, _ in run.properties}
     statuses = {p["status"] for p in run.properties.values()}
     expected = ("INCONSISTENT" if status == "INCONSISTENT" else
                 "FAILED" if "FAILED" in statuses else
-                "INCONCLUSIVE" if statuses & {"INCONCLUSIVE", "NOT_REACHED"} else
+                "INCONCLUSIVE" if statuses & {"INCONCLUSIVE", "NOT_REACHED"} or (limits and "stop_reason" in report) else
                 "BOUNDED_SAFE" if "assert" in kinds else "COVERED")
     if status != expected:
         return f"全体の status {status} が各プロパティの結果（{expected} になるはず）と合いません"

@@ -107,7 +107,9 @@ def search_key(plan: Plan, dut_sha256: list[str], backend: str, tools: dict[str,
         "assumptions": list(plan.assumptions),
         "backend": backend,
         "tools": tools,
-        "search": {"depth": plan.depth, "timeout_s": plan.timeout_s},
+        "search": {"depth": plan.depth, "timeout_s": plan.timeout_s,
+                   **({"native_budget": plan.native_budget.record()}
+                      if backend == "native" and plan.native_budget else {})},
     })
 
 

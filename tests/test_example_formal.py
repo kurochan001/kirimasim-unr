@@ -142,6 +142,21 @@ class RealBoth(RealAnalyze):
 
     backends = ["informal", "native"]
 
+    @unittest.skipUnless(os.access(os.environ.get("NATIVE_DETAILS", ""), os.X_OK),
+                         "未実施: NATIVE_DETAILS に --details 対応版を指定")
+    def test_native_budget(self) -> None:
+        self.example_plan(32)
+        limits = {"query_timeout_ms": 500, "total_timeout_s": 15}
+        self.tree.edit(PLAN, lambda doc: doc["formal"].update(native_budget=limits))
+        run = self.run_unr("analyze", PLAN, "--out", "out/n1", "--informal", FORK, "--native",
+                           os.environ["NATIVE_DETAILS"], "--kirimasim", KIRIMASIM, "--rerun-baseline")
+        self.assertEqual(run.code, 4, run.stderr)
+        report = self.documents("n1")["report"]
+        self.assertEqual(report["analysis"]["backends"]["native"]["internal_budget"], limits)
+        self.assertEqual([(r["backends"]["native"]["reason"], r["backends"]["native"]["checked_samples"])
+                          for r in report["results"]], [("witness", 3), ("bound_exhausted", 32)])
+        self.assertEqual(report["results"][0]["backends"]["native"]["witness"], "REPLAYED")
+
     def test_b01_depth_two(self) -> None:
         self.example_plan(2)
         code, verdicts = self.analyze(PLAN, "b01")

@@ -110,6 +110,8 @@ export NATIVE=/path/to/kirimasim-formal-native/build/kirimasim-formal-native
 python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 ```
 
+`--details` 対応の独自版では、計画の `formal` に `"native_budget": {"query_timeout_ms": 500, "total_timeout_s": 10}` を追加できます。`{}` を指定すると既定の1問3000ミリ秒、全体の制限なしで探索の内訳を記録します。項目を省くと従来の4引数で起動します。各点に理由 `reason` と検査済みのサンプル数 `checked_samples` を残し、打ち切り前に得た到達例も再生します。`formal.timeout_s` はプロセス全体の制限です。
+
 検証器を起動する前に、再生用の kirimasim の `inspect`（P8 M1、7576f3bf 以降）で、`simulation.instance` の定義が `formal.top` であること、`formal.clock` と `formal.inputs` が DUT の入力ポートと名前・幅まで合うことを確かめ、合わなければ終了2で何も書きません。DUT の中のすべてのインスタンスとパラメーターの値が DUT 単独で展開したときと同じことも確かめ、違えば（テストベンチの `defparam` など）未達の点を `UNSUPPORTED` にします。照会の出力は `evidence/inspect/` に残ります。`inspect` のない kirimasim では照合を飛ばして続けます。
 
 `--rerun-baseline` を付けると、元のシミュレーションを記録した引数と種で再実行し、`design` とカバレッジが一致することを確かめてから解析します。一致しなければ終了2で何も書きません。例題の深さ3では、`state_10` が両方の到達例でサンプル2に `REACHABLE`、`state_11` が `INCONCLUSIVE`（独自版は深さ3まで探して未達、フォークは未決着）で、終了値は4です。

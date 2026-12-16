@@ -80,6 +80,12 @@ def main() -> int:
             handle.write(json.dumps(argv) + "\n")
     if argv[:1] == ["--induct"]:
         return induct(argv, scenario())
+    limits = None
+    if argv[4:5] == ["--details"]:
+        limits = {"query_timeout_ms": 3000, "total_timeout_s": None}
+        for opt, value in zip(argv[5::2], argv[6::2], strict=True):
+            limits[opt[2:].replace("-", "_")] = int(value)
+        argv = argv[:4]
     if len(argv) != 4:
         print("usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR", file=sys.stderr)
         return 2
@@ -111,6 +117,11 @@ def main() -> int:
             properties.append({"id": label, "kind": "cover", "status": "NOT_REACHED"})
     patched = []
     for prop in properties:
+        if limits:
+            if "sample" in prop:
+                prop.update(reason="witness", checked_samples=prop["sample"] + 1)
+            else:
+                prop.update(reason="bound_exhausted", checked_samples=depth)
         if prop["id"] in data["property_patch"]:
             change = data["property_patch"][prop["id"]]
             if change is None:
@@ -123,6 +134,10 @@ def main() -> int:
               "INCONCLUSIVE" if set(statuses) & {"INCONCLUSIVE", "NOT_REACHED"} else "COVERED")
     report = {"schema": "kirimasim-formal/1", "backend": "native", "top": top, "depth": depth,
               "assumptions": [], "properties": patched, "status": status}
+    if limits:
+        report.update(budget=limits, versions={"native": "fake", "slang": "fake", "z3": "fake"},
+                      signals={k: {"kind": ("input" if k == "en" else "state"), "width": 1,
+                                   "signed": False, "left": 0, "right": 0} for k in TRACE[0]})
     report.update(data["report_patch"])
     if data["report"] is not None:
         report = data["report"]

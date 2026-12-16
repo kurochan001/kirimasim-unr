@@ -22,7 +22,7 @@ from .coverage import (
 )
 from .errors import EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED, InputError
 from .jsonutil import dump_document, sha256_hex
-from .plan import CODE_KINDS, DIRECTIVE_KINDS
+from .plan import CODE_KINDS, DIRECTIVE_KINDS, TABLE_KINDS
 
 POINTS_SCHEMA = "kirimasim-unr.points/1"
 REPORT_SCHEMA = "kirimasim-unr.report/1"
@@ -77,8 +77,10 @@ def exit_code_of(points: list[PointResult]) -> int:
 
 
 def unselected_by_kind(unselected: dict[str, Counter]) -> dict[str, dict[str, int]]:
+    # Keep the existing report shape for runs made before P12 M4.
+    code = [k for k in CODE_KINDS if k in TABLE_KINDS or k in unselected["code"]]
     known = {"directives": DIRECTIVE_KINDS, "points": POINT_KINDS, "unmeasured": UNMEASURED_KINDS,
-             "code": CODE_KINDS, "code_unmeasured": CODE_KINDS}
+             "code": code, "code_unmeasured": code}
     return {
         array: {kind: unselected[array].get(kind, 0) for kind in kinds}
         for array, kinds in known.items()

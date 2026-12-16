@@ -30,9 +30,11 @@ Python 3.12 以降だけです。標準ライブラリ以外の依存はあり�
 
 ### どんなカバレッジに対応していますか？
 
-U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。両方式で比べられるのは入出力と状態が1ビットの回路だけです。多ビットの信号と初回リセットの仮定は、U1c からフォーク単独で扱えます（[例題 L1](example-l1/README.md)）。
+U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。多ビットの信号と初回リセットの仮定はフォークと多ビット対応の独自版で扱えます（[例題 L1](example-l1/README.md)）。
 
 コードカバレッジは、U3 の入口として、kirimasim の `--code-coverage=line,branch` が出す行と分岐を `scan` で読めます（2026年12月14日）。計画には、点の種類、インスタンスの完全階層名、位置、番号（`ordinal`）、方向（`arm`。`if` なら `true` か `false`）を書きます（[plan-code.json](example/plan-code.json)）。`--code-coverage=line,branch,toggle` を付けた本体（main 93613a0b 以降）のトグルも、U4 の入口として同じように読めます。`arm` は `rise@3`（ビット3の0から1）のように書きます。目標を作る生成器はまだないので、計画に対応表（`code_targets`）がなければ、`analyze` は未達の行・分岐・トグルを `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします。行と分岐は、手で書いた対応表があれば、目標を検証器で探し、到達例を元の DUT で再生して `REACHABLE` にできます（U3b）。計画に `proof` もあれば、目標の到達不能を証明して検査し、対応表の回数を2つ以上の実行で比べていれば `UNREACHABLE` にして候補を出せます（U3c、[U3 の基準回路](example-u3/README.md)）。トグルも、クロックで更新するレジスタなら同じ形の対応表で探索・再生・証明できます（U4a、`plan-toggle.json`）。入力、`assign` のネット、時刻スロットの途中で戻るパルスは、本体が時刻スロットの終わりで数える変化をクロックの立ち上がりの観測で再現できないので `UNSUPPORTED` です。[行と分岐の目標生成・再生・証明](development-priorities.ja.md#コードカバレッジの解析手順)を優先し、式・条件、FSM の順に広げます。
+
+P12 K1 のソース表、式の各項の結果（短絡による未評価も含む）、FSM の状態と遷移は仕様に合わせて作った入力で読み取りを確認しました。本体の実出力での確認と、式・FSM の探索・証明は今後の作業です。
 
 ## 判定について
 

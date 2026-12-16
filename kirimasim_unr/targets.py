@@ -70,10 +70,10 @@ from typing import Any
 from . import procs, rtl
 from .errors import InputError
 from .jsonutil import JsonError, load_json_strict, sha256_hex
-from .plan import TOGGLE_ARM
+from .plan import TABLE_KINDS, TOGGLE_ARM
 
 SCHEMA = "kirimasim-unr.targets/1"
-KINDS = ("line", "branch", "toggle")
+KINDS = TABLE_KINDS
 DEFINITIONS = ("code-1", "code-2")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LABEL_PREFIX = "unr_t_"

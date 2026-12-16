@@ -225,11 +225,11 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         if point.code is not None:
             # A line, branch or toggle is searched through a generated target (U3b, U4a). Without a table
             # there is none: the generator belongs beside the simulator's slang (spec section 7, decision D6).
-            if plan.code_targets is None:
+            if plan.code_targets is None or target.kind not in tables.KINDS:
                 outcomes[target.id] = _outcome(
                     "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
                     f"{target.kind} の点に対応するフォーマルの目標がありません（仕様 7 節、D6）。"
-                    "計画に対応表（code_targets）がありません。未達のまま残します")
+                    "この点を扱える対応表（code_targets）がありません。未達のまま残します")
                 continue
             if clocks:
                 outcomes[target.id] = _outcome("UNSUPPORTED", "CLOCK_NOT_SUPPORTED", EXIT_UNDECIDED, clocks)

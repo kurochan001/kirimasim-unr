@@ -29,11 +29,23 @@ PLAN_SCHEMA = "kirimasim-unr.plan/1"
 # UNSUPPORTED instead of an unknown item (acceptance test S06).
 DIRECTIVE_KINDS = ("cover-property", "cover-sequence")
 BIN_KINDS = ("coverpoint-bin", "cross-bin", "coverpoint-default-bin")
-# U3: code coverage points (kirimasim P12, the `code` part of the coverage file). scan classifies
-# line and branch; analyze has no formal target for them yet (spec section 7, decision D6).
-CODE_KINDS = ("line", "branch", "toggle")
+# The P12 measurement kinds. Only the first three have a targets/1 representation.
+TABLE_KINDS = ("line", "branch", "toggle")
+CODE_KINDS = TABLE_KINDS + ("expression", "fsm")
 # A toggle point's direction and bit offset from the least significant bit (kirimasim P12 M3).
 TOGGLE_ARM = re.compile(r"(rise|fall)@(0|[1-9][0-9]*)\Z")
+TERM = re.compile(r"0|[1-9][0-9]*")
+EXPRESSION_ARM = re.compile(rf"(true|false|true-masked|false-masked|skipped|unknown)@({TERM.pattern})")
+STATE_ARM = re.compile(rf"state@({TERM.pattern}|other|unknown)|arc@other")
+ARC_ARM = re.compile(rf"arc@({TERM.pattern})-({TERM.pattern})")
+
+
+def fsm_arm(arm: str) -> bool:
+    """A state or a directed transition between distinct unsigned values (M5)."""
+    arc = ARC_ARM.fullmatch(arm)
+    return bool(STATE_ARM.fullmatch(arm) or (arc and arc[1] != arc[2]))
+
+
 TARGET_KINDS = DIRECTIVE_KINDS + BIN_KINDS + CODE_KINDS
 SUPPORTED_KIND = "cover-property"
 
@@ -453,6 +465,10 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
                 # Empty selects a declaration kirimasim does not measure (a real, a string ...).
                 raise InputError(display, join(field, "arm"),
                                  "toggle の arm は rise@<ビット> か fall@<ビット>（未計測の宣言なら空）です")
+            if kind == "expression" and arm and not (EXPRESSION_ARM.fullmatch(arm) or TERM.fullmatch(arm)):
+                raise InputError(display, join(field, "arm"), "expression の arm が不正です（例 true@0、skipped@1）")
+            if kind == "fsm" and arm and not fsm_arm(arm):
+                raise InputError(display, join(field, "arm"), "fsm の arm が不正です（例 state@0、arc@0-1）")
         else:
             label = _identifier(item["label"], display, join(field, "label"))
             if name != f"{instance}.{label}":

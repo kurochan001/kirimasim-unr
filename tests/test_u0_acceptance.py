@@ -312,8 +312,8 @@ class S09RejectedRuns(ScanCase):
          "reports.assertion_failures"),
         ("option outside the base form", lambda d: d["args"].insert(0, "-DWIDE"), "-DWIDE"),
         # U3 accepts --code-coverage; its kinds must be known and distinct, and a scope needs it.
-        ("unknown code coverage kind", lambda d: d["args"].insert(0, "--code-coverage=line,fsm"),
-         "--code-coverage=line,fsm"),
+        ("unknown code coverage kind", lambda d: d["args"].insert(0, "--code-coverage=line,unknown"),
+         "--code-coverage=line,unknown"),
         ("code coverage kind twice", lambda d: d["args"].insert(0, "--code-coverage=line,line"),
          "--code-coverage=line,line"),
         ("coverage scope without code coverage", lambda d: d["args"].insert(0, "--coverage-scope=tb.dut"),

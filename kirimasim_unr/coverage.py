@@ -24,7 +24,8 @@ from .jsonutil import (
     require_uint,
     sha256_hex,
 )
-from .plan import CODE_KINDS, DIRECTIVE_KINDS, SUPPORTED_KIND, TOGGLE_ARM, Plan, PlanFile, Target, source_names
+from .plan import (CODE_KINDS, DIRECTIVE_KINDS, EXPRESSION_ARM, SUPPORTED_KIND, TERM, TOGGLE_ARM,
+                   Plan, PlanFile, Target, fsm_arm, source_names)
 
 RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
@@ -58,8 +59,10 @@ UNSUPPORTED_KIND = "UNSUPPORTED_KIND"
 SOURCE_FILE_NUMBER_CHANGED = "SOURCE_FILE_NUMBER_CHANGED"
 ARM_MISMATCH = "ARM_MISMATCH"
 UNMEASURED = "UNMEASURED"
-# The measurement definitions of the code part: code-2 adds toggle to code-1's line and branch.
-CODE_DEFINITIONS = ("code-1", "code-2")
+# Each new measurement kind selects a version irrespective of command-line order.
+CODE_DEFINITIONS = {"line": 1, "branch": 1, "toggle": 2, "expression": 3, "fsm": 4}
+EXPRESSION_REASONS = ("constant", "constant-folded", "timing-control", "no-instance")
+FSM_REASONS = ("array", "mixed", "partial", "computed", "no-self", "one-value", "no-storage", "no-instance")
 VACUOUS_SUCCESSES_ONLY = "VACUOUS_SUCCESSES_ONLY"
 UNSELECTED_MAY_INCLUDE_TARGET = "UNSELECTED_MAY_INCLUDE_TARGET"
 
@@ -413,7 +416,7 @@ def check_coverage(coverage: InputFile) -> Coverage:
 
 def _check_code(value: Any, src: str, names: tuple[str, ...] | None
                 ) -> tuple[tuple[CodePoint, ...], tuple[str, ...], tuple[str, ...]]:
-    """The code part of a --code-coverage run (kirimasim ASSERTION_COVERAGE_SPEC, P12 M1 to M3)."""
+    """The code part of a --code-coverage run (kirimasim ASSERTION_COVERAGE_SPEC, P12 M1 to M5)."""
     code = require_object(value, src, "code", ("definitions", "kinds", "scopes", "points", "unmeasured"),
                           allow_unknown=True)
     kinds = tuple(require_text(k, src, f"code.kinds[{i}]") for i, k in enumerate(require_list(code["kinds"], src,
@@ -421,9 +424,7 @@ def _check_code(value: Any, src: str, names: tuple[str, ...] | None
     if not kinds or len(set(kinds)) != len(kinds) or any(k not in CODE_KINDS for k in kinds):
         raise InputError(src, "code.kinds", f"種類の並び {list(kinds)!r} が正しくありません")
     definitions = code["definitions"]
-    expected = "code-2" if "toggle" in kinds else "code-1"
-    if definitions not in CODE_DEFINITIONS:
-        raise InputError(src, "code.definitions", f"未知の定義 {definitions!r} です（code-1、code-2 を受理します）")
+    expected = f"code-{max(CODE_DEFINITIONS[k] for k in kinds)}"
     if definitions != expected:
         raise InputError(src, "code.definitions", f"{definitions} は種類 {', '.join(kinds)} と合いません"
                                                   f"（{expected} のはずです）")
@@ -462,9 +463,24 @@ def _check_code(value: Any, src: str, names: tuple[str, ...] | None
             seen.add(key)
             count = require_uint(row["count"], src, join(field_name, "count")) if counted else None
             reason = None if counted else require_text(row["reason"], src, join(field_name, "reason"))
+            if kind in ("expression", "fsm"):
+                _check_extended_arm(kind, row["arm"], reason, instance, src, field_name)
             rows.append(CodePoint(len(rows), kind, instance, source, ordinal, row["arm"], count, reason,
                                   names[source[0]] if names is not None else ""))
     return tuple(rows), kinds, scopes
+
+
+def _check_extended_arm(kind: str, arm: str, reason: str | None, instance: str, src: str, field: str) -> None:
+    """Preserve short-circuit skips and state transitions as distinct measurements."""
+    if reason is None:
+        valid = bool(EXPRESSION_ARM.fullmatch(arm)) if kind == "expression" else fsm_arm(arm)
+    else:
+        reasons = EXPRESSION_REASONS if kind == "expression" else FSM_REASONS
+        if reason not in reasons or (reason == "no-instance" and instance):
+            raise InputError(src, join(field, "reason"), f"{kind} の未計測の理由 {reason!r} が不正です")
+        valid = bool(TERM.fullmatch(arm)) if reason == "constant" else arm == ""
+    if not valid:
+        raise InputError(src, join(field, "arm"), f"{kind} の arm {arm!r} が計測の種類・理由に合いません")
 
 
 def _instance_id(value: Any, src: str, field_name: str) -> tuple[int, ...]:
@@ -558,6 +574,9 @@ def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[P
         "code": Counter(r.kind for r in code if r.count is not None),
         "code_unmeasured": Counter(r.kind for r in code if r.count is None),
     }
+    for group in ("code", "code_unmeasured"):
+        for kind in coverage.code_kinds:
+            unselected[group].setdefault(kind, 0)
     return results, unselected
 
 
@@ -587,11 +606,7 @@ def _by_source[T: (CodePoint, Directive)](rows: list[T], coverage: Coverage, exp
 
 
 def _classify_code(target: Target, coverage: Coverage, expected: str) -> PointResult:
-    """A line, branch or toggle point: kind, instance, line, column and ordinal must match (IN-04).
-
-    A toggle point is one direction of one bit of a declaration (``rise@3``): kirimasim counts it,
-    so it is classified like a line (the U4 entry). Searching for it waits for the target generator.
-    """
+    """Match the full measurement identity before checking its arm and classifying the count."""
     where = f"{target.kind} {target.name} の行 {target.source[1]} 列 {target.source[2]} 番号 {target.ordinal}"
     if coverage.code is None:
         return PointResult(target, MAPPING_ERROR, NOT_FOUND,

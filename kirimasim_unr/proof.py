@@ -127,7 +127,10 @@ def script(top: str, clock: str, disabled: tuple[str, ...], timeout_s: int) -> s
         f'puts "{MARK}PROPERTIES [get_property_list]"',
         f'puts "{MARK}ASSUMPTIONS [get_property_list -include {{type assume}}]"',
         f'puts "{MARK}ENABLED [get_property_list -include {{type assume disabled 0}}]"',
-        f"prove -all -time_limit {timeout_s}s -total_time_limit {timeout_s}s",
+        # -all also produces certificates for unrelated assertions, which
+        # cannot be matched to a cover. Keep the full cover inventory.
+        "prove -property [get_property_list -include {type cover}] "
+        f"-time_limit {timeout_s}s -total_time_limit {timeout_s}s",
     ]
     return "\n".join(lines) + "\n"
 

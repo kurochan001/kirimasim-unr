@@ -96,6 +96,20 @@ class RealProof(ScanCase):
         self.assertNotEqual(points[1]["model_key"], keys["state_11"]["model_key"])
         self.assertNotEqual(code, 0)
 
+    def test_timed_dut_with_a_proven_assertion(self) -> None:
+        # Like formal-tests' machines: both files declare a scale, and the
+        # shell can also prove an assertion. Only covers belong in certs/.
+        self.tree.edit_text("docs/example/fsm.sv", "module fsm", "`timescale 1ns/1ps\nmodule fsm")
+        self.tree.edit_text("docs/example/tb.sv", "module tb", "`timescale 1ns/1ps\nmodule tb")
+        self.tree.edit_text("docs/example/fsm.sv", "endmodule",
+                            "  ap_safe: assert property (@(posedge clk) !(hi && lo));\nendmodule")
+        self.tree.edit("docs/example/plan-proof.json",
+                       lambda d: [t["source"].__setitem__(1, t["source"][1]+1) for t in d["targets"]])
+        code, report, review = self.l0("timed")
+        self.assertEqual(code, 0, self.verdicts(report))
+        self.assertEqual(self.verdicts(report), {"state_10": REACHED, "state_11": CHECKED})
+        self.assertEqual([c["id"] for c in review["candidates"]], ["state_11"])
+
     def l1(self, plan: str) -> tuple[int, dict, dict]:
         for name, tb in L1_RUNS:
             self.simulate(f"runs/example-l1/{name}.json", f"runs/example-l1/{name}-result.json",

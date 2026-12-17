@@ -73,6 +73,7 @@ class RealL1(ScanCase):
                                     "gu-test": REACHED})
         self.assertEqual(samples["gu-stall"], 13)
         self.assertEqual(samples["gu-deny"], 2)
+        self.assertEqual(samples["gu-test"], 1)
 
     def test_guarded_unit_functional_mode(self) -> None:
         # L03: under the contract !test_mode, GU_TEST is out of reach and stays undecided in U1.
@@ -107,6 +108,53 @@ class RealL1(ScanCase):
                     native = row["backends"]["native"]
                     self.assertEqual(native["witness"], "REPLAYED")
                     self.assertEqual(native["sample"], row["backends"]["informal"]["sample"])
+
+    @unittest.skipUnless(os.environ.get("NATIVE_VECTORS"), "多ビット対応の NATIVE_VECTORS を指定したときだけ")
+    def test_all_guarded_controls(self) -> None:
+        # g_add is already hit by the normal L1 transfers. Run a separate
+        # reset-only baseline to exercise all four required covers as targets.
+        self.extra_env = {"NATIVE": os.environ["NATIVE_VECTORS"]}
+        source = (L1 / "tb_guarded_unit.sv").read_text(encoding="utf-8")
+        reset = "".join(line for line in source.splitlines(keepends=True) if not line.strip().startswith("transfer("))
+        self.tree.path("docs/example-l1/tb_reset.sv").write_text(reset, encoding="utf-8")
+        for variant, expected in (
+            ("functional", {"gu_deny": 2, "gu_stall": 14, "gu_guard": None, "gu_test": None,
+                            "g_add": 2, "g_deny": 2, "g_wait": 3, "g_stall": 15}),
+            ("overconstrained", {"gu_deny": None, "gu_stall": 13, "gu_guard": None, "gu_test": 1,
+                                 "g_add": 2, "g_deny": None, "g_wait": 2, "g_stall": 14}),
+        ):
+            with self.subTest(variant=variant):
+                plan = self.tree.read(f"docs/example-l1/plan-guarded-unit-{variant}.json")
+                plan.pop("proof", None)  # Only compare bounded reports here.
+                plan["formal"]["backends"] = ["informal", "native"]
+                dut = plan["formal"]["source"]
+                base = f"runs/example-l1/reset-{variant}"
+                proc = subprocess.run(
+                    [KIRIMASIM, "--state=4", "--top=tb", f"--coverage={base}.json", f"--result={base}-result.json",
+                     f"docs/example-l1/{dut}", "docs/example-l1/tb_reset.sv"],
+                    cwd=self.tree.root, capture_output=True, text=True, timeout=120)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                plan["simulation"].update(coverage=f"../../{base}.json", result=f"../../{base}-result.json",
+                                          sources=[dut, "tb_reset.sv"])
+                actual = self.tree.read(f"{base}.json")["directives"]
+                positions = {p["name"]: p["source"] for p in actual if p["kind"] == "cover-property"}
+                self.assertEqual(set(positions), {"tb.dut." + k for k in expected})
+                plan["targets"] = [dict(id=k, kind="cover-property", label=k, name="tb.dut." + k,
+                                        source=positions["tb.dut." + k]) for k in expected]
+                file = f"reset-{variant}.json"
+                self.tree.path("docs/example-l1/" + file).write_text(json.dumps(plan), encoding="utf-8")
+                code, verdicts, samples = self.analyze(file)
+                self.assertEqual(code, 4)
+                self.assertEqual(samples, expected)
+                for row in self.documents(f"reset-{variant}")["report"]["results"]:
+                    key = row["id"]
+                    native = row["backends"]["native"]
+                    self.assertEqual(native.get("sample"), expected[key])
+                    if expected[key] is None:
+                        self.assertEqual(verdicts[key], ("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH"))
+                    else:
+                        self.assertEqual(verdicts[key], REACHED)
+                        self.assertEqual([v["witness"] for v in row["backends"].values()], ["REPLAYED", "REPLAYED"])
 
 
 if __name__ == "__main__":

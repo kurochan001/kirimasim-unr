@@ -86,12 +86,14 @@ class NativeBudget:
 
     query_timeout_ms: int = 3000
     total_timeout_s: int | None = None
+    antecedents: bool = False
 
     def record(self) -> dict[str, int | None]:
         return {"query_timeout_ms": self.query_timeout_ms, "total_timeout_s": self.total_timeout_s}
 
     def arguments(self) -> list[str]:
-        args = ["--details", "--query-timeout-ms", str(self.query_timeout_ms)]
+        # --antecedents implies --details and shares the main run's limits.
+        args = ["--antecedents" if self.antecedents else "--details", "--query-timeout-ms", str(self.query_timeout_ms)]
         if self.total_timeout_s is not None:
             args += ["--total-timeout-s", str(self.total_timeout_s)]
         return args
@@ -212,7 +214,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         "formal",
         ("top", "source", "clock", "edge", "initial", "inputs", "assumptions", "depth", "backends",
          "timeout_s"),
-        ("assumption_roles", "required", "parameter_overrides", "native_budget"),
+        ("assumption_roles", "required", "parameter_overrides", "native_budget", "native_antecedents"),
     )
     formal_top = _identifier(formal["top"], display, "formal.top")
     formal_source = _plan_file(formal["source"], display, "formal.source", base)
@@ -227,13 +229,17 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     timeout_s = require_uint(formal["timeout_s"], display, "formal.timeout_s", limit=U64, minimum=1)
     backends = _backends(formal["backends"], display)
     native_budget = None
-    if "native_budget" in formal:
-        where = "formal.native_budget"
+    antecedents = formal.get("native_antecedents", False)
+    if type(antecedents) is not bool:
+        raise InputError(display, "formal.native_antecedents", "真偽値を指定してください")
+    if "native_budget" in formal or antecedents:
         if "native" not in backends:
+            where = "formal.native_antecedents" if antecedents else "formal.native_budget"
             raise InputError(display, where, "探索の backends に native が必要です")
-        limits = require_object(formal["native_budget"], display, where, (), ("query_timeout_ms", "total_timeout_s"))
-        native_budget = NativeBudget(**{k: require_uint(v, display, f"{where}.{k}", minimum=1, limit=2**31 - 1)
-                                        for k, v in limits.items()})
+        where = "formal.native_budget"
+        limits = require_object(formal.get("native_budget", {}), display, where, (), ("query_timeout_ms", "total_timeout_s"))
+        values = {k: require_uint(v, display, f"{where}.{k}", minimum=1, limit=2**31 - 1) for k, v in limits.items()}
+        native_budget = NativeBudget(antecedents=antecedents, **values)
     proof = _proof(data["proof"], display) if "proof" in data else None
     roles = _roles(formal.get("assumption_roles"), display, assumptions, proof is not None)
     required = _required(formal.get("required", []), display)

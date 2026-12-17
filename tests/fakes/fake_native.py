@@ -81,7 +81,7 @@ def main() -> int:
     if argv[:1] == ["--induct"]:
         return induct(argv, scenario())
     limits = None
-    if argv[4:5] == ["--details"]:
+    if argv[4:5] in (["--details"], ["--antecedents"]):
         limits = {"query_timeout_ms": 3000, "total_timeout_s": None}
         for opt, value in zip(argv[5::2], argv[6::2], strict=True):
             limits[opt[2:].replace("-", "_")] = int(value)

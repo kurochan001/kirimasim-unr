@@ -105,6 +105,13 @@ class BackendRun:
             out["versions"] = self.report["versions"]
             if "stop_reason" in self.report:
                 out["stop_reason"] = self.report["stop_reason"]
+            if self.native_budget.antecedents:
+                # Keep diagnostic traces in the original report. They have
+                # not been replayed and must not become coverage witnesses.
+                out["antecedents"] = {
+                    pid: {k: v for k, v in prop["antecedent"].items() if k != "trace"}
+                    for (_, pid), prop in self.properties.items() if "antecedent" in prop
+                }
         if self.problem:
             out["problem"] = {"verdict": self.problem.verdict, "reason": self.problem.reason,
                               "message": self.problem.message}
@@ -272,7 +279,7 @@ def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None)
     return None
 
 
-def _progress_error(prop: dict[str, Any], report: dict[str, Any], depth: int) -> str | None:
+def _progress_error(prop: dict[str, Any], report: dict[str, Any], depth: int, *, diagnostic: bool = False) -> str | None:
     """A checked prefix is useful even if a later query stopped the search."""
     checked, reason = prop.get("checked_samples"), prop.get("reason")
     if type(checked) is not int or not 0 <= checked <= report.get("first_illegal", depth):
@@ -289,10 +296,44 @@ def _progress_error(prop: dict[str, Any], report: dict[str, Any], depth: int) ->
         if checked != report.get("first_illegal"):
             return "仮定が矛盾した時点と checked_samples が合いません"
     elif reason == "total_timeout":
-        if report.get("stop_reason") != reason:
+        # The optional second pass can run out of time after all ordinary
+        # properties have been decided. Only the first pass sets stop_reason.
+        if diagnostic and report["budget"]["total_timeout_s"] is None:
+            return "前件検査の全体予算が設定されていません"
+        if not diagnostic and report.get("stop_reason") != reason:
             return "全体予算の打ち切りに stop_reason がありません"
     elif reason not in ("query_timeout", "unknown"):
         return "未決着の reason が不正です"
+    return None
+
+
+def _antecedent_error(prop: dict[str, Any], report: dict[str, Any], depth: int) -> str | None:
+    """The diagnostic pass counts completion edges, including a delayed consequent."""
+    item = prop["antecedent"]
+    if not isinstance(item, dict) or item.get("status") not in ("REACHED", "NOT_REACHED", "INCONCLUSIVE"):
+        return "前件の status が不正です"
+    keys = {"status", "reason", "checked_samples"}
+    reached = item["status"] == "REACHED"
+    if reached:
+        keys.update(("sample", "completion_sample", "trace"))
+    if set(item) != keys:
+        return "前件の欄が status と合いません"
+    progress = item
+    if reached:
+        start, end = item["sample"], item["completion_sample"]
+        if (type(start) is not int or type(end) is not int or start < 0 or end >= depth
+                or end - start not in (0, 1)):
+            return "前件と後件の時点が不正です"
+        if error := _check_trace(item["trace"], end, report["signals"]):
+            return error
+        progress = dict(item, status="COVERED", sample=end)
+    if error := _progress_error(progress, report, depth, diagnostic=True):
+        return error
+    if prop["status"] == "FAILED":
+        # A failed assertion requires a trigger no later than its failure.
+        bound = item["completion_sample"] if reached else item["checked_samples"]
+        if bound > prop["sample"]:
+            return "違反した時点までに前件が成立していません"
     return None
 
 
@@ -368,6 +409,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
         extra = set(prop) - {"kind", "id", "status"} - ({"sample", backend.witness} if witness else set())
         if limits:
             extra -= {"reason", "checked_samples"}
+            if limits.antecedents and kind == "assert":
+                extra.discard("antecedent")
         if extra:
             return f"{where}（{pid}）に知らない欄 {', '.join(sorted(extra))} があります"
         if witness:
@@ -385,6 +428,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
                     return f"{where}（{pid}）の {problem}"
         if limits and (problem := _progress_error(prop, report, depth)):
             return f"{where}（{pid}）の {problem}"
+        if "antecedent" in prop and (problem := _antecedent_error(prop, report, depth)):
+            return f"{where}（{pid}）の antecedent の {problem}"
         run.properties[(kind, pid)] = prop
     kinds = {k for k, _ in run.properties}
     statuses = {p["status"] for p in run.properties.values()}

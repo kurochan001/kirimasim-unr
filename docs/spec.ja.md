@@ -59,6 +59,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.inputs` | クロックを除く DUT の入力ポートの全リスト。各要素は `name` と `width`。空の場合も明示。重複、クロックと同じ名前、幅1未満を拒否。到達例の再生に使う。U1a・U1b の幅は1だけ。多ビットはフォークと、信号表を出す独自版で扱う |
 | `formal.assumptions` | 有効な仮定ラベルの全リスト。空の場合も明示。初期版は DUT に書いた仮定だけを許可。仮定を追加・削除した場合は別条件として扱う |
 | `formal.native_budget` | 任意。探索に native を含めた場合に `--details` を有効化。オブジェクトに1問の上限 `query_timeout_ms`（ミリ秒、既定3000）と全体の上限 `total_timeout_s`（秒、既定なし）をそれぞれ任意で指定。どちらも1〜2147483647の整数 |
+| `formal.native_antecedents` | 任意。真偽値、既定は偽。真のとき探索に native が必要。独自版の `--antecedents` で前件の到達性を追加で調べ、詳細報告も有効にします。予算は `formal.native_budget` と同じ既定値を使います。 |
 | `formal.depth` ・ `timeout_s` | 深さは2〜256の整数。時間制限は検証器ごとの正の整数秒。起動と解析も含む |
 | `formal.backends` | `informal`、`native` の重複のない非空リスト。選択した方式の未実行や欠落を成功扱いしない |
 | `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
@@ -222,6 +223,8 @@ U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力�
 | 入力の形 | 自己完結した1ファイル | 同じ | 複数ファイルの DUT は `UNSUPPORTED`。ファイルの連結や書き換えで合わせない |
 
 `formal.native_budget` があれば、独自版の探索ごとに実効予算、版、信号表、検査を終えた先頭からのサンプル数と理由を照合します。照合できない報告は `REPORT_INVALID` です。検査済みの数は証拠があれば `sample + 1`、完全な未達なら指定深さと一致しなければなりません。`query_timeout`・`total_timeout`・`unknown` で止まった点は未決着です。検査済みの範囲内で別の検証器の到達例が再生できたら `DISAGREEMENT` です。探索が打ち切られても報告済みの到達例は個別に再生します。外側の `timeout_s` でプロセスを止めたときは途中の報告を使いません。この節の予算は帰納的検査に適用しません。
+
+前件の追加検査を要求した場合、`analysis.backends.native.antecedents` に検証器が前件を報告した assert のラベルごとに `status`、`reason` と `checked_samples` を記録します。検査済みの長さは後件の時点までです。`REACHED` では前件の `sample` と同じ時点か次の時点の `completion_sample` も記録し、元の報告の `trace` が後件まであることと信号表への一致を検査します。既に違反があれば、その違反時点までに前件が一度も成立しないという報告は矛盾です。`NOT_REACHED` は指定深さまでの未達です。`INCONCLUSIVE` は残り時間の不足などを示します。追加検査だけの時間切れは通常の探索を取り消しません。診断のトレースは再生済みの到達例には数えず、必須の動作の照合やレビューを代替しません。
 
 ### BMC-02　個別の判定と検算
 

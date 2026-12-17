@@ -36,6 +36,11 @@ class Digest(ScanCase):
 
 
 class Rerun(AnalyzeCase):
+    def test_process_failed_after_writing_result(self):
+        self.sim_scenario(baseline_process_exit=1)
+        self.assert_rejected(self.analyze("--rerun-baseline"), 2, "基準再実行", out="analyze")
+        self.assertEqual(self.launches(self.fork_log), [])
+
     def test_baseline(self):
         self.sim_scenario(wrong_digest=True)
         self.assert_rejected(self.analyze("--rerun-baseline"), 2, "基準再実行", "coverage_sha256", out="analyze")
@@ -49,6 +54,17 @@ class Rerun(AnalyzeCase):
 
 
 class TableRuns(U3cCase):
+    def test_invalid_monitor_run_with_matching_coverage(self):
+        for n, scenario in enumerate((dict(baseline_process_exit=1),
+                                      dict(baseline_reports={"error": 1, "assertion_failures": 1}))):
+            with self.subTest(scenario=scenario):
+                self.sim_scenario(**scenario)
+                name = f"invalid-monitor-{n}"
+                docs = self.assert_analyzed(self.run_analyze(out=name), 2, name)
+                self.assertEqual({r["verdict"] for r in docs["report"]["results"]}, {"MAPPING_ERROR"})
+                self.assertEqual(docs["review"]["candidates"], [])
+        self.assertEqual(self.launches(self.fork_log), [])
+
     def test_extra_run_before_monitoring(self):
         self.tree.edit("runs/example-u3/drive-result.json",
                        lambda doc: doc["files"].update(coverage_sha256=["0" * 64]))

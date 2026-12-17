@@ -58,6 +58,8 @@ SCENARIO = {
     "no_wave": False,
     "sleep": 0,
     "baseline_successes_delta": 0,  # baseline: added to the first directive's successes
+    "baseline_process_exit": 0,   # exit after writing a successful result.json
+    "baseline_reports": {},       # non-replay run, including an added monitor
     "wrong_digest": False,   # result claims a different coverage file
     "baseline_flip": [],     # baseline with --wave: [{"sample": t, "signal": "hi", "value": "1"}]
     "baseline_wave_text": None,  # baseline with --wave: write this text instead of the waveform
@@ -253,6 +255,7 @@ def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[
                 "vacuous": 0})
     write_json(options["coverage"], coverage)
     reports = {"info": 0, "warning": 0, "error": 0, "fatal": 0, "assertion_failures": 0}
+    reports.update(data["baseline_reports"])
     files = {"coverage": [options["coverage"]]}
     if "wave" in options:
         for flip in data["baseline_flip"]:
@@ -263,7 +266,7 @@ def baseline(argv: list[str], options: dict, sources: list[str], plusargs: list[
         files["waveforms"] = [options["wave"]]
     write_json(options["result"], result_document(
         argv, options, "simulation", 0, 40, reports, {"errors": 0, "warnings": 0}, None, files))
-    return 0
+    return data["baseline_process_exit"]
 
 
 def replay(argv: list[str], options: dict, sources: list[str], data: dict) -> int:

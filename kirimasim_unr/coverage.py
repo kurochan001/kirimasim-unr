@@ -138,6 +138,21 @@ def verify_coverage_digest(result: Any, recorded: str, digest: str) -> bool:
     return True
 
 
+def successful_rerun(result: Any, returncode: int | None) -> bool:
+    """Baseline and monitor runs must finish without assertion failures.
+
+    Witness replay has its own policy for expected assertion violations.
+    """
+    if (returncode != 0 or not isinstance(result, dict) or result.get("schema") != RESULT_SCHEMA
+            or result.get("stage") != "simulation" or type(result.get("exit_code")) is not int
+            or result["exit_code"] != 0):
+        return False
+    end, reports = result.get("end"), result.get("reports")
+    return (isinstance(end, dict) and end.get("reason") == "finish" and isinstance(reports, dict)
+            and all(type(reports.get(k)) is int and reports[k] == 0
+                    for k in ("error", "fatal", "assertion_failures")))
+
+
 def read_measurement(path: Path, result: Any, recorded: str) -> dict[str, Any]:
     """Check and decode the same bytes on a baseline, monitor run or replay."""
     data = path.read_bytes()

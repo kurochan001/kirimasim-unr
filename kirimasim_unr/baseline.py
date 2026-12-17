@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import procs
-from .coverage import read_measurement
+from .coverage import read_measurement, successful_rerun
 from .errors import InputError, UnrError
 from .jsonutil import JsonError, load_json_strict
 
@@ -68,12 +68,9 @@ def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
             new = read_measurement(work / "coverage.json", result, str(work / "coverage.json"))
         except (OSError, JsonError) as error:
             raise _fail(f"結果ファイルかカバレッジを読めません（{error}）。stderr を確かめてください") from None
-        reports = result.get("reports") if isinstance(result, dict) else None
-        if (not isinstance(reports, dict) or result.get("exit_code") != 0
-                or (result.get("end") or {}).get("reason") != "finish"
-                or any(reports.get(k) != 0 for k in ("error", "fatal", "assertion_failures"))):
-            raise _fail("元の実行と違い、正常に完走しませんでした（エラーかアサーション失敗があります）")
-        if result.get("seed") != seed:
+        if not successful_rerun(result, execution.returncode):
+            raise _fail(f"正常な完走を確認できません（終了値 {execution.returncode}）。結果とエラー件数を確認してください")
+        if type(result.get("seed")) is not int or result["seed"] != seed:
             raise _fail(f"seed が {result.get('seed')!r} で、元の実行の {seed} と違います")
         differences = [key for key in COMPARED if new.get(key) != coverage.get(key)]
         # A newer simulator may supply names for an old run. A name table used

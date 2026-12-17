@@ -68,7 +68,7 @@ from pathlib import Path
 from typing import Any
 
 from . import procs, rtl
-from .coverage import read_measurement
+from .coverage import read_measurement, successful_rerun
 from .errors import InputError
 from .jsonutil import U32, U64, JsonError, load_json_strict, sha256_hex
 from .plan import TABLE_KINDS, TOGGLE_ARM
@@ -660,7 +660,7 @@ def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_a
     except (OSError, JsonError) as error:
         record["problem"] = f"監視を加えた実行の結果ファイルかカバレッジを読めません（{error}）"
         return MonitorRun(work, record, None)
-    if not isinstance(result, dict) or result.get("exit_code") != 0 or (result.get("end") or {}).get("reason") != "finish":
+    if not successful_rerun(result, execution.returncode):
         record["problem"] = "監視を加えた実行が正常に完走しませんでした"
     if not isinstance(coverage, dict) or not isinstance(coverage.get("code"), dict):
         record["problem"] = "監視を加えた実行のカバレッジにコードの点がありません"

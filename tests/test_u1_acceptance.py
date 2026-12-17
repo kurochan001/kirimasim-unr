@@ -317,6 +317,15 @@ class B14ReachTime(AnalyzeCase):
     def test_attempts(self) -> None:
         self.check(attempts_delta=1)
 
+    def test_impossible_counts_with_a_difference_of_one(self) -> None:
+        self.set_formal(depth=3)
+        for cut, full in ((-1, 0), (3, 4)):
+            with self.subTest(cut=cut, full=full):
+                self.sim_scenario(successes_by_edges={"2": {"cp_10": cut}, "3": {"cp_10": full}})
+                name = f"bad-count-{full}"
+                docs = self.assert_analyzed(self.analyze(out=name), 3, name)
+                self.assertEqual(self.verdicts(docs)["state_10"], ("ERROR", "REPLAY_FAILED"))
+
 
 class B15Baseline(AnalyzeCase):
     def test_same_run(self) -> None:

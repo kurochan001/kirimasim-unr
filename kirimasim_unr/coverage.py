@@ -143,8 +143,12 @@ def read_measurement(path: Path, result: Any, recorded: str) -> dict[str, Any]:
     data = path.read_bytes()
     verify_coverage_digest(result, recorded, sha256_hex(data))
     doc = load_json_strict(data)
-    if not isinstance(doc, dict):
-        raise JsonError("カバレッジがオブジェクトではありません")
+    # A matching digest only identifies the bytes. A delta of one can
+    # still come from impossible counts such as -1 followed by 0.
+    try:
+        _coverage_document(doc, f"カバレッジ {recorded}")
+    except InputError as error:
+        raise JsonError(str(error)) from None
     return doc
 
 
@@ -380,7 +384,10 @@ class Coverage:
 def check_coverage(coverage: InputFile) -> Coverage:
     """Check the coverage document and its counters (IN-02.3, IN-03)."""
     src = f"カバレッジ {coverage.text}"
-    doc = load_json(coverage.data, src)
+    return _coverage_document(load_json(coverage.data, src), src)
+
+
+def _coverage_document(doc: Any, src: str) -> Coverage:
     require_object(doc, src, None,
                    ("schema", "definitions", "design", "instances", "points", "unmeasured", "directives"),
                    allow_unknown=True)

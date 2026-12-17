@@ -55,6 +55,7 @@ class Oracle(unittest.TestCase):
         self.assertEqual(shortest(0x0FA5, 8), ({0: 1, 1: 2, 2: 3, 3: 4}, 4))
         self.assertEqual(shortest(0, 0), ({0: 1, 1: 2}, 2))
         self.assertEqual(shortest(0, 15), ({0: 1}, None))
+        self.assertEqual(shortest(0xA50F, 4), ({0: 1, 3: 2, 2: 3, 1: 4}, 5))
 
 
 @unittest.skipUnless(READY, "未実施: FORMAL_TESTS、FORK、KIRIMASIM、NATIVE_VECTORS、PROOF_TOOLS を指定")
@@ -65,7 +66,10 @@ class CommonMachines(SharedRTL):
         machine = api["Machine"](table, flip)
         goals = api["GOALS"]
         self.extra_env = {"NATIVE": os.environ["NATIVE_INDUCTION" if induct else "NATIVE_VECTORS"]}
-        plan = self.measure(top, api["source"](top, machine), {"rst_n": 1, "sel": 1}, goals, 5, release=True)
+        # The last new state can occur at sample 4. A bad edge out of it
+        # cannot violate ap_next until sample 5 (the sixth observation).
+        depth = 6 if flip is not None else 5
+        plan = self.measure(top, api["source"](top, machine), {"rst_n": 1, "sel": 1}, goals, depth, release=True)
         plan["formal"]["required"] = ["cp_q0"]
         if details:
             plan["formal"]["native_budget"] = {}
@@ -108,7 +112,7 @@ class CommonMachines(SharedRTL):
 
     def test_machines(self):
         for top in ("split_fsm", "packed_fsm"):
-            for table, flip in ((0, None), (0x0FA5, None), (0, 0), (0, 15), (0x0FA5, 8)):
+            for table, flip in ((0, None), (0x0FA5, None), (0, 0), (0, 15), (0x0FA5, 8), (0xA50F, 4)):
                 with self.subTest(top=top, table=table, flip=flip):
                     self.exercise(table, flip, top, f"{top}-{table}-{flip}")
 

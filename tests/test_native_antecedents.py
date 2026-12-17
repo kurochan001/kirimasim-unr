@@ -55,7 +55,7 @@ class Antecedents(AnalyzeCase):
 
     def test_invalid_diagnostics(self):
         for i, item in enumerate((None, {}, dict(REACHED, sample=True), dict(REACHED, status="FAILED"),
-                                  dict(REACHED, completion_sample=3, checked_samples=4, trace=TRACE * 2),
+                                  dict(REACHED, completion_sample=4, checked_samples=5, trace=TRACE * 2 + TRACE[:1]),
                                   dict(REACHED, sample=2), dict(REACHED, checked_samples=1),
                                   dict(REACHED, trace=TRACE[:1]), dict(REACHED, trace=[{}, {}]),
                                   dict(REACHED, reason="unknown"), dict(MISS, trace=[]), dict(MISS, checked_samples=3),
@@ -65,11 +65,13 @@ class Antecedents(AnalyzeCase):
                 docs = self.assert_analyzed(self.analyze(out=str(i)), 3, str(i))
                 self.assertEqual(set(self.verdicts(docs).values()), {("ERROR", "REPORT_INVALID")})
 
-    def test_failed_assertion_must_have_a_possible_trigger(self):
+    def test_failure_can_precede_sequence_completion(self):
         failure = dict(assertion(MISS), status="FAILED", sample=1, reason="witness", checked_samples=2, trace=TRACE)
         self.native_scenario(extra_properties=[failure])
-        docs = self.assert_analyzed(self.analyze(), 3)
-        self.assertEqual(set(self.verdicts(docs).values()), {("ERROR", "REPORT_INVALID")})
+        docs = self.assert_analyzed(self.analyze(), 4)
+        analysis = docs["report"]["analysis"]
+        self.assertEqual([f["sample"] for f in analysis["findings"]], [1])
+        self.assertEqual(analysis["backends"]["native"]["antecedents"]["ap_guard"], MISS)
 
     def test_cover_cannot_report_a_trigger(self):
         self.native_scenario(property_patch={"cp_11": {"antecedent": MISS}})

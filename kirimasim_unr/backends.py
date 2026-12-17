@@ -337,19 +337,16 @@ def _antecedent_error(prop: dict[str, Any], report: dict[str, Any], depth: int) 
     progress = item
     if reached:
         start, end = item["sample"], item["completion_sample"]
-        if (type(start) is not int or type(end) is not int or start < 0 or end >= depth
-                or end - start not in (0, 1)):
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end < depth:
             return "前件と後件の時点が不正です"
         if error := _check_trace(item["trace"], end, report["signals"]):
             return error
         progress = dict(item, status="COVERED", sample=end)
     if error := _progress_error(progress, report, depth, diagnostic=True):
         return error
-    if prop["status"] == "FAILED":
-        # A failed assertion requires a trigger no later than its failure.
-        bound = item["completion_sample"] if reached else item["checked_samples"]
-        if bound > prop["sample"]:
-            return "違反した時点までに前件が成立していません"
+    # A multi-term consequent can fail at its first term while completion
+    # of the full sequence lies beyond the bound. The two searches can also
+    # use different legal paths, so their first samples are independent.
     return None
 
 

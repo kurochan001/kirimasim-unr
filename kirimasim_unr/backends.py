@@ -4,8 +4,8 @@ Both CLIs take ``TOP DEPTH SOURCE.sv NEW_DIR`` and write ``report.json`` in
 the common format ``kirimasim-formal/1`` of kirimasim-formal-tests. The
 dialects differ in a few fields, which ``Backend`` describes:
 
-- the fork (``informal``) reports the last legal sample as
-  ``assumption_depth_raw``, gives a witness as a VCD file, and never says a
+- the fork (``informal``) reports ``assumption_depth_raw`` (zero is ambiguous
+  without ``legal_samples``), gives a witness as a VCD file, and never says a
   cover was searched completely: a miss is INCONCLUSIVE;
 - the native checker (``native``) reports ``first_illegal`` only when the
   legal paths end, gives a witness as ``trace`` in the report, and says
@@ -91,14 +91,6 @@ class BackendRun:
     problem: Problem | None = None
     native_budget: NativeBudget | None = None
 
-    @property
-    def legal_until(self) -> int | None:
-        """The last sample with a legal path when the paths end, else None."""
-        if self.status != "INCONSISTENT" or self.report is None:
-            return None
-        value = self.report[self.backend.legality]
-        return value if self.backend.legality == "assumption_depth_raw" else value - 1
-
     def summary(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "status": self.status,
@@ -106,6 +98,13 @@ class BackendRun:
             "timed_out": self.execution.timed_out if self.execution else False,
             "internal_budget": self.native_budget.record() if self.native_budget else dict(self.backend.internal_budget),
         }
+        if self.report and self.status:
+            if self.backend.name == "informal":
+                out["legal_samples"] = _fork_prefix(self.report)
+                if "sample0_check" in self.report:
+                    out["sample0_check"] = self.report["sample0_check"]
+            elif self.status == "INCONSISTENT":
+                out["first_illegal"] = self.report["first_illegal"]
         if self.native_budget and self.report and self.status:
             out["versions"] = self.report["versions"]
             if "stop_reason" in self.report:
@@ -195,11 +194,23 @@ def _check(run: BackendRun, top: str, depth: int) -> Problem | None:
     if message:
         return Problem("ERROR", "REPORT_INVALID", EXIT_FAILURE, message)
     if run.status == "INCONSISTENT":
+        count = _fork_prefix(report) if run.backend.name == "informal" else report["first_illegal"]
+        if count is None:
+            detail = "サンプル1以降に仮定を満たす経路がありません。サンプル0の可否は未確定です"
+        elif count == 0:
+            detail = "サンプル0から仮定を満たす経路がありません"
+        else:
+            detail = f"仮定を満たす経路がサンプル {count - 1} の後で途切れます"
         return Problem("INCONSISTENT", "LEGAL_PATHS_END", EXIT_INPUT,
-                       f"仮定を満たす経路がサンプル {run.legal_until} の後で途切れます"
-                       f"（{run.backend.legality}={report[run.backend.legality]}）。"
-                       "仮定を点検してください。それより前の到達例は検査して証拠に残します")
+                       f"{detail}（{run.backend.legality}={report[run.backend.legality]}）。"
+                       "仮定を点検してください。矛盾より前の到達例があれば検査して証拠に残します")
     return None
+
+
+def _fork_prefix(report: dict[str, Any]) -> int | None:
+    """Legal sample count. The old raw zero alone cannot distinguish 0 from 1."""
+    raw = report["assumption_depth_raw"]
+    return raw + 1 if raw else report.get("legal_samples")
 
 
 def _check_legality(backend: Backend, report: dict[str, Any], status: str, depth: int) -> str | None:
@@ -209,6 +220,19 @@ def _check_legality(backend: Backend, report: dict[str, Any], status: str, depth
             return f"assumption_depth_raw {raw!r} が 0〜{depth - 1} の整数ではありません"
         if (status == "INCONSISTENT") != (raw < depth - 1):
             return f"status {status} と assumption_depth_raw {raw} が対応しません"
+        if "legal_samples" not in report and "sample0_check" not in report:
+            return None  # Legacy fork.
+        count = report.get("legal_samples")
+        if "legal_samples" not in report or (count is not None and type(count) is not int):
+            return "legal_samples が整数または null ではありません"
+        if raw:
+            if count != raw + 1 or "sample0_check" in report:
+                return "legal_samples または sample0_check が assumption_depth_raw と対応しません"
+        else:
+            probes = {0: {"status": "IMPOSSIBLE"}, 1: {"status": "LEGAL", "vcd": "work/kf_sample0.vcd"},
+                      None: {"status": "INCONCLUSIVE"}}
+            if count not in probes or report.get("sample0_check") != probes[count]:
+                return "legal_samples と sample0_check が対応しません"
         return None
     present = "first_illegal" in report
     if present != (status == "INCONSISTENT"):
@@ -375,9 +399,17 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
     message = _check_legality(backend, report, status, depth)
     if message:
         return message
-    legal_until = (None if status != "INCONSISTENT" else
-                   report["assumption_depth_raw"] if backend.legality == "assumption_depth_raw"
-                   else report["first_illegal"] - 1)
+    witness_limit = depth
+    if status == "INCONSISTENT":
+        count = _fork_prefix(report) if backend.name == "informal" else report["first_illegal"]
+        witness_limit = 1 if count is None else count
+        if backend.name == "informal" and count == 1:
+            path = run.directory / report["sample0_check"]["vcd"]
+            try:
+                if not path.is_file() or path.stat().st_size == 0:
+                    return "sample0_check の VCD が空か見つかりません"
+            except OSError:
+                return "sample0_check の VCD を確認できません"
     assumptions = report["assumptions"]
     if not isinstance(assumptions, list) or any(
             type(a) is not str or not LABEL.fullmatch(a) for a in assumptions):
@@ -431,8 +463,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
             sample = prop.get("sample")
             if type(sample) is not int or not 0 <= sample < depth:
                 return f"{where}（{pid}）の sample {sample!r} が 0〜{depth - 1} の範囲にありません"
-            if legal_until is not None and sample > legal_until:
-                return f"{where}（{pid}）の sample {sample} が、合法な経路のある範囲（〜{legal_until}）の外です"
+            if sample >= witness_limit:
+                return f"{where}（{pid}）の sample {sample} には仮定を満たす経路がありません"
             if backend.witness == "vcd":
                 if prop.get("vcd") != f"work/{top}.{pid}.vcd":
                     return f"{where}（{pid}）の vcd {prop.get('vcd')!r} が work/{top}.{pid}.vcd ではありません"

@@ -30,6 +30,11 @@ from .plan import NativeBudget
 
 REPORT_SCHEMA = "kirimasim-formal/1"
 LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_INDEX = r"\[(?:0|-?[1-9][0-9]{0,9})\]"
+MEMORY_WORD = re.compile(LABEL.pattern + _INDEX)
+# An assertion in a named generate block can be an ancillary finding.
+# Covers and plan labels still have to name top-level properties.
+_NATIVE_ASSERT = re.compile(rf"(?:{LABEL.pattern}(?:{_INDEX})?\.)*{LABEL.pattern}")
 STATUS_EXIT = {"BOUNDED_SAFE": 0, "COVERED": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4}
 
 
@@ -215,12 +220,13 @@ def _check_legality(backend: Backend, report: dict[str, Any], status: str, depth
     return None
 
 
-def check_signals(signals: Any) -> str | None:
+def check_signals(signals: Any, *, allow_memory: bool = False) -> str | None:
     """Validate the optional 0.3 signal table, including declared index direction."""
     if not isinstance(signals, dict):
         return "signals がオブジェクトではありません"
+    memories = {}
     for name, signal in signals.items():
-        if not LABEL.fullmatch(name) or not isinstance(signal, dict):
+        if not isinstance(signal, dict):
             return f"signals の信号 {name!r} が不正です"
         width, left, right = (signal.get(k) for k in ("width", "left", "right"))
         if (any(type(n) is not int for n in (width, left, right)) or width != abs(left - right) + 1
@@ -228,6 +234,15 @@ def check_signals(signals: Any) -> str | None:
             return f"signals.{name} の幅、添字または signed が不正です"
         if "kind" in signal and signal["kind"] not in ("input", "state"):
             return f"signals.{name}.kind は input か state です"
+        if not LABEL.fullmatch(name):
+            if not allow_memory or not MEMORY_WORD.fullmatch(name) or signal.get("kind") != "state":
+                return f"signals の信号 {name!r} が不正です"
+            base, _, index = name.partition("[")
+            if base in signals or not -(2**31) <= int(index[:-1]) < 2**31:
+                return f"signals の配列名または添字 {name!r} が不正です"
+            shape = (left, right, signal["signed"])
+            if memories.setdefault(base, shape) != shape:
+                return f"signals の配列 {base} の要素の型がそろっていません"
     if len({"kind" in s for s in signals.values()}) > 1:
         return "signals の一部だけに kind があります"
     return None
@@ -237,7 +252,7 @@ def inputs_match(signals: dict[str, Any], clock: str, planned: dict[str, int]) -
     """Compare native's signal table with the planned non-clock inputs."""
     declared = {n: s["width"] for n, s in signals.items()
                 if s.get("kind") == "input" or ("kind" not in s and n in planned)}
-    return planned == declared and clock not in signals
+    return planned == declared and all(n.partition("[")[0] != clock for n in signals)
 
 
 def check_details(report: dict[str, Any], query_ms: int, total_s: int | None) -> str | None:
@@ -268,7 +283,8 @@ def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None)
         elif row.keys() != names:
             return f"trace[{t}] の信号が trace[0] と違います"
         for name, value in row.items():
-            if not LABEL.fullmatch(name):
+            if not LABEL.fullmatch(name) and not (signals is not None and MEMORY_WORD.fullmatch(name)
+                                                  and signals[name].get("kind") == "state"):
                 return f"trace[{t}] の信号名 {name!r} が単純な名前ではありません"
             width = 1 if signals is None else signals[name]["width"]
             if width > 1:
@@ -387,7 +403,7 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
                     or (stop == "total_timeout" and limits.total_timeout_s is None)):
                 return "stop_reason が不正です"
     if backend.witness == "trace" and "signals" in report:
-        problem = check_signals(report["signals"])
+        problem = check_signals(report["signals"], allow_memory=True)
         if problem:
             return problem
         if limits and any("kind" not in signal for signal in report["signals"].values()):
@@ -399,7 +415,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
         kind, pid, pstatus = prop.get("kind"), prop.get("id"), prop.get("status")
         if not isinstance(kind, str) or kind not in allowed:
             return f"{where}.kind {kind!r} は知らない値です"
-        if type(pid) is not str or not LABEL.fullmatch(pid):
+        pattern = _NATIVE_ASSERT if backend.name == "native" and kind == "assert" else LABEL
+        if type(pid) is not str or not pattern.fullmatch(pid):
             return f"{where}.id {pid!r} が単純なラベルではありません"
         if any(pid == other for _, other in run.properties) or pid in assumptions:
             return f"ラベル {pid} が重複しています"

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import procs, rtl, screen, vcd
+from .backends import MEMORY_WORD
 from .coverage import read_measurement
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
 from .jsonutil import JsonError, load_json_strict
@@ -64,6 +65,7 @@ class Witness:
     signals: list[tuple[str, int]]  # Every top-level signal but the clock, in VCD order.
     rows: list[dict[str, str]]  # Sample t: signal name -> bits.
     inputs: list[FormalInput]
+    word_probes: dict[str, str] = field(default_factory=dict)
 
 
 def read_witness(run_dir: Path, vcd_text: str, top: str, label: str, sample: int,
@@ -147,7 +149,18 @@ def witness_from_trace(trace: list[dict[str, int | str]], sample: int,
         if item.width != widths[item.name]:
             raise _plan_mismatch(f"計画の入力 {item.name} の幅 {item.width} が、到達例の幅 {widths[item.name]} と違います")
     rows = [{name: str(row[name]) for name in names} for row in trace]
-    return Witness(sample, list(widths.items()), rows, list(inputs))
+    # Unpacked arrays are absent from the DUT dump. Probe only explicitly
+    # declared native state words, never an arbitrary trace expression.
+    probes: dict[str, str] = {}
+    occupied = set(names)
+    for name in names:
+        if signals and signals[name].get("kind") == "state" and MEMORY_WORD.fullmatch(name):
+            probe = f"unr_word_{len(probes)}"
+            while probe in occupied:
+                probe += "_"
+            probes[name] = probe
+            occupied.add(probe)
+    return Witness(sample, list(widths.items()), rows, list(inputs), probes)
 
 
 # ---------------------------------------------------------------------- replay
@@ -173,7 +186,11 @@ def testbench(tb: str, top: str, clock: str, witness: Witness, edges: int, versi
         width = f"[{item.width - 1}:0] " if item.width > 1 else ""
         lines.append(f"  logic {width}{item.name};")
     ports = ", ".join(f".{name}({name})" for name in [clock, *(i.name for i in witness.inputs)])
-    lines += [f"  {top} {INSTANCE}({ports});", "  initial begin", f"    {clock} = 1'b0;"]
+    lines.append(f"  {top} {INSTANCE}({ports});")
+    for name, width in witness.signals:
+        if name in witness.word_probes:
+            lines.append(f"  wire [{width - 1}:0] {witness.word_probes[name]} = {INSTANCE}.{name};")
+    lines += ["  initial begin", f"    {clock} = 1'b0;"]
     for t in range(edges):
         for item in witness.inputs:
             lines.append(f"    {item.name} = {item.width}'b{witness.rows[t][item.name]};")
@@ -395,6 +412,12 @@ def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> StateM
     if len(edges) != witness.sample + 1:
         raise _error("REPLAY_FAILED", f"再生の立ち上がりが {len(edges)} 回で、{witness.sample + 1} 回ではありません")
     signals = {v.name: v for v in wave.scope_vars((tb, INSTANCE))}
+    if witness.word_probes:
+        wires = {v.name: v for v in wave.scope_vars((tb,))}
+        for word, wire in witness.word_probes.items():
+            if wire not in wires:
+                raise _error("REPLAY_SIGNAL_MISSING", f"再生の波形に {word} の観測用の信号 {wire} がありません")
+            signals[word] = wires[wire]
     rows: list[dict[str, Any]] = []
     initial: list[str] = []
     problem: Finding | None = None

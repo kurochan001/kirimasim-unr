@@ -19,12 +19,14 @@ python3 -m unittest discover -s tests -v   # 単体試験
 export NATIVE_VECTORS="$NATIVE"    # 多ビットの signals と trace
 export NATIVE_DETAILS="$NATIVE"    # --details、1問と全体の時間予算
 export NATIVE_ANTECEDENTS="$NATIVE" # --antecedents、次周期の仮定と $rose
+export NATIVE_MEMORY="$NATIVE"     # 1次元メモリーと --antecedents
 export NATIVE_INDUCTION="$NATIVE"  # --induct、--invariant
 export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
 ./check.sh
 ```
 
 - `test_native_vectors.py`、`test_example_l1.py` は多ビットの宣言、入力と状態の区別、再生を照合します。`test_native_budget.py`、`test_example_formal.py` は途中まで検査した範囲、打ち切り前の到達例、矛盾する報告を調べます。
+- `test_native_memory.py` は2ワードのメモリーの同時読み書きで、読み出し値が更新前の値と合うことを各クロックで検算します。負の添字と昇順の宣言も調べます。リセットで初期化した版はサンプル3で再生でき、初期値が自由な版ではサンプル2で得た到達例を保留します。独自版 c52e401 時点の実行ファイルで確認しました。
 - `test_native_antecedents.py` は前件の診断だけが時間切れになった場合と、後件の時点やトレースが矛盾する場合を検査します。独自版の fbdcd74 時点の実行ファイルでは、次周期の仮定の下で同じ周期に調べる前件、翌周期までの経路が必要な前件、深さ5では届かない前件の3種類を確認しました。
 - `FORMAL_TESTS` の [vacuity.py](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a8/vacuity.py) があれば、FIFO とバス制御の通常版・リセット保持版でも前件を調べます。前件の成立時に記録した信号値を共通試験の `triggers` で検算し、未達の集合を `vacuous_labels` と比較します。1段 FIFO では2件目を保持する条件が成立しません。3段版では成立を確認します。
 - `test_induction.py`、`test_example_proof.py` は検査済みの証明書に1ビットの帰納的検査を加えます。P12 の回路では帰納ステップの反例が出ますが、補助不変条件自体を証明できると候補になります。同じ回路を手書きの式と証明書から自動で作った式の両方で調べます。

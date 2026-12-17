@@ -118,6 +118,8 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 
 `--details` 対応の独自版では、計画の `formal` に `"native_budget": {"query_timeout_ms": 500, "total_timeout_s": 10}` を追加できます。`{}` を指定すると既定の1問3000ミリ秒、全体の制限なしで探索の内訳を記録します。項目を省くと従来の4引数で起動します。各点に理由 `reason` と検査済みのサンプル数 `checked_samples` を残し、打ち切り前に得た到達例も再生します。`formal.timeout_s` はプロセス全体の制限です。
 
+メモリーに対応する独自版では、DUT 直下の `mem[0]` などの値を再生用テストベンチから読み取り、状態の一致を検査します。検証器が選んだ初期値をメモリーには書き込みません。再生がその初期値に依存する場合は `INCONCLUSIVE` とします。
+
 `--antecedents` 対応の独自版では、`formal` に `"native_antecedents": true` を加えるとアサーションの前件が成立するか調べられます。`report.json` の `analysis.backends.native.antecedents` で、前件が成立した `sample` と後件を観測した `completion_sample` を確認できます。`|=>` では後件の時点まで合法な経路が必要です。診断は探索の残り時間を使います。指定した深さで前件に届かなかったことは、到達不能の証明や除外の根拠には使いません。
 
 検証器を起動する前に、再生用の kirimasim の `inspect`（P8 M1、7576f3bf 以降）で、`simulation.instance` の定義が `formal.top` であること、`formal.clock` と `formal.inputs` が DUT の入力ポートと名前・幅まで合うことを確かめ、合わなければ終了2で何も書きません。DUT の中のすべてのインスタンスとパラメーターの値が DUT 単独で展開したときと同じことも確かめ、違えば（テストベンチの `defparam` など）未達の点を `UNSUPPORTED` にします。照会の出力は `evidence/inspect/` に残ります。`inspect` のない kirimasim では照合を飛ばして続けます。

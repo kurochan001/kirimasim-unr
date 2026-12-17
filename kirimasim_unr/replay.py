@@ -182,10 +182,18 @@ def testbench(tb: str, top: str, clock: str, witness: Witness, edges: int, versi
         f"module {tb};",
         f"  logic {clock};",
     ]
+    # The instance name is part of the coverage and VCD lookup paths.
+    # When a port shares that name, rename only its local driver.
+    drivers = {item.name: item.name for item in witness.inputs}
+    if INSTANCE in drivers:
+        alias = f"unr_input_{INSTANCE}"
+        while alias in drivers or alias == clock:
+            alias += "_"
+        drivers[INSTANCE] = alias
     for item in witness.inputs:
         width = f"[{item.width - 1}:0] " if item.width > 1 else ""
-        lines.append(f"  logic {width}{item.name};")
-    ports = ", ".join(f".{name}({name})" for name in [clock, *(i.name for i in witness.inputs)])
+        lines.append(f"  logic {width}{drivers[item.name]};")
+    ports = ", ".join(f".{port}({wire})" for port, wire in [(clock, clock), *drivers.items()])
     lines.append(f"  {top} {INSTANCE}({ports});")
     for name, width in witness.signals:
         if name in witness.word_probes:
@@ -193,7 +201,7 @@ def testbench(tb: str, top: str, clock: str, witness: Witness, edges: int, versi
     lines += ["  initial begin", f"    {clock} = 1'b0;"]
     for t in range(edges):
         for item in witness.inputs:
-            lines.append(f"    {item.name} = {item.width}'b{witness.rows[t][item.name]};")
+            lines.append(f"    {drivers[item.name]} = {item.width}'b{witness.rows[t][item.name]};")
         lines += [f"    #5 {clock} = 1'b1;", f"    #5 {clock} = 1'b0;"]
     lines += ["    $finish;", "  end", "endmodule", ""]
     return "\n".join(lines)

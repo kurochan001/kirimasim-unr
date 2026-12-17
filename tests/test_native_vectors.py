@@ -1,5 +1,8 @@
 """Native signal tables and raw bits (formal-tests 0.3 draft, section 2)."""
 
+import os
+from pathlib import Path
+import tempfile
 import unittest
 
 from support import AnalyzeCase
@@ -11,7 +14,35 @@ VECTOR = dict(width=4, signed=True, left=-2, right=1)
 SIGNALS = {"en": SCALAR, "q": VECTOR}
 
 
+def input_named_dut():
+    inputs = (FormalInput("dut", 2), FormalInput("unr_input_dut", 1))
+    trace = [{"dut": "01", "unr_input_dut": 1}, {"dut": "11", "unr_input_dut": 0}]
+    signals = {"dut": dict(SCALAR, width=2, left=1), "unr_input_dut": SCALAR}
+    return replay.witness_from_trace(trace, 1, inputs, signals)
+
+
 class Vectors(unittest.TestCase):
+    def test_input_driver_avoids_instance_and_other_inputs(self):
+        witness = input_named_dut()
+        text = replay.testbench("tb", "unit0", "clk", witness, 2, "test")
+        self.assertIn(".dut(unr_input_dut_), .unr_input_dut(unr_input_dut)", text)
+        self.assertIn("unr_input_dut_ = 2'b11;", text)
+        self.assertIn("unr_input_dut = 1'b0;", text)
+
+    @unittest.skipUnless(os.access(os.environ.get("KIRIMASIM", ""), os.X_OK), "KIRIMASIM を指定")
+    def test_port_named_dut_keeps_its_waveform_and_coverage_path(self):
+        source = """module unit0(input logic clk, input logic [1:0] dut, input logic unr_input_dut);
+  cp: cover property (@(posedge clk) dut == 2'b11 && !unr_input_dut);
+endmodule
+"""
+        ctx = replay.ReplayContext(Path(os.environ["KIRIMASIM"]), source.encode(), source, "unit0",
+                                   "clk", frozenset(), frozenset(), "test")
+        witness = input_named_dut()
+        with tempfile.TemporaryDirectory() as root:
+            result = replay.replay_witness(ctx, witness, "cp", 2, 3, Path(root) / "replay")
+        self.assertEqual([row["values"] for row in result["states"]], witness.rows)
+        self.assertEqual([row["successes"] for row in result["reach_time"]["counts"]], [0, 1])
+
     def test_raw_bits_in_declaration_order(self) -> None:
         trace = [{"en": 1, "q": "0010"}, {"q": "1010", "en": 0}]
         self.assertIsNone(backends.check_signals(SIGNALS))

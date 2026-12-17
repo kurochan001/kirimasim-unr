@@ -22,6 +22,7 @@ export NATIVE_ANTECEDENTS="$NATIVE" # --antecedents、次周期の仮定と $ros
 export NATIVE_MEMORY="$NATIVE"     # 1次元メモリーと --antecedents
 export NATIVE_SEQUENCES="$NATIVE"  # 固定遅延、連続反復、可変ビット選択と --antecedents
 export NATIVE_INDUCTION="$NATIVE"  # --induct、--invariant
+export NATIVE_K_INDUCTION="$NATIVE" # 1周期の履歴を扱える --k-induct
 export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
 ./check.sh
 ```
@@ -34,6 +35,8 @@ export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
 - `FORMAL_TESTS` の [vacuity.py](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a8/vacuity.py) があれば、FIFO とバス制御の通常版・リセット保持版でも前件を調べます。前件の成立時に記録した信号値を共通試験の `triggers` で検算し、未達の集合を `vacuous_labels` と比較します。1段 FIFO では2件目を保持する条件が成立しません。3段版では成立を確認します。
 - `test_induction.py`、`test_example_proof.py` は検査済みの証明書に1ビットの帰納的検査を加えます。P12 の回路では帰納ステップの反例が出ますが、補助不変条件自体を証明できると候補になります。同じ回路を手書きの式と証明書から自動で作った式の両方で調べます。
 - `test_formal_machines.py` は指定先の `machines.py` を読み込んで実行します。共通試験の 43058a8 で確認しました。遷移表から幅優先探索で求めた最短時点と、2通りの RTL（1ビットのレジスター2本と2ビットのレジスター1本）に対する両検証器の再生時点を照合します。遷移先の1ビットを変え、違反する遷移と通れない遷移を区別します。未達の状態では独立に検査した証明書と、`$past` の内部状態を波形で確認できないため候補を保留する処理も検査します。
+
+- `NATIVE_K_INDUCTION` も指定すると、同じ遷移表の故障を `--k-induct ap_next` で調べます。k=1 の `STEP_SAT` は任意状態からの反例で、初期状態からの到達例には使えません。k=4 の `BASE_FAILED` は元の DUT に入力だけを与えて再生し、両検証器の有界検査と同じサンプル4で初めて違反することを確認します。この試験はアサーション用です。cover の証明に使う `--induct` とは区別します。
 
 ### 遷移表の組を再検査する
 

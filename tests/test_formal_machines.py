@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import unittest
 
 from common_rtl import SharedRTL
@@ -117,3 +118,51 @@ class CommonMachines(SharedRTL):
         for origin in ("plan", "certificate"):
             with self.subTest(origin=origin):
                 self.exercise(0, 0, "split_fsm", origin, induct=origin)
+
+    @unittest.skipUnless(os.access(os.environ.get("NATIVE_K_INDUCTION", ""), os.X_OK),
+                         "未実施: NATIVE_K_INDUCTION に1周期の履歴を扱える --k-induct 対応版を指定")
+    def test_only_initialized_k_failures_replay(self):
+        # The faulty row is three edges away from the initial reset.
+        # A one-step counterexample assumes an arbitrary predecessor.
+        for top in ("split_fsm", "packed_fsm"):
+            with self.subTest(top=top):
+                self.exercise(0x0FA5, 8, top, top)
+                self.check_history(top)
+
+    def check_history(self, top):
+        from kirimasim_unr import __version__, backends, replay
+        from kirimasim_unr.plan import FormalInput
+
+        root = self.tree.root
+        source = root / "dut.sv"
+        findings = self.documents(top)["report"]["analysis"]["findings"]
+        self.assertEqual({f["backend"]: f["sample"] for f in findings}, {"informal": 4, "native": 4})
+        for k, status, code in ((1, "STEP_SAT", 4), (4, "BASE_FAILED", 1)):
+            dest = root / f"{top}-k{k}"
+            run = subprocess.run([os.environ["NATIVE_K_INDUCTION"], "--k-induct", "ap_next", top, str(k),
+                                  source, dest], capture_output=True, timeout=60)
+            self.assertEqual(run.returncode, code, run.stderr)
+            data = json.loads((dest / "k-induction.json").read_bytes())
+            self.assertEqual((data["status"], data["first_sample"], data["step_history_samples"]), (status, 1, 1))
+            base = data["checks"]["base"]
+            if status == "STEP_SAT":
+                self.assertEqual(data["checks"]["step"]["status"], "SAT")
+                self.assertEqual(base["status"], "UNSAT")
+                self.assertNotIn("frames", base)
+                continue
+            self.assertEqual((base["status"], base["sample"]), ("SAT", 4))
+            signals = data["signals"]
+            self.assertIsNone(backends.check_signals(signals))
+            self.assertIsNone(backends._check_trace(base["frames"], 4, signals))
+            inputs = (FormalInput("rst_n", 1), FormalInput("sel", 1))
+            witness = replay.witness_from_trace(base["frames"], 4, inputs, signals)
+            ctx = replay.ReplayContext(Path(os.environ["KIRIMASIM"]), source.read_bytes(),
+                                       source.read_text(encoding="utf-8"), top, "clk",
+                                       frozenset({"ap_reset", "ap_next"}), frozenset({"as_initial_reset"}), __version__)
+            before = replay._replay(ctx, witness, 4, dest / "before")
+            full = replay._replay(ctx, witness, 5, dest / "after")
+            self.assertEqual(before.assert_failures, [])
+            self.assertEqual([f["label"] for f in full.assert_failures], ["ap_next"])
+            states = replay.match_states(full.wave, replay.testbench_name(top), "clk", witness)
+            self.assertIsNone(states.problem)
+            self.assertEqual(set(states.initial_unknown), {"q"} if top == "packed_fsm" else {"hi", "lo"})

@@ -26,6 +26,7 @@ export FORMAL_TESTS="$PWD/../kirimasim-formal-tests"
 
 - `test_native_vectors.py`、`test_example_l1.py` は多ビットの宣言、入力と状態の区別、再生を照合します。`test_native_budget.py`、`test_example_formal.py` は途中まで検査した範囲、打ち切り前の到達例、矛盾する報告を調べます。
 - `test_native_antecedents.py` は前件の診断だけが時間切れになった場合と、後件の時点やトレースが矛盾する場合を検査します。独自版の fbdcd74 時点の実行ファイルでは、次周期の仮定の下で同じ周期に調べる前件、翌周期までの経路が必要な前件、深さ5では届かない前件の3種類を確認しました。
+- `FORMAL_TESTS` の [vacuity.py](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a8/vacuity.py) があれば、FIFO とバス制御の通常版・リセット保持版でも前件を調べます。前件の成立時に記録した信号値を共通試験の `triggers` で検算し、未達の集合を `vacuous_labels` と比較します。1段 FIFO では2件目を保持する条件が成立しません。3段版では成立を確認します。
 - `test_induction.py`、`test_example_proof.py` は検査済みの証明書に1ビットの帰納的検査を加えます。P12 の回路では帰納ステップの反例が出ますが、補助不変条件自体を証明できると候補になります。同じ回路を手書きの式と証明書から自動で作った式の両方で調べます。
 - `test_formal_machines.py` は指定先の `machines.py` を読み込んで実行します。共通試験の 43058a8 で確認しました。遷移表から幅優先探索で求めた最短時点と、2通りの RTL（1ビットのレジスター2本と2ビットのレジスター1本）に対する両検証器の再生時点を照合します。遷移先の1ビットを変え、違反する遷移と通れない遷移を区別します。未達の状態では独立に検査した証明書と、`$past` の内部状態を波形で確認できないため候補を保留する処理も検査します。
 

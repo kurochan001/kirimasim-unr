@@ -3,8 +3,6 @@
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 import unittest
 
 from common_rtl import SharedRTL
@@ -13,8 +11,6 @@ ROOT = os.environ.get("FORMAL_TESTS")
 READY = (ROOT and (Path(ROOT) / "oracle.py").is_file()
          and all(os.access(os.environ.get(name, ""), os.X_OK) for name in ("FORK", "KIRIMASIM", "NATIVE_VECTORS")))
 
-# Run the trusted checkout's oracle in its own interpreter so its sibling
-# imports do not depend on (or shadow) the names used by UNR's test suite.
 REFERENCE = """
 import json, oracle, sys
 name, depth = sys.argv[1:]
@@ -27,13 +23,8 @@ print(json.dumps([top, flags, inputs, oracle.COVERS[top], oracle.reference(top, 
 @unittest.skipUnless(READY, "未実施: FORMAL_TESTS、FORK、KIRIMASIM、NATIVE_VECTORS を指定")
 class RealL2(SharedRTL):
     def exercise(self, name, depth):
-        ref = subprocess.run([sys.executable, "-E", "-s", "-B", "-c", REFERENCE, name, str(depth)],
-                             cwd=ROOT, capture_output=True, text=True, timeout=30)
-        self.assertEqual(ref.returncode, 0, ref.stderr)
-        top, flags, inputs, goals, (status, first) = json.loads(ref.stdout)
-        source = "".join(f"`define {flag} 1\n" for flag in flags)
-        source += (Path(ROOT) / "rtl" / (top + ".sv")).read_text(encoding="utf-8")
-        plan = self.measure(top, source, inputs, goals, depth)
+        top, flags, inputs, goals, (status, first) = self.reference(REFERENCE, name, str(depth))
+        plan = self.measure(top, self.source(top, flags), inputs, goals, depth)
         self.extra_env = {"NATIVE": os.environ["NATIVE_VECTORS"]}
         (self.tree.root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
         folder = f"{name}-{depth}"

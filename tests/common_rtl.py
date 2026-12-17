@@ -2,7 +2,9 @@
 
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 
 from support import ScanCase
 
@@ -33,6 +35,19 @@ endmodule
 
 class SharedRTL(ScanCase):
     fixtures = False
+
+    def reference(self, program, *args, data=None):
+        # Load trusted formal-tests modules in a separate interpreter so
+        # their sibling imports are independent of UNR's test modules.
+        result = subprocess.run([sys.executable, "-E", "-s", "-B", "-c", program, *args],
+                                cwd=os.environ["FORMAL_TESTS"], capture_output=True, text=True,
+                                input=json.dumps(data), timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def source(self, top, flags):
+        prefix = "".join(f"`define {flag} 1\n" for flag in flags)
+        return prefix + (Path(os.environ["FORMAL_TESTS"]) / "rtl" / (top + ".sv")).read_text(encoding="utf-8")
 
     def measure(self, top, source, inputs, goals, depth, *, release=False):
         root = self.tree.root

@@ -170,7 +170,9 @@ kirimasim 0.6.1 の結果ファイルとカバレッジです。実行時の引�
 
 ### UNSUPPORTED（COVER_NOT_SINGLE_SAMPLE、CLOCK_NOT_SUPPORTED）と出ました
 
-U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形で、条件が1サンプルで決まる cover だけです。`##`、`|->`、`$past` などを使う cover は、到達時点を確かめられないので `COVER_NOT_SINGLE_SAMPLE` です。DUT に計画のクロック以外の `posedge` や `negedge`（非同期リセットを含みます）があれば `CLOCK_NOT_SUPPORTED` で、検証器を起動しません。
+U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形で、条件が1サンプルで決まる cover だけです。`##`、`|->`、`$past` などを使う cover は、到達時点を確かめられないので `COVER_NOT_SINGLE_SAMPLE` です。条件が使うマクロと `let` も定義までたどります。DUT のファイルに定義のないマクロを使う cover も、確かめられないので同じ理由になります。DUT に計画のクロック以外の `posedge` や `negedge`（非同期リセットを含みます）があれば `CLOCK_NOT_SUPPORTED` で、検証器を起動しません。クロックは `posedge clk` のように名前で書いてください。`` posedge `CLK `` や `posedge clk[0]` は、計画のクロックと同じか確かめられないので断ります。
+
+`` `include `` で別のファイルを読む DUT は `SOURCE_NOT_SELF_CONTAINED` です。`formal.source` には、その1ファイルだけで展開できる DUT を指定します。
 
 ### UNREACHABLE になった点はどうすればよいですか？
 

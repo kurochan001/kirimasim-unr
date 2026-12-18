@@ -125,10 +125,10 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 | B08 | `B08Assumptions`（3件） | 合法な経路が途中で途切れると `INCONSISTENT`、終了2で、途切れる前の到達例は再生して残す。報告から仮定が欠けると `ASSUMPTIONS_MISMATCH`、壊れた報告は `REPORT_INVALID`、どちらも終了3 |
 | B09 | `B09BadReport`（9件） | 空の `properties`、ラベルの重複、別のトップ、別の深さ、終了値の不整合、検証器の実行失敗、cover の欠落と余分、実行中の DUT の書き換え。どれも `ERROR`、終了3 |
 | B10 | `B10AssertAndCover`（3件） | assert の違反は `analysis.findings` に記録し、cover は自分の到達例で `REACHABLE`。再生で `assume` が破れたら `WITNESS_VIOLATES_ASSUMPTION`、ラベルの分からない失敗は `REPLAY_FAILED`、どちらも終了3 |
-| B11 | `B11Unsupported`（4件） | 明示的な X は `FOUR_STATE_DIFFERENCE`、2つ目のクロック（非同期リセット）は `CLOCK_NOT_SUPPORTED` で検証器を起動しない、未解決モジュールは `BACKEND_REJECTED_INPUT`、`##1` を使う cover は `COVER_NOT_SINGLE_SAMPLE`。どれも `UNSUPPORTED`、終了4 |
+| B11 | `B11Unsupported`（6件） | 明示的な X は `FOUR_STATE_DIFFERENCE`、2つ目のクロック（非同期リセット。括弧で囲んだものも）は `CLOCK_NOT_SUPPORTED`、`` `include `` のある DUT は `SOURCE_NOT_SELF_CONTAINED` で検証器を起動しない、未解決モジュールは `BACKEND_REJECTED_INPUT`、`##1` を使う cover は `COVER_NOT_SINGLE_SAMPLE`。どれも `UNSUPPORTED`、終了4 |
 | B12 | `B12FreeInitialState` | 宣言初期値を外すと、時点0の X で `INCONCLUSIVE`（`WITNESS_NEEDS_INITIAL_STATE`）、終了4 |
-| B13 | `B13FormalInputs`（3件） | `en` を外すと再生の未接続ポートの警告、存在しない入力は構造検査で `MAPPING_ERROR`（`FORMAL_INPUTS_MISMATCH`）、終了2。幅2は計画の検査で終了2 |
-| B14 | `B14ReachTime`（3件） | 成功数の差が0や2、`attempts` が立ち上がりの回数と違うと `REACH_TIME_MISMATCH`、終了3 |
+| B13 | `B13FormalInputs`（4件） | `en` を外すと再生の未接続ポートの警告、存在しない入力は構造検査で `MAPPING_ERROR`（`FORMAL_INPUTS_MISMATCH`）、終了2。幅2は計画の検査で終了2 |
+| B14 | `B14ReachTime`（5件） | 成功数の差が0や2、差が1でも打ち切った再生で既に成功している、`attempts` が立ち上がりの回数と違うと `REACH_TIME_MISMATCH`、終了3。負の回数などのありえない値は `REPLAY_FAILED` |
 | B15 | `B15Baseline`（3件） | `--rerun-baseline` で同じ結果なら証拠を残して解析。テストベンチの変更（`design` の違い）と、カウンターの違いは終了2で何も書かず、検証器も起動しない |
 | B16 | `B16InternalBudget`（2件） | 内部予算（3秒、25秒）を `report.json` と `invocation.json` に記録し、`timeout_s` の長さを表示しない。`timeout_s` を超えた検証器はプロセスグループごと止めて `TIMEOUT`、終了4 |
 
@@ -138,9 +138,9 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 |---|---|---|
 | B05 | `B05Timeouts`（2件） | フォークだけが時間切れなら、独自版の到達例で `REACHABLE` のまま、`notices` に `TIMEOUT` を残して終了4。両方が時間切れなら2点とも `INCONCLUSIVE`（`TIMEOUT`）、終了4 |
 | B07 | `B07Disagreement`（4件） | フォークの到達例を再生できたのに、独自版が同じ深さで `NOT_REACHED` なら `DISAGREEMENT`、終了3。独自版の `INCONCLUSIVE`、フォークの `INCONCLUSIVE`、再生できない到達例では不一致にしない |
-| B01〜B04、B06、B08〜B16 | `BothCheckers`（17件） | 深さ2で2点とも `NOT_REACHED_WITHIN_DEPTH`。深さ3で両方の到達例を再生して `REACHABLE`。片方だけ・両方の `INCONSISTENT`。合法な経路の後の到達例、独自版の報告の不整合（`first_illegal` の誤用、短い `trace`、0/1以外や真偽値の値、フォークの欄や状態）。両方の assert の所見。独自版が明示的な X を断る場合。片方・両方の壊れた到達例。入力の書き漏らし、到達時点、基準再実行、2つの内部予算 |
+| B01〜B04、B06、B08〜B16 | `BothCheckers`（19件） | 深さ2で2点とも `NOT_REACHED_WITHIN_DEPTH`。深さ3で両方の到達例を再生して `REACHABLE`。片方だけ・両方の `INCONSISTENT`、もう一方が失敗した `INCONSISTENT`（終了3）。合法な経路の後の到達例、独自版の報告の不整合（`first_illegal` の誤用、短い `trace`、0/1以外や真偽値の値、フォークの欄や状態）。両方の assert の所見。独自版が明示的な X を断る場合。片方・両方の壊れた到達例。入力の書き漏らし、到達時点、基準再実行、2つの内部予算 |
 
-`Executables` は、選んだ検証器の実行ファイルがないと何も起動せずに終了2で止まることと、オプションが環境変数より優先されることを確かめます。`test_u1_units.py` は VCD の読み取り、DUT の文字列の検査（cover の形、クロック、アサーションのラベル）、終了値の優先順位の単体試験です。
+`Executables` は、選んだ検証器の実行ファイルがないと何も起動せずに終了2で止まることと、オプションが環境変数より優先されることを確かめます。`test_u1_units.py` は VCD の読み取り、DUT の文字列の検査（cover の形、条件が使うマクロと `let` の定義、クロックのイベントの書き方、バイト単位の列、アサーションのラベル）、終了値の優先順位の単体試験です。`test_processes.py` は、時間切れ・正常終了・SIGTERM のどの場合にも検証器の子プロセスが残らないことと、出力先にリンクや名前付きパイプがあれば公開しないことを確かめます。
 
 ## U1c の試験
 
@@ -160,7 +160,7 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 
 | 試験 | ID | 確かめること |
 |---|---|---|
-| `Proven`（3件） | P02、P11、P13 | `cp_11` の証明書を確かめて `UNREACHABLE`、候補1、`PENDING`、3つのキー、`checked_scope`、根拠のハッシュ、入力は不変。シェルの起動1回、Certifaiger 1回、`aigsim` 1回。基準再実行なしと、`parameter` のある DUT で申告がないときは候補にしない |
+| `Proven`（4件） | P02、P11、P13 | `cp_11` の証明書を確かめて `UNREACHABLE`、候補1、`PENDING`、3つのキー、`checked_scope`、根拠のハッシュ、入力は不変。シェルの起動1回、Certifaiger 1回、`aigsim` 1回。基準再実行なしと、`parameter` のある DUT で申告がないときは候補にしない |
 | `NotProven`（3件） | P01 | 証明書のない到達不能は `NO_CERTIFICATE`。シェルが到達と答えた点は `SHELL_COVERED`、決着しない点は `NOT_PROVEN`。U1 の答えは `search` に残る |
 | `WrongProofs`（4件） | P05 | 条件が充足可能、Certifaiger の拒否、到達のトレースの不一致は `CERTIFICATE_INVALID`（終了3、既達の `state_10` には `notices`）。検査の時間切れは `CERTIFICATE_CHECK_TIMEOUT` |
 | `Contradictions`（3件） | P06、P09 | 再生できた到達例、再生に失敗した検証器の到達例、シミュレーションの既達と、シェルの到達不能は `DISAGREEMENT`。同じ実行の他の点は `RUN_HAS_PROBLEMS` で候補にしない |
@@ -193,11 +193,11 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | `ExpectedValues`（3件） | 手で写したモデルの到達集合が `{00, 01, 10}`。対応表の13点の `idle`・`drive` の回数が、固定入力とモデルで一致。`scan` が `idle` で4点とも `MISS`、`drive` で `seen10` の2点が `HIT` |
 | `TableForm`（2件） | 対応表の形の誤り（`parent` の5種と、本体の名前でない分岐の `arm` の2種を含む24種）と、別の DUT の対応表（`top`、`clock`、`source_sha256`、ラベルの衝突）は入力不備 |
 | `Structure`（3件） | `parent` をたどった文の列（`chain`）、構造の監視が成り立ったときに使わない目標（`affected`）、構造の監視の条件（分岐文の網羅・排他と、親の向きとの一致）、DUT の4値の書き方の検出 |
-| `Mapping`（4件） | 例の対応表は通る。番号のずれは `ARM_MISMATCH` でその文の全目標。向きの入れ替えは対応の検査では見つからない。欠けた向き、文の `line` の目標の欠落は `DECISION_INCOMPLETE`、測定にない点は `TARGET_NOT_FOUND` |
-| `Monitors`（6件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば、その文と向きと代入文が `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
+| `Mapping`（5件） | 例の対応表は通る。番号のずれは `ARM_MISMATCH` でその文の全目標。向きの入れ替えは対応の検査では見つからない。欠けた向き、文の `line` の目標の欠落は `DECISION_INCOMPLETE`、測定にない点は `TARGET_NOT_FOUND` |
+| `Monitors`（8件） | 監視の cover は `endmodule` の行に入り、他の行は動かない。注釈や文字列の中の `module`・`endmodule` には入れない。作った監視の実行で、例は `CONSISTENT`、向きの入れ替えは分岐の全目標が `TARGET_COUNT_MISMATCH`、元の点の回数が変われば `MONITOR_CHANGED_DESIGN`、`unr_x_` が成り立てば、その文と向きと代入文が `DECISION_VIOLATED`、実行できなければ `NOT_RUN` |
 | `RealMonitors`（2件） | `KIRIMASIM` を指定したときだけ。実行し直した出力が固定入力と同じ。実際に監視を加えて、例と狭い目標は通り、入れ替えと番号のずれは通らない |
-| `CaseC01`（6件） | C01。[C01 の回路](fixtures/u3a/c01)（`en` が偽のときの入れ子の `if`、同じ行の2つの代入、`default` を書いた `case`）の18目標の回数が、固定入力と手で写したモデルで一致。`scan` で7点とも `MISS`。`case` の項目の番号を入れ替えると `ARM_MISMATCH`、`default` を外すと `DECISION_INCOMPLETE`。文の列と `case` の網羅・排他の監視（4つの向き、6つの組）。分岐の目標は `if` 文か `case` 文（`unique`・`priority` を含む）の位置だけで、`?:` の条件の位置や注釈の中の `if` は違う。文はモジュールの直下の手続きのブロックの中だけ（generate、関数、名前を宣言するブロックの中は `SCOPE_NOT_SUPPORTED`） |
-| `RealCaseC01`（8件） | `KIRIMASIM` を指定したときだけ。`CaseC01` に加えて、実行し直した出力が固定入力と同じ。実際に監視を加えて、例は通り、項目0と1の条件の入れ替えは通らない |
+| `CaseC01`（7件） | C01。[C01 の回路](fixtures/u3a/c01)（`en` が偽のときの入れ子の `if`、同じ行の2つの代入、`default` を書いた `case`）の18目標の回数が、固定入力と手で写したモデルで一致。`scan` で7点とも `MISS`。`case` の項目の番号を入れ替えると `ARM_MISMATCH`、`default` を外すと `DECISION_INCOMPLETE`。文の列と `case` の網羅・排他の監視（4つの向き、6つの組）。分岐の目標は `if` 文か `case` 文（`unique`・`priority` を含む）の位置だけで、`?:` の条件の位置や注釈の中の `if` は違う。文はモジュールの直下の手続きのブロックの中だけ（generate、関数、名前を宣言するブロックの中は `SCOPE_NOT_SUPPORTED`） |
+| `RealCaseC01`（9件） | `KIRIMASIM` を指定したときだけ。`CaseC01` に加えて、実行し直した出力が固定入力と同じ。実際に監視を加えて、例は通り、項目0と1の条件の入れ替えは通らない |
 
 2026年12月14日に、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
@@ -229,7 +229,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | `Changes`（3件） | C12。生成器の版や目標を変えると、証明の場所・run_key・対応表のハッシュが変わり、シェルを動かし直す。測定定義の違う対応表は終了2 |
 | `Plans`（3件） | `code_target_runs` の検査（`code_targets` なし、違う設計の実行、同じファイル） |
 | `Assumptions`（1件） | C12 の P08。L0 の `fsm.sv` に `en=0` の仮定を足し、`cp_10` を必須動作にすると、cover の点が `OVERCONSTRAINED`。コードの点は `drive`（`code_target_runs`）で到達しているので `DISAGREEMENT`（偽の kirimasim は仮定を検査しない。実際の本体なら `drive` の実行が仮定に反して断られる） |
-| `Real`（7件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし・同じ回数の2つ目の実行）を実際のツールで。C01 の回路では、入れ子の真側・その代入・`default`・その代入が `UNREACHABLE`（候補4件）、`default` と項目2の条件を入れ替えると到達不能は出ず終了2 |
+| `Real`（9件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS`（`NATIVE` があれば両方式）を指定したときだけ。C11、1つの実行、入れ替えた対応表（`drive` あり・なし・同じ回数の2つ目の実行）を実際のツールで。C01 の回路では、入れ子の真側・その代入・`default`・その代入が `UNREACHABLE`（候補4件）、`default` と項目2の条件を入れ替えると到達不能は出ず終了2 |
 
 2026年12月14日に、フォーク 2e6dd928 と同梱の上流シェル、独自版 78069b3、検査器の固定版、kirimasim main の b88a32a6 の作業用ビルドで合格しました。
 
@@ -239,7 +239,7 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 
 | クラス | 確かめること |
 |---|---|
-| `Table`（6件） | 対応表のトグルの形（`code-2` だけ、`arm`、添字のない `signal`、`parent` なし）、ビットを最下位ビットからの位置で読む監視の文（`((q) >> 3) & 1'b1`）、レジスタの検査（ポート、代入の種類と場所、`force`・`++`・`.*`、構造体のメンバー・入れ子の括弧・連結・呼び出しの引数・ポートの接続への書き込み、文字列の中の `endmodule` や `//`、関数・generate の中、遅延、他のイベント。読むだけの使い方・比較・注釈は通る）、宣言がモジュールの直下にあること（generate の中の同じ名前）、宣言との照合 |
+| `Table`（7件） | 対応表のトグルの形（`code-2` だけ、`arm`、添字のない `signal`、`parent` なし）、ビットを最下位ビットからの位置で読む監視の文（`((q) >> 3) & 1'b1`）、レジスタの検査（ポート、代入の種類と場所、`force`・`++`・`.*`、構造体のメンバー・入れ子の括弧・連結・呼び出しの引数・ポートの接続への書き込み、文字列の中の `endmodule` や `//`、関数・generate の中、遅延、他のイベント。読むだけの使い方・比較・注釈は通る）、宣言がモジュールの直下にあること（generate の中の同じ名前）、宣言との照合 |
 | `Toggles`（9件） | C13。`seen10_rise` が `REACHABLE`（再生で `rise@0` の回数が2回で0、3回で1）、他の3点が `UNREACHABLE` で候補3件（トグルの監視の証明書と試験を流した写しを証拠に持つ）、`en` は `NO_FORMAL_TARGET`。シェルは2回（探す写しと、影のレジスタのある写し）。探索だけなら未決着。C07 の誤った目標（回数で種類全体が `MAPPING_ERROR`、1つ遅い立ち上がり）。シェルがトグルの監視に到達すれば `DECISION_VIOLATED`、監視が決着しなければ `MAPPING_NOT_PROVEN`、1つの実行だけでも同じ。入力の目標は `TOGGLE_NOT_EDGE_SAMPLED`。`drive` で到達した点の到達不能の証明は `DISAGREEMENT` |
 | `Real`（6件） | `FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ。C13（証明あり・なし）、C07、C02（[c02 の回路](fixtures/u4a/c02)を kirimasim で実行し、同じ時刻で戻るパルス・逆向きのビット・X からの変化の回数を本体の測定と照合）、[offsets の回路](fixtures/u4a/offsets)（`logic [4:3]` と `byte` のトグルが到達し、到達不能の2点が候補。`[0:1]` にして添字で書いた条件は `MAPPING_ERROR`） |
 
@@ -252,8 +252,8 @@ FORK=/path/to/kirimasim-formal KIRIMASIM=/path/to/kirimasim PROOF_TOOLS=/path/to
 | クラス | 確かめること |
 |---|---|
 | `Blank`（1件） | 注釈と文字列の中身を空白にし、位置と改行を保つ |
-| `Items`（5件） | モジュールの項目（宣言、`assign`、手続きのブロックとそのイベント制御、`if`-`else` の続く文、属性）、generate・関数・タスク・プロパティの構文、文の読み飛ばし（ラベル、`unique case`、`for`、即時の `assert`）、ブロックの中の宣言（`logic`、ユーザーの型、パッケージの型、パックした次元、`automatic`、`var`）と文の区別、入れ子のモジュール・クラス・閉じない括弧やブロックを断る |
-| `Uses`（2件） | 名前の使われ方。読むだけ（右辺、比較、連結、添字、条件、`case`、イベント、`$past`、assert、宣言の初期値）、別の名前（メンバー、パッケージ、インスタンスのポート名）、書く（左辺、添字・メンバー・連結・ストリーミングの左辺、`+=`、`++`、呼び出しの引数、`$readmemh`、位置・名前・省略形のポート接続、`for` の見出し、`case` のラベル） |
+| `Items`（6件） | モジュールの項目（宣言、`assign`、手続きのブロックとそのイベント制御、`if`-`else` の続く文、属性）、generate・関数・タスク・プロパティの構文、文の読み飛ばし（ラベル、`unique case`、`for`、即時の `assert`）、ブロックの中の宣言（`logic`、ユーザーの型、パッケージの型、パックした次元、`automatic`、`var`）と文の区別、入れ子のモジュール・クラス・閉じない括弧やブロックを断る。バイト単位の列から位置を求める |
+| `Uses`（3件） | 名前の使われ方。読むだけ（右辺、比較、連結、添字、条件、`case`、イベント、`$past`、assert、宣言の初期値）、別の名前（メンバー、パッケージ、インスタンスのポート名）、書く（左辺、添字・メンバー・連結・ストリーミングの左辺、`+=`、`++`、呼び出しの引数、`$readmemh`、位置・名前・省略形のポート接続、`for` の見出し、`case` のラベル）。トップの名前か `$root` から始まる階層名は、この信号とみなす |
 
 ## U1d の試験
 

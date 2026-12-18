@@ -128,7 +128,7 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 
 多ビットの入力と状態、初回リセットの仮定を持つ回路は、フォークと多ビット対応の独自版で扱えます（U1c）。独自版は `signals` の宣言と `trace` の各サンプルを照合し、入力と状態をビットごとに再生確認します。リセットのある回路では、再生の時点0のレジスターは X ですが、時点1以降の値と到達時点がすべて到達例と合えば `REACHABLE` にし、X だった信号を証拠に記録します。教材の2回路を使った手順と結果は[例題 L1](docs/example-l1/README.md) にあります。
 
-2つの検証器の答えは点ごとにまとめます。どちらかの到達例を再生できれば `REACHABLE` です。もう一方が同じ深さの探索を終えて「届かない」と報告していれば `DISAGREEMENT`（終了3）にします。もう一方の時間切れや壊れた出力は判定を変えず、`notices` に残して終了値を上げます。仮定の矛盾（`INCONSISTENT`）はどちらか一方でも優先します。
+2つの検証器の答えは点ごとにまとめます。どちらかの到達例を再生できれば `REACHABLE` です。もう一方が同じ深さの探索を終えて「届かない」と報告していれば `DISAGREEMENT`（終了3）にします。もう一方の時間切れや壊れた出力は判定を変えず、`notices` に残して終了値を上げます。仮定の矛盾（`INCONSISTENT`）はどちらか一方でも優先し、もう一方が失敗していれば `notices` に残して終了値を3にします。
 
 出力先には `scan` と同じ4つの JSON に加えて、`evidence/` に証拠を残します。検証器の1回の実行は `evidence/<search_key>/`（検証器の出力一式、標準出力・標準エラー、`invocation.json`）、点ごとの検査は `evidence/<run_key>/<検証器>/`（`check.json` と、再生ごとの DUT・テストベンチ・結果・カバレッジ・波形）、基準再実行は `evidence/baseline/`、`kirimasim inspect` の照会は `evidence/inspect/` です。`manifest.json` はすべてのファイルのハッシュを持ちます。証拠には波形とログが含まれるので、コミットしないでください。
 

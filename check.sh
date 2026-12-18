@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local check for U0 to U2b: the unit tests, then the scan of the example plan.
+# Local check: the unit tests, then the scan of the example plan.
 # Usage: ./check.sh [new output directory]   (default: runs/check-<UTC time>-<pid>)
 # PYTHON selects the interpreter; KIRIMASIM enables the tests with a real simulator,
 # FORK with it the analyze tests with the real kirimasim-formal fork, NATIVE the native checker,

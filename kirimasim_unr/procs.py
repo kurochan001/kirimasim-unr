@@ -2,7 +2,9 @@
 
 Arguments are passed as a list and never through a shell. Each run gets its
 own process group, so that a time limit or an interrupt stops the children
-too (the fork's CLI starts the InFormal shell as a child).
+too (the fork's CLI starts the InFormal shell as a child). Whatever is left of
+the group when its leader has ended is killed as well: a child that outlives
+the run could still write into evidence that is already hashed.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .errors import UnrError
 from .jsonutil import sha256_hex
 
 KILL_GRACE_S = 2.0
@@ -35,21 +38,23 @@ class Execution:
         }
 
 
-def _stop_group(process: subprocess.Popen) -> None:
+def _signal_group(process: subprocess.Popen, sig: int) -> None:
+    """Signal the group of ``run``'s process, which is its leader: the group ID is its process ID."""
     try:
-        pgid = os.getpgid(process.pid)
+        os.killpg(process.pid, sig)
     except OSError:
-        return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pgid, sig)
-        except OSError:
-            return
-        try:
-            process.wait(timeout=KILL_GRACE_S)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+        pass  # Nothing is left of it.
+
+
+def _stop_group(process: subprocess.Popen) -> None:
+    """Ask the group to end, then kill what remains, also when only its leader obeyed."""
+    _signal_group(process, signal.SIGTERM)
+    try:
+        process.wait(timeout=KILL_GRACE_S)
+    except subprocess.TimeoutExpired:
+        pass
+    _signal_group(process, signal.SIGKILL)
+    process.wait()
 
 
 def run(argv: list[str], cwd: Path, timeout_s: float, stdout: Path, stderr: Path,
@@ -61,11 +66,15 @@ def run(argv: list[str], cwd: Path, timeout_s: float, stdout: Path, stderr: Path
     """
     start = time.monotonic()
     with open(stdout, "xb") as out, open(stderr, "xb") as err:
-        process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                   start_new_session=True)
+        try:
+            process = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                       start_new_session=True)
+        except OSError as error:
+            raise UnrError(f"{argv[0]} を起動できません（{error.strerror}）") from None
         try:
             returncode: int | None = process.wait(timeout=timeout_s)
             timed_out = False
+            _signal_group(process, signal.SIGKILL)
         except subprocess.TimeoutExpired:
             _stop_group(process)
             returncode, timed_out = None, True

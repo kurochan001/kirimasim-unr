@@ -214,7 +214,7 @@ def publish(
     """Write the documents, then the manifest that lists their hashes and every
     other file already in the output directory (the evidence)."""
     outputs = []
-    for path in sorted(p for p in out.path.rglob("*") if p.is_file() or p.is_symlink()):
+    for path in sorted(p for p in out.path.rglob("*") if p.is_symlink() or not p.is_dir()):
         relative = path.relative_to(out.path).as_posix()
         if path.is_symlink() or not path.is_file():
             raise OSError(f"出力先に通常のファイルでないもの {relative} があります")

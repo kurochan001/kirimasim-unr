@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from fakes.fake_fork import fsm_witness_vcd
 from support import EXAMPLE
 
-from kirimasim_unr import screen, vcd
+from kirimasim_unr import replay, screen, vcd
 from kirimasim_unr.analyze import combine
 
 FSM = (EXAMPLE / "fsm.sv").read_text(encoding="utf-8")
@@ -57,12 +58,49 @@ class Screen(unittest.TestCase):
             "cp: cover property (@(negedge clk) a);": "COVER_NOT_SINGLE_SAMPLE",
             "cp: cover property (@(posedge clk2) a);": "CLOCK_NOT_SUPPORTED",
             "cp: cover property (@(posedge clk) s);\nsequence s; a ##1 b; endsequence": "COVER_NOT_SINGLE_SAMPLE",
+            "cp: cover property (@(posedge clk) a #-# b);": "COVER_NOT_SINGLE_SAMPLE",
+            "cp: cover property (@(posedge clk) a #=# b);": "COVER_NOT_SINGLE_SAMPLE",
+            "cp: cover property (@(posedge clk) a[+]);": "COVER_NOT_SINGLE_SAMPLE",
+            "cp: cover property (@(posedge clk) a [ *2]);": "COVER_NOT_SINGLE_SAMPLE",
+            "cp: cover property (@(posedge clk) a [ ->1]);": "COVER_NOT_SINGLE_SAMPLE",
         }
         for text, reason in cases.items():
             with self.subTest(text=text):
                 check = screen.check_cover(text, 1, 1, "cp", "clk")
                 self.assertFalse(check.single_sample)
                 self.assertEqual(check.reason, reason)
+
+    def test_definitions_behind_the_condition(self) -> None:
+        cover = "cp: cover property (@(posedge clk) {});\n"
+        cases = {
+            "macro": ("`SEEN", "`define SEEN $past(a)\n", "`SEEN の定義に $past"),
+            "macro through a macro": ("`OUTER(a)", "`define INNER(x) (x ##1 b)\n`define OUTER(x) \\\n  `INNER(x)\n",
+                                      "`INNER の定義に ##"),
+            "one of two definitions": ("`P", "`ifdef X\n`define P a\n`else\n`define P $rose(a)\n`endif\n", "$rose"),
+            "let": ("seen(a)", "let seen(x) = $past(x);\n", "seen の定義に $past"),
+            "let of a let": ("outer", "let inner = $fell(a);\nlet outer = inner && b;\n", "inner の定義に $fell"),
+            "sequence in a macro": ("`S", "`define S s\nsequence s; a ##1 b; endsequence\n", "名前付きの sequence"),
+            "unknown macro": ("state == `IDLE", "", "`IDLE の定義が DUT のファイルになく"),
+        }
+        for name, (condition, definitions, needle) in cases.items():
+            with self.subTest(name):
+                check = screen.check_cover(cover.format(condition) + definitions, 1, 1, "cp", "clk")
+                self.assertFalse(check.single_sample)
+                self.assertEqual(check.reason, "COVER_NOT_SINGLE_SAMPLE")
+                self.assertIn(needle, check.message)
+        for condition, definitions in (("state == `IDLE", "`define IDLE 2'd0 // not ##1\n"),
+                                       ("full(n)", "let full(x) = x == 4'd8;\n`define UNUSED a ##1 b\n"),
+                                       ("a[+1]", "")):
+            with self.subTest(condition):
+                check = screen.check_cover(cover.format(condition) + definitions, 1, 1, "cp", "clk")
+                self.assertTrue(check.single_sample, check.message)
+
+    def test_column_in_bytes(self) -> None:
+        # kirimasim counts columns in UTF-8 bytes (its issue #279): 日本語 takes nine of them.
+        text = "/* 日本語 */ cp: cover property (@(posedge clk) a);"
+        self.assertTrue(screen.check_cover(text, 1, 17, "cp", "clk").single_sample)
+        for column in (5, 11, 100):  # Inside a character, the column in characters, past the line.
+            self.assertFalse(screen.check_cover(text, 1, column, "cp", "clk").single_sample, column)
 
     def test_comments_do_not_count(self) -> None:
         text = "cp: cover property (@(posedge clk) /* ##1 */ a // |->\n);"
@@ -79,12 +117,72 @@ class Screen(unittest.TestCase):
         self.assertIsNotNone(screen.check_clocks(FSM + "always @(posedge clk2) x <= 1;", "clk"))
         self.assertIsNone(screen.check_clocks(FSM + "// always @(posedge clk2)", "clk"))
 
+    def test_event_expressions(self) -> None:
+        accepted = ("@(posedge clk)", "@( posedge (clk) )", "@(posedge clk iff (a or b))", "@*", "@(*)", "@(a or b)",
+                    "@(posedge clk iff f(a, b), posedge clk)")
+        refused = {
+            "@(posedge clk or negedge (rst_n))": "negedge rst_n",
+            "@(posedge clk iff (a or b), negedge rst_n)": "negedge rst_n",
+            "@(posedge(clk2))": "posedge clk2",
+            "@(posedge \\clk2 )": "posedge \\clk2",
+            "@(posedge clk[0])": "posedge clk[0]",
+            "@(posedge clk & en)": "posedge clk & en",
+            "@(posedge `CLK)": "posedge `CLK",
+            "@(clk)": "@(clk)",
+            "@clk": "@(clk)",
+            "@(a or clk)": "@(clk)",
+        }
+        for event in accepted:
+            with self.subTest(event):
+                self.assertIsNone(screen.check_clocks(f"always {event} q <= d;", "clk"))
+        for event, needle in refused.items():
+            with self.subTest(event):
+                self.assertIn(needle, screen.check_clocks(f"always {event} q <= d;", "clk") or "")
+        self.assertIsNone(screen.check_clocks('initial $display("negedge rst_n"); always @(posedge clk) q <= d;', "clk"))
+
     def test_assertion_label(self) -> None:
         text = "x\n  a1: assert property (@(posedge clk) p);\n  m1: assume property (q); a2: assert property (r);\n"
         self.assertEqual(screen.assertion_label(text, 2), ("a1", "assert"))
         self.assertIsNone(screen.assertion_label(text, 3), "1行に2つのアサーションを区別できません")
         self.assertIsNone(screen.assertion_label(text, 1))
         self.assertIsNone(screen.assertion_label(text, 9))
+
+
+class ReplayFailures(unittest.TestCase):
+    """The simulator's lines for failed assertions in a replay (the form of kirimasim caab657b)."""
+
+    DUT = ("module m(input logic clk);\n"
+           "  for (genvar i = 0; i < 2; i++) begin : slot\n"
+           "    ap_low: assert property (@(posedge clk) a);\n"
+           "    as_low: assume property (@(posedge clk) b);\n"
+           "  end\n"
+           "  ap_top: assert property (@(posedge clk) c);\n"
+           "endmodule\n")
+
+    def classify(self, *places: tuple[int, str], asserts: tuple[str, ...] = ("slot[1].ap_low", "ap_top")) -> list:
+        context = replay.ReplayContext(Path("kirimasim"), b"", self.DUT, "m", "clk", frozenset(asserts),
+                                       frozenset(), "test")
+        run = replay.ReplayRun(2, Path("."))
+        stderr = "".join(f"dut.sv:{line}: error: Assertion failed [{scope} @ 15ns]\n" for line, scope in places)
+        replay._classify_failures(context, run, stderr, len(places), "tb")
+        return run.assert_failures
+
+    def test_generate_scope(self) -> None:
+        self.assertEqual(self.classify((3, "tb.dut.slot[1]"), (6, "tb.dut")),
+                         [{"label": "slot[1].ap_low", "line": 3}, {"label": "ap_top", "line": 6}])
+
+    def test_refused(self) -> None:
+        cases = {
+            (4, "tb.dut.slot[0]"): "WITNESS_VIOLATES_ASSUMPTION",
+            (3, "tb.dut.slot[0]"): "REPLAY_FAILED",  # The checker did not report this one.
+            (3, "tb.dut"): "REPLAY_FAILED",
+            (6, "tb.other"): "REPLAY_FAILED",
+            (6, "tb.dut2"): "REPLAY_FAILED",
+        }
+        for place, reason in cases.items():
+            with self.subTest(place), self.assertRaises(replay.Finding) as caught:
+                self.classify(place)
+            self.assertEqual(caught.exception.reason, reason)
 
 
 class ExitCodes(unittest.TestCase):

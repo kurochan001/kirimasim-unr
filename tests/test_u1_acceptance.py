@@ -249,6 +249,19 @@ class B11Unsupported(AnalyzeCase):
         self.assertEqual(set(self.verdicts(docs).values()), {("UNSUPPORTED", "CLOCK_NOT_SUPPORTED")})
         self.assertEqual(self.launches(self.fork_log), [])
 
+    def test_second_clock_in_parentheses(self) -> None:
+        self.tree.edit_text("docs/example/fsm.sv", "@(posedge clk) begin", "@(posedge clk or negedge (en)) begin")
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(set(self.verdicts(docs).values()), {("UNSUPPORTED", "CLOCK_NOT_SUPPORTED")})
+        self.assertEqual(self.launches(self.fork_log), [])
+
+    def test_included_file(self) -> None:
+        # The DUT is one self-contained file: an absolute include would work, unread and unrecorded by UNR.
+        self.tree.edit_text("docs/example/fsm.sv", "endmodule", '  `include "/tmp/more.svh"\nendmodule')
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(set(self.verdicts(docs).values()), {("UNSUPPORTED", "SOURCE_NOT_SELF_CONTAINED")})
+        self.assertEqual(self.launches(self.fork_log), [])
+
     def test_unresolved_module(self) -> None:
         self.fork_scenario(report=False, exit_code=2)
         docs = self.assert_analyzed(self.analyze(), 4)
@@ -313,6 +326,10 @@ class B14ReachTime(AnalyzeCase):
 
     def test_difference_two(self) -> None:
         self.check(successes_by_edges={"3": {"cp_10": 2}})
+
+    def test_success_before_the_witness(self) -> None:
+        # One more success at the witness's sample, but not the first: the cover held earlier than the checker says.
+        self.check(successes_by_edges={"2": {"cp_10": 1}, "3": {"cp_10": 2}})
 
     def test_attempts(self) -> None:
         self.check(attempts_delta=1)
@@ -450,6 +467,20 @@ class BothCheckers(AnalyzeCase):
                                            "assumptions": ["as_on"]}, exit_code=2)
         docs = self.assert_analyzed(self.analyze(), 2)
         self.assertEqual(set(self.verdicts(docs).values()), {("INCONSISTENT", "LEGAL_PATHS_END")})
+
+    def test_b08_inconsistent_with_a_failure(self) -> None:
+        # OUT-02: the contradiction stays the verdict, and the other checker's failure is not lost.
+        self.set_formal(depth=4, assumptions=["as_on"])
+        self.fork_scenario(exit_code=3)
+        self.native_scenario(report_patch={"status": "INCONSISTENT", "first_illegal": 3,
+                                           "assumptions": ["as_on"]}, exit_code=2)
+        run = self.analyze()
+        docs = self.assert_analyzed(run, 3)
+        self.assertEqual(set(self.verdicts(docs).values()), {("INCONSISTENT", "LEGAL_PATHS_END")})
+        for row in docs["report"]["results"]:
+            self.assertEqual(row["notices"],
+                             [{"backend": "informal", "verdict": "ERROR", "reason": "BACKEND_FAILED"}])
+        self.assertIn("state_10: informal は ERROR（BACKEND_FAILED）", run.stdout)
 
     def test_b08_witness_after_the_legal_paths(self) -> None:
         self.set_formal(depth=4)

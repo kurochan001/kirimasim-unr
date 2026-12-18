@@ -82,7 +82,9 @@ DECISION_PREFIX = "unr_x_"
 # A branch arm as the simulator names it: an if's true or false, a case item's zero-based index, or default.
 BRANCH_ARM = re.compile(r"true|false|default|0|[1-9][0-9]{0,5}")
 # Four-valued constructs in a DUT: X/Z literals, wildcards, case equality, casex/casez, $isunknown.
-FOUR_STATE = re.compile(r"'[sS]?[bBoOhHdD]?[0-9a-fA-F_]*[xXzZ?]|===|!==|==\?|!=\?|\bcase[xz]\b|\$isunknown\b")
+# White space may separate a literal's base from its digits (4'b 1x).
+FOUR_STATE = re.compile(r"'[sS]?[bBoOhHdD]\s*[0-9a-fA-F_]*[xXzZ?]|'[xXzZ]|===|!==|==\?|!=\?|\bcase[xz]\b"
+                        r"|\$isunknown\b")
 # The shadow registers of the toggle monitors: the previous bit, the previous target, and "past the first edge".
 SHADOW_PREFIXES = ("unr_p_", "unr_s_", "unr_v_")
 SIGNAL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -145,6 +147,7 @@ class Table:
     clock: str
     source_sha256: str
     targets: tuple[Target, ...]
+    data: bytes = field(default=b"", repr=False)  # The file as read, for the evidence.
 
     def record(self) -> dict[str, Any]:
         return {"sha256": self.sha256, "generator": dict(self.generator), "definitions": self.definitions,
@@ -367,7 +370,7 @@ def load(path: Path, display: str) -> Table:
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", value):
             raise InputError(src, name, "識別子が必要です")
     return Table(display, sha256_hex(data), generator, doc["definitions"], top, clock, source_sha256,
-                 tuple(targets))
+                 tuple(targets), data)
 
 
 def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_text: str) -> None:
@@ -379,13 +382,13 @@ def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_
         raise InputError(src, "clock", f"{table.clock} で、計画の formal.clock {clock} と違います")
     if table.source_sha256 != dut_sha256:
         raise InputError(src, "source_sha256", "計画の formal.source と違う DUT の対応表です。生成し直してください")
-    lines = rtl.blank(dut_text).split("\n")
+    blanked = rtl.blank(dut_text)
     for i, target in enumerate(table.targets):
         if target.kind != "toggle":
             continue
         # The declaration at the point's position names the signal (its bit is the arm's offset).
-        line = lines[target.line - 1] if target.line <= len(lines) else ""
-        if not re.match(rf"{re.escape(target.name)}\b", line[target.column - 1:]):
+        position = rtl.offset(dut_text, target.line, target.column)
+        if not re.compile(rf"{re.escape(target.name)}\b").match(blanked, position):
             raise InputError(src, f"targets[{i}].signal",
                              f"DUT の {target.line} 行 {target.column} 列に {target.name} の宣言がありません")
     if any(prefix in dut_text for prefix in (LABEL_PREFIX, DECISION_PREFIX, *SHADOW_PREFIXES)):
@@ -495,8 +498,9 @@ def monitor_source(dut_text: str, table: Table, clock: str, toggles: bool = True
     out: the copy that the checkers search keeps the DUT's own states, so
     that its witnesses replay on the DUT (U4a).
     """
-    found = re.search(rf"\bmodule\s+{re.escape(table.top)}\b", dut_text)
-    end = re.compile(r"\bendmodule\b").search(dut_text, found.end()) if found else None
+    text = rtl.blank(dut_text)  # A comment or a string may say "module" or "endmodule" too.
+    found = re.search(rf"\bmodule\s+{re.escape(table.top)}\b", text)
+    end = re.compile(r"\bendmodule\b").search(text, found.end()) if found else None
     if end is None:
         raise InputError(f"対応表 {table.display}", "top", f"DUT に module {table.top} ... endmodule が見つかりません")
     covers = [f"{t.label}: cover property (@(posedge {clock}) ({t.condition}));" for t in table.targets]
@@ -531,9 +535,7 @@ DECISION_STATEMENT = re.compile(r"(?:(?:unique0?|priority)\s+)?(?:if|case[xz]?)\
 
 def branch_problem(target: Target, dut_text: str) -> str | None:
     """Why a branch target is not of an if or case statement (a ?: may count both arms on X: spec section 7)."""
-    lines = rtl.blank(dut_text).split("\n")
-    line = lines[target.line - 1] if target.line <= len(lines) else ""
-    if DECISION_STATEMENT.match(line[target.column - 1:]):
+    if DECISION_STATEMENT.match(rtl.blank(dut_text), rtl.offset(dut_text, target.line, target.column)):
         return None
     return (f"DUT の {target.line} 行 {target.column} 列は if 文でも case 文でもありません（?: の向きは、"
             "条件が X・Z のとき両方を数えうるので、網羅と排他を確かめられません）")
@@ -547,7 +549,8 @@ def register_problem(target: Target, dut_text: str, top: str, clock: str) -> str
     the module itself (the monitors read the module's names: a name declared
     in a generate block, a procedural block or a function is another
     signal); the signal is not a port; nothing forces it, connects it by
-    ``.*`` or uses it in a function, task or generate construct; and every
+    ``.*``, uses it in a function, task or generate construct or names it
+    from another module of the text by the top's name; and every
     use that may write it (an assignment's target in any form, an argument
     of a call, a port connection, a step) is the target of a nonblocking
     assignment in an ``always_ff`` or ``always`` block on exactly
@@ -559,7 +562,7 @@ def register_problem(target: Target, dut_text: str, top: str, clock: str) -> str
         module = rtl.Module(dut_text, top)
     except rtl.ReadError as error:
         return f"DUT の文字列を読めません（{error}）"
-    declaration = module.at(rtl.offset(module.text, target.line, target.column))
+    declaration = module.locate(target.line, target.column)
     if declaration is None or module.word(declaration) != name:
         return f"{target.line} 行 {target.column} 列（トグルの点の宣言の位置）に {name} の宣言がありません"
     if any(module.word(i) == name for i in range(*module.header)):
@@ -574,6 +577,9 @@ def register_problem(target: Target, dut_text: str, top: str, clock: str) -> str
         return "DUT に force・release・deassign があります"
     if any(a == "." and b == "*" for a, b in zip(words, words[1:])):
         return "DUT に .* のポート接続があります。同じ名前の信号がつながりえます"
+    outside = module.outside_uses(name)
+    if outside:
+        return f"別のモジュールが {name} を階層名で使います（{module.where(outside[0])}）。書き換えるおそれがあります"
     writes = 0
     for i, how in module.uses(name, skip=declaration):
         use = module.item(i)
@@ -612,7 +618,7 @@ def scope_problem(target: Target, dut_text: str, top: str) -> str | None:
         module = rtl.Module(dut_text, top)
     except rtl.ReadError as error:
         return f"DUT の文字列を読めません（{error}）"
-    token = module.at(rtl.offset(module.text, target.line, target.column))
+    token = module.locate(target.line, target.column)
     item = module.item(token) if token is not None else None
     if item is None:
         return f"DUT の {target.line} 行 {target.column} 列に文がありません"

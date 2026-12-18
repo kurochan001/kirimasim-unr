@@ -10,8 +10,8 @@
    allowed when everything after it matches and the reach time holds (a reset
    overwrote the free initial value); otherwise it makes the point
    WITNESS_NEEDS_INITIAL_STATE.
-4. Reach time: replays cut after ``sample`` and ``sample + 1`` rising edges
-   differ in the target's successes by exactly one.
+4. Reach time: the target has no success in the replay cut after ``sample``
+   rising edges and exactly one after ``sample + 1``.
 
 Each check that fails ends in a Finding with the verdict of the BMC-02 table.
 """
@@ -34,7 +34,8 @@ REPLAY_TIMEOUT_S = 120
 TB_NAMES = ("kirimasim_unr_replay", "kirimasim_unr_replay_tb")
 INSTANCE = "dut"
 TRACE_COMMENT = re.compile(r"informal trace of (?P<name>\S+): (?P<cycles>\d+) cycles")
-FAILED_LINE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+): error: Assertion failed \[(?P<scope>[^\]@]+?) @")
+FAILED_LINE = re.compile(r"^(?P<file>[^:\s]+):(?P<line>\d+): error: Assertion failed "
+                         r"\[(?P<scope>\S+) @")  # The scope may hold indices: tb.dut.slot[0].
 UNCONNECTED = "[-Wunconnected-input-port]"
 UNCONNECTED_OUTPUT = "unconnected-output-port"
 MISSING_PORT = re.compile(r"port '([^']+)' does not exist")
@@ -344,19 +345,26 @@ def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str) -> None:
 
 
 def _classify_failures(ctx: ReplayContext, run: ReplayRun, stderr: str, failures: int, tb: str) -> None:
-    """Allow failures of the DUT's asserts (spec B10); refuse failed assumptions."""
+    """Allow failures of the DUT's asserts (spec B10); refuse failed assumptions.
+
+    An assertion in a generate block or a lower instance goes by its path in
+    the DUT (``slot[0].ap_write``), as the native checker reports it.
+    """
+    dut = f"{tb}.{INSTANCE}"
     lines = [m for m in (FAILED_LINE.match(line) for line in stderr.splitlines()) if m]
     if len(lines) != failures:
         raise _error("REPLAY_FAILED", f"再生のアサーション失敗 {failures} 件のうち、"
                                       f"場所を読めたのは {len(lines)} 件です")
     for match in lines:
         where = f"{match['file']}:{match['line']}"
-        if match["file"] != "dut.sv" or match["scope"].strip() != f"{tb}.{INSTANCE}":
+        scope = match["scope"]
+        if match["file"] != "dut.sv" or (scope != dut and not scope.startswith(dut + ".")):
             raise _error("REPLAY_FAILED", f"再生で DUT 以外のアサーションが失敗しました（{where}）")
         found = screen.assertion_label(ctx.dut_text, int(match["line"]))
         if found is None:
             raise _error("REPLAY_FAILED", f"再生で失敗したアサーション（{where}）のラベルを特定できません")
         label, kind = found
+        label = scope[len(dut) + 1:] + "." + label if scope != dut else label
         if kind == "assume" or label in ctx.assumptions:
             raise _error("WITNESS_VIOLATES_ASSUMPTION",
                          f"到達例を再生すると仮定 {label} が成り立ちません（{where}）。到達例は合法な経路ではありません")
@@ -491,11 +499,13 @@ def check_reach_time(runs: list[ReplayRun], tb: str, label: str, line: int, colu
     if sample == 0:
         ok = counts[0]["successes"] == 1
     else:
-        ok = counts[1]["successes"] - counts[0]["successes"] == 1
+        # An earlier success on a replay whose states match the witness means that the checker and
+        # kirimasim read the cover's condition differently, so a difference of one is not enough.
+        ok = counts[0]["successes"] == 0 and counts[1]["successes"] == 1
     if not ok:
         raise _error("REACH_TIME_MISMATCH",
-                     "到達時点を確かめられません。立ち上がりの回数を1回増やしたときの successes の差が1ではありません"
-                     f"（{counts}）")
+                     f"到達時点を確かめられません。successes が、立ち上がり {sample} 回までで0、{sample + 1} 回までで"
+                     f"1ではありません（{counts}）")
     return {"counts": counts}
 
 

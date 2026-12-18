@@ -114,6 +114,17 @@ class Items(unittest.TestCase):
                 self.assertIn(needle, str(caught.exception))
 
 
+    def test_columns_in_bytes(self) -> None:
+        # Columns count UTF-8 bytes; blanking a comment must not move them.
+        text = "module m(input logic clk);\n  /* 日本語 */ logic q; // é\nendmodule\n"
+        module = rtl.Module(text, "m")
+        self.assertEqual(module.word(module.locate(2, 25)), "q")
+        self.assertEqual(text[rtl.offset(text, 2, 25):][:2], "q;")
+        for line, column in ((0, 1), (2, 0), (2, 7), (2, 99), (9, 1)):  # (2, 7) is inside 日.
+            self.assertEqual(rtl.offset(text, line, column), len(text), (line, column))
+            self.assertIsNone(module.locate(line, column))
+
+
 class Uses(unittest.TestCase):
     def how(self, statement: str, name: str = "q") -> list[str]:
         module = rtl.Module(f"module m(input logic clk);\n{statement}\nendmodule\n", "m")
@@ -131,6 +142,14 @@ class Uses(unittest.TestCase):
         for statement in ("assign w = s.q;", "assign w = p::q;", "sub u(.q(w));"):
             with self.subTest(statement):
                 self.assertEqual(self.how(statement), [])
+
+    def test_paths_through_the_top(self) -> None:
+        # m.q and $root....q are this module's q itself; other.q is not.
+        cases = {"always @(en) m.q = en;": ["="], "always_ff @(posedge clk) m.q <= en;": ["<="],
+                 "assign w = m.q;": [""], "initial $root.tb.u[0].dut.q = 1'b0;": ["="], "initial u[0].q = 1'b0;": []}
+        for statement, how in cases.items():
+            with self.subTest(statement):
+                self.assertEqual(self.how(statement), how)
 
     def test_writes(self) -> None:
         cases = {

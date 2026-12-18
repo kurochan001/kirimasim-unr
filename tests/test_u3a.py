@@ -214,6 +214,10 @@ class Structure(U3aCase):
                 "if (a === b) q <= 4'hz; casez (s) endcase if ($isunknown(d)) r <= 'x;")
         self.assertEqual(targets.four_state_constructs(text), ["'bx", "===", "'hz", "casez", "$isunknown"])
         self.assertEqual(targets.four_state_constructs((EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")), [])
+        # White space may stand between the base and the digits.
+        self.assertEqual(targets.four_state_constructs("a <= 2'b 1x; b <= 4'h\tz; c <= 'b ?;"),
+                         ["'b 1x", "'h\tz", "'b ?"])
+        self.assertEqual(targets.four_state_constructs("a <= 1'b 1; b <= 4'hf ? '0 : '1; x <= 2'd 3;"), [])
 
     def test_monitor_conditions(self) -> None:
         dut = (EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")
@@ -282,6 +286,21 @@ class Monitors(U3aCase):
         self.assertTrue(after[line - 1].endswith("endmodule"))
         self.assertIn("unr_t_if_10_true: cover property (@(posedge clk) (hi && !lo));", after[line - 1])
         self.assertIn("unr_x_if_10: cover property", after[line - 1])
+
+    def test_comments_and_strings_do_not_end_the_module(self) -> None:
+        # The words "module" and "endmodule" in a comment or a string are not the module's.
+        dut = (EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")
+        cases = {
+            "before the module": "/* module fsm_seen(input logic clk);\nendmodule */\n" + dut,
+            "inside": dut.replace("endmodule", "  // the next endmodule ends it\n"
+                                               "  initial $display(\"endmodule\");\nendmodule"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                monitored, line = targets.monitor_source(text, self.table(), "clk")
+                row = monitored.split("\n")[line - 1]
+                self.assertEqual(text.split("\n")[line - 1], "endmodule")
+                self.assertTrue(row.startswith("unr_t_") and row.endswith("endmodule"), row[:80])
 
     def counted(self, mode: str, table: targets.Table, change: Any = None) -> targets.Check:
         """check_counts on a made-up monitor run: the fixture's points and the model's monitor counts."""
@@ -474,6 +493,24 @@ class CaseC01(ScanCase):
         for target in self.table().targets:
             if target.kind == "branch":
                 self.assertIsNone(targets.branch_problem(target, (C01 / "c01.sv").read_text(encoding="utf-8")))
+
+    def test_positions_in_bytes(self) -> None:
+        # The measurement counts columns in UTF-8 bytes: 日本語 takes nine.
+        dut = ("module t(input logic clk, en);\n"
+               "  /* 日本語 */ logic q = 1'b0;\n"
+               "  always_ff @(posedge clk) begin /* 日本語 */ if (en) q <= 1'b1; end\n"
+               "endmodule\n")
+        branch = targets.Target("b", "branch", "", 3, 50, 0, "true", "en")
+        toggle = targets.Target("q_rise", "toggle", "", 2, 25, 0, "rise@0", "!q && en", "", "q")
+        self.assertIsNone(targets.branch_problem(branch, dut))
+        self.assertIsNone(targets.scope_problem(branch, dut, "t"))
+        self.assertIsNone(targets.register_problem(toggle, dut, "t", "clk"))
+        table = targets.Table("t", "0" * 64, {"name": "n", "version": "1"}, "code-2", "t", "clk", "1" * 64, (toggle,))
+        targets.check_table(table, "t", "clk", "1" * 64, dut)
+        in_characters = targets.Target(**{**toggle.__dict__, "column": 19})
+        with self.assertRaises(InputError):
+            targets.check_table(targets.Table(**{**table.__dict__, "targets": (in_characters,)}), "t", "clk",
+                                "1" * 64, dut)
 
     def test_scope(self) -> None:
         # Review of U4a, finding 3, for statements: the monitors read the module's names, so a statement must be

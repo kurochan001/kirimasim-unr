@@ -159,6 +159,8 @@ class Table(unittest.TestCase):
             "sub u(.x(hi));": "宣言かインスタンス",
             "always @(posedge clk or posedge en) hi <= 1'b0;": "posedge en",
             "always_ff @(posedge clk iff en) hi <= 1'b0;": "iff",
+            "always @(en) fsm_seen.hi = en;": "ブロッキング",
+            "initial $root.tb.dut.hi = 1'b0;": "ブロッキング",
         }
         for statement, needle in changed.items():
             self.assertIn(needle, added(statement) or "", statement)
@@ -173,6 +175,17 @@ class Table(unittest.TestCase):
                           "sub u(.hi(w));", "always_comb w = $past(hi);", "initial $display(\"%b\", hi);",
                           "c_hi: cover property (@(posedge clk) hi && !lo);", "assign w = x[hi];"):
             self.assertIsNone(added(statement), statement)
+
+    def test_written_from_another_module(self) -> None:
+        # An upward name of the top reaches its register from any module of the file.
+        dut = (EXAMPLE / "fsm_seen.sv").read_text(encoding="utf-8")
+        target = targets.Target("t", "toggle", "", 2, 9, 0, "rise@0", "1'b1", "", "hi")
+        for statement, refused in (("always @(en) fsm_seen.hi = en;", True), ("assign hi = en;", False),
+                                   ("always @(en) other.hi = en;", False)):
+            with self.subTest(statement):
+                text = dut + f"\nmodule helper(input logic en);\n  {statement}\nendmodule\n"
+                problem = targets.register_problem(target, text, "fsm_seen", "clk")
+                self.assertEqual(problem is not None and "別のモジュール" in problem, refused, problem)
 
     def test_scope(self) -> None:
         # Review of U4a, finding 3: the monitors read the module's names. A declaration in a generate block

@@ -109,6 +109,23 @@ class RealMemory(SharedRTL):
             self.assertEqual([after["mem[0]"], after[second]], memory)
         self.assertEqual(states[-1]["rd"], "10100101")
 
+    def test_failed_assertions_in_a_generate_block(self):
+        # The witness writes a word, which breaks slot[...].ap_write: a finding, not a failure of the replay.
+        source = RAM.replace("data == $past(d)", "data != $past(d)")
+        plan = self.measure("ram", source, {"rst_n": 1, "we": 1, "addr": 1, "d": 8}, ["cp_read"], 5)
+        plan["formal"].update(backends=["native"])
+        self.extra_env = {"NATIVE": os.environ["NATIVE_MEMORY"]}
+        (self.tree.root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        run = self.run_unr("analyze", "plan.json", "--out", "out/broken")
+        self.assertEqual(run.code, 0, run.stdout + run.stderr)
+        report = self.documents("broken")["report"]
+        self.assertEqual(report["results"][0]["reason"], "WITNESS_REPLAYED")
+        self.assertEqual({f["id"] for f in report["analysis"]["findings"]}, {"slot[0].ap_write", "slot[1].ap_write"})
+        native = report["results"][0]["backends"]["native"]
+        check = json.loads((self.out("broken") / native["check"] / "check.json").read_bytes())
+        failed = {f["label"] for f in check["assert_failures"]}
+        self.assertTrue(failed and failed <= {"slot[0].ap_write", "slot[1].ap_write"}, failed)
+
     def test_arbitrary_initial_word_is_not_a_replayed_witness(self):
         result = self.exercise(False)
         self.assertEqual(result["backends"]["native"]["sample"], 2)

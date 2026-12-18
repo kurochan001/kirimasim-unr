@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from support import PLAN as COVER_PLAN
-from support import REPO, AnalyzeCase, Run
+from support import REPO, AnalyzeCase, Run, sha256_file
 
 from kirimasim_unr.replay import CodeGoal, Finding, ReplayRun, check_code_reach_time
 
@@ -90,6 +90,8 @@ class Search(U3bCase):
         self.assertIn("unr_t_if_10_true: cover property", monitored)
         self.assertEqual((out / "evidence" / "targets" / "table.json").read_bytes(),
                          (EXAMPLE / "targets.json").read_bytes())
+        self.assertIn({"role": "code-targets", "path": "targets.json", "sha256": sha256_file(EXAMPLE / "targets.json")},
+                      docs["manifest"]["inputs"])
         launches = self.launches(self.fork_log)
         self.assertEqual(len(launches), 1)
         self.assertTrue(launches[0][2].endswith("evidence/targets/dut.sv"), launches[0])

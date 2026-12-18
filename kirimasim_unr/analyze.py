@@ -209,9 +209,13 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     targets: list[PointResult] = []
     code_points: list[PointResult] = []
     clocks = screen.check_clocks(dut_text, plan.clock)
+    partial = screen.check_self_contained(dut_text)
     for point in prep.points:
         if point.scan != MISS:
             outcomes[point.target.id] = _scan_outcome(point)
+            continue
+        if partial:
+            outcomes[point.target.id] = _outcome("UNSUPPORTED", "SOURCE_NOT_SELF_CONTAINED", EXIT_UNDECIDED, partial)
             continue
         target = point.target
         row = point.code or point.directive
@@ -402,6 +406,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     }}
     manifest = manifest_base(COMMAND, argv, prep, exit_code, conditions)
     if generated is not None:
+        assert plan.code_targets is not None
+        manifest["inputs"] += [{"role": "code-targets", "path": plan.code_targets.text,
+                                "sha256": generated.table.sha256}]
         manifest["inputs"] += [{"role": f.role, "path": f.text, "sha256": f.sha256}
                                for _, _, _, r, c in generated.more for f in (r, c)]
     publish(out, documents, manifest)
@@ -822,7 +829,7 @@ def _place_generated(generated: Generated, prep: Prepared, out: OutputDirectory,
     generated.work = None
     plan = prep.plan
     assert plan.code_targets is not None
-    write_file(directory / "table.json", plan.code_targets.path.read_bytes())
+    write_file(directory / "table.json", generated.table.data)  # The bytes that were checked.
     record: dict[str, Any] = {"table": plan.code_targets.text, **generated.table.record(),
                               "check": generated.check.record, "evidence": TARGETS_EVIDENCE,
                               "model": None, "decisions": generated.decisions,
@@ -1075,7 +1082,8 @@ def _code_candidates(generated: Generated, run: proof.ProofRun, outcomes: dict[s
 def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str, Any]:
     """Combine the checkers' answers for one point (spec BMC-02, the paragraphs after the table).
 
-    Contradicting assumptions come first. A replayed witness decides the
+    Contradicting assumptions come first; another checker's failure stays a
+    notice and raises the exit code (OUT-02). A replayed witness decides the
     point; a complete bounded miss of the other checker at the same depth
     contradicts it (DISAGREEMENT), a timeout or an unfinished search does
     not, but the other checker's failures still raise the exit code.
@@ -1095,7 +1103,12 @@ def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str,
     for name, answer in answers.items():
         by_verdict.setdefault(answer["verdict"], []).append((name, answer))
     if "INCONSISTENT" in by_verdict:
-        return chosen(by_verdict["INCONSISTENT"][0][1])
+        result = chosen(by_verdict["INCONSISTENT"][0][1])
+        failures = [{"backend": n, "verdict": a["verdict"], "reason": a["reason"]}
+                    for n, a in answers.items() if a["exit_code"] == EXIT_FAILURE]
+        if failures:
+            result.update(notices=failures, exit_code=EXIT_FAILURE)
+        return result
     if "REACHABLE" in by_verdict:
         name, answer = by_verdict["REACHABLE"][0]
         sample = records[name]["sample"]

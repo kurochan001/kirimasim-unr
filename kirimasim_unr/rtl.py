@@ -81,11 +81,23 @@ def blank(text: str) -> str:
 
 
 def offset(text: str, line: int, column: int) -> int:
-    """The offset of a 1-based line and column (len(text) when out of range)."""
+    """The offset of a 1-based line and column (len(text) when out of range).
+
+    Columns count UTF-8 bytes, as kirimasim writes them (its SIR_SPEC 1, issue
+    #279) and slang gives them, so ``text`` must be the source as read:
+    ``blank`` puts one space for each character of a comment.
+    """
     lines = text.split("\n")
-    if line < 1 or line > len(lines) or column < 1 or column > len(lines[line - 1]) + 1:
+    if line < 1 or line > len(lines) or column < 1:
         return len(text)
-    return sum(len(x) + 1 for x in lines[:line - 1]) + column - 1
+    row = lines[line - 1].encode("utf-8")
+    if column > len(row) + 1:
+        return len(text)
+    try:
+        before = row[:column - 1].decode("utf-8")
+    except UnicodeDecodeError:
+        return len(text)  # Inside a character.
+    return sum(len(x) + 1 for x in lines[:line - 1]) + len(before)
 
 
 @dataclass
@@ -105,6 +117,8 @@ class Module:
     """The tokens of one module of the DUT and its items (raises ReadError when the text cannot be placed)."""
 
     def __init__(self, text: str, top: str) -> None:
+        self.source = text
+        self.top = top
         self.text = blank(text)
         self.tokens = [(m.group(0), m.start()) for m in TOKEN.finditer(self.text)]
         words = [t for t, _ in self.tokens]
@@ -127,6 +141,32 @@ class Module:
     def at(self, position: int) -> int | None:
         """The index of the token starting at a text offset."""
         return next((i for i, (_, start) in enumerate(self.tokens) if start == position), None)
+
+    def locate(self, line: int, column: int) -> int | None:
+        """The index of the token at a 1-based line and byte column, as the coverage gives them."""
+        return self.at(offset(self.source, line, column))
+
+    def _path_head(self, i: int) -> str:
+        """The first name of the hierarchical path that ends at ``i``: ``top`` for ``top.u[0].x``."""
+        while self.word(i - 1) == ".":
+            i -= 2
+            while self.word(i) == "]":
+                depth = 0
+                while i >= 0:
+                    depth += {"]": 1, "[": -1}.get(self.word(i), 0)
+                    i -= 1
+                    if depth == 0:
+                        break
+        return self.word(i)
+
+    def absolute(self, i: int) -> bool:
+        """Whether the name at ``i`` is reached by a path from the top module's name or ``$root``."""
+        return self.word(i - 1) == "." and self._path_head(i) in (self.top, "$root")
+
+    def outside_uses(self, name: str) -> list[int]:
+        """Uses of ``name`` by such a path in the other modules of the text."""
+        return [i for i in range(len(self.tokens))
+                if not self.first <= i < self.last and self.word(i) == name and self.absolute(i)]
 
     def _groups(self) -> list[tuple[int, ...]]:
         """For each token, the indices of the open brackets around it (innermost last)."""
@@ -346,7 +386,7 @@ class Module:
             before = self.word(i - 1)
             if before == "::":
                 continue  # A package's item.
-            if before == "." and self.word(i - 2) not in ("(", ","):
+            if before == "." and self.word(i - 2) not in ("(", ",") and not self.absolute(i):
                 continue  # A member, or a name in another instance.
             if before == "." and self.word(i + 1) == "(":
                 continue  # A named port connection: the port of the instance.
@@ -354,7 +394,7 @@ class Module:
         return found
 
     def _how(self, i: int) -> str:
-        if self.word(i - 1) == ".":
+        if self.word(i - 1) == "." and self.word(i - 2) in ("(", ","):
             return "call"  # An implicit port connection (.name).
         if self.word(i - 1) in ("++", "--") or self.word(i + 1) in ("++", "--"):
             return "step"

@@ -7,6 +7,7 @@
 #include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
+#include <slang/ast/expressions/SelectExpressions.h>
 #include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -116,6 +118,21 @@ class Producer {
         return symbol;
     }
 
+    // One bit of a named signal. Keep the index as written: the conditions are
+    // read inside the module, where the declaration gives it its bit.
+    string select(const ElementSelectExpression& expr) const {
+        const auto* signal = reference(expr.value());
+        const auto& type = expr.value().type->getCanonicalType();
+        const auto& index = expr.selector().unwrapImplicitConversions();
+        require(type.isPackedArray() && type.getArrayElementType()->isScalar() &&
+                    index.kind == ExpressionKind::IntegerLiteral,
+                "expected one bit at a constant index");
+        const auto value = index.as<IntegerLiteral>().getValue();
+        const auto bit = value.hasUnknown() ? std::nullopt : value.as<int32_t>();
+        require(bit && *bit >= 0 && type.getFixedRange().containsPoint(*bit), "index outside the declared range");
+        return string(signal->name) + "[" + std::to_string(*bit) + "]";
+    }
+
     static string_view bitwise(BinaryOperator op) {
         switch (op) {
             case BinaryOperator::BinaryAnd:
@@ -157,6 +174,8 @@ class Producer {
         }
         if (expr.kind == K::IntegerLiteral)
             return literal(expr);
+        if (expr.kind == K::ElementSelect)
+            return select(expr.as<ElementSelectExpression>());
         if (expr.kind == K::UnaryOp) {
             const auto& u = expr.as<UnaryExpression>();
             if (u.op == UnaryOperator::LogicalNot)

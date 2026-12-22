@@ -48,6 +48,20 @@ BITWISE = (
 )
 
 
+def vector(bounds, high, low):
+    """While en is high, q counts 0, 1, 2, 3, 1, 2, ... The other statements read its two bits."""
+    return f"""module m(input logic clk, en);
+  logic [{bounds}] q = 2'd0; logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    if (en) case (q) 2'd0: q <= 2'd1; 2'd1: q <= 2'd2; 2'd2: q <= 2'd3; default: q <= 2'd1; endcase
+    if (q[{high}]) x <= q[{low}];
+    if (~q[{high}] & q[{low}]) x <= 1'b0;
+    case (q[{low}]) 1'b1: x <= en; endcase
+  end
+endmodule
+"""
+
+
 @unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
 class Producer(unittest.TestCase):
     def invoke(self, dut: Path, top="m", clock="clk", ok=True):
@@ -181,6 +195,73 @@ class Producer(unittest.TestCase):
                         self.assertEqual(self.arms(rows, counts),
                                          {"true": values.count(1), "false": values.count(0) + values.count(X)})
                         self.assertEqual(self.arms(rows, hits), {"true": values.count(1), "false": values.count(0)})
+
+    # The bounds, and the indices of the most and the least significant bit of a two-bit vector.
+    RANGES = (("1:0", 1, 0), ("0:1", 0, 1), ("4:3", 4, 3), ("3:4", 3, 4))
+
+    def test_bit_select(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for bounds, high, low in self.RANGES:
+                with self.subTest(bounds=bounds):
+                    dut.write_text(vector(bounds, high, low), encoding="utf-8")
+                    conditions = {(p["line"], p["arm"]): p["condition"] for p in self.invoke(dut)}
+                    # The index stays as declared: a monitor in the module reads the same bit.
+                    self.assertEqual(conditions[5, "true"], f"(1'b1) && (q[{high}])")
+                    self.assertEqual(conditions[6, "true"], f"(1'b1) && ((~(q[{high}]) & q[{low}]))")
+                    self.assertEqual(conditions[7, "0"], f"(1'b1) && (q[{low}] == 1'd1)")
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_bit_select_counts(self):
+        rng = random.Random(20261223)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bounds, high, low in self.RANGES:
+                (root / "m.sv").write_text(vector(bounds, high, low), encoding="utf-8")
+                rows = self.invoke(root / "m.sv")
+                for drive in ([1] * 5, [rng.randrange(2) for _ in range(64)]):
+                    with self.subTest(bounds=bounds, drive=drive):
+                        q, before = 0, []
+                        for en in drive:
+                            before.append(q)
+                            q = (q % 3 + 1) if en else q
+                        hits = self.compare_counts(root, rows, drive)
+                        taken = {(p["line"], p["arm"]): hits[p["id"]] for p in rows if p["line"] > 4 and p["arm"]}
+                        upper, lower = sum(q >= 2 for q in before), sum(q == 1 for q in before)
+                        odd = sum(q % 2 for q in before)
+                        # 01 and 10 must differ in number, or swapped bits would go unnoticed.
+                        self.assertNotEqual(before.count(1), before.count(2))
+                        self.assertEqual(taken, {(5, "true"): upper, (5, "false"): len(drive) - upper,
+                                                 (6, "true"): lower, (6, "false"): len(drive) - lower,
+                                                 (7, "0"): odd, (7, "default"): len(drive) - odd})
+
+    def test_unsupported_selects(self):
+        # Only one bit of a named signal, at a constant index inside its declared range.
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+
+            def write(declaration, statement):
+                dut.write_text(design(statement).replace("  logic x", f"  {declaration}; logic x"), encoding="utf-8")
+
+            # The same declarations with a select that is supported.
+            for declaration, index in (("logic [1:0] q", "1"), ("logic [1:0] q", "1'b0"), ("logic [4:3] q", "3"),
+                                       ("logic [1:-1] q", "0"), ("logic [0:0] q", "0")):
+                write(declaration, f"if (q[{index}]) x <= en;")
+                self.invoke(dut)
+            for declaration, statement in (
+                    *(("logic [1:0] q", body) for body in (
+                        "if (q[2]) x <= en;", "if (q[-1]) x <= en;", "if (q[1'bx]) x <= en;", "if (q[2'sd3]) x <= en;",
+                        "if (q[32'hffffffff]) x <= en;", "if (q['0]) x <= en;", "if (q[en]) x <= en;",
+                        "if (q[0 + 1]) x <= en;", "if (q[1:0]) x <= en;", "if (q[0:0]) x <= en;",
+                        "if (q[0+:1]) x <= en;", "if (q[1-:1]) x <= en;", "if (q[0] == 2'd1) x <= en;",
+                        "if (~q[0] == 2'd1) x <= en;", "case (q[0]) 2'd1: x <= en; endcase", "if (en[0]) x <= en;",
+                        "x <= q[2];", "q[0] <= en;", "if (en) q[1] <= en;")),
+                    ("logic [4:3] q", "if (q[0]) x <= en;"), ("logic [1:-1] q", "if (q[-1]) x <= en;"),
+                    ("logic [1:0][1:0] q", "if (q[1]) x <= en;"), ("logic [1:0][1:0] q", "if (q[1][0]) x <= en;"),
+                    ("logic [1:0][0:0] q", "if (q[1]) x <= en;")):
+                with self.subTest(declaration=declaration, statement=statement):
+                    write(declaration, statement)
+                    self.invoke(dut, ok=False)
 
     @staticmethod
     def arms(rows, counts):

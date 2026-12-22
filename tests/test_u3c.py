@@ -485,17 +485,41 @@ class Real(U3cCase):
 
     @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
     def test_generated_c11_bitwise(self) -> None:
-        # The same circuit written with bitwise operators: the verdicts and the candidates stay as they are.
+        self.rewrite(("!hi && lo;", "~hi & lo;"), ("!hi && !lo;", "~(hi | lo);"),
+                     seen10=("hi && !lo", "(hi ^ lo) & hi"), seen11=("hi && lo", "~(~hi | ~lo)"))
+        self.check_c11()
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_bit_select(self) -> None:
+        # The two registers as one vector, declared in both directions: {hi, lo} is the value of s.
+        if not os.environ.get("NATIVE_VECTORS"):
+            self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
+        else:
+            self.extra_env["NATIVE"] = os.environ["NATIVE_VECTORS"]
+        self.rewrite(("logic hi = 1'b0;", "logic [1:0] s = 2'd0;"), ("  logic lo = 1'b0;", ""),
+                     ("hi <= !hi && lo;", "case (s) 2'd0: s <= 2'd1; 2'd1: s <= 2'd2;"),
+                     ("lo <= !hi && !lo;", "default: s <= 2'd0; endcase"),
+                     seen10=("hi && !lo", "s[1] && !s[0]"), seen11=("hi && lo", "s[1] & s[0]"))
+        self.check_c11(bad="s[1] & s[0]")
+        # The bits change places with the bounds. The invariant is not compared with the waves for an
+        # ascending range (spec PR-02), so the proven points are held back.
+        self.rewrite(("[1:0]", "[0:1]"), seen10=("s[1] && !s[0]", "s[0] && !s[1]"),
+                     seen11=("s[1] & s[0]", "s[0] & s[1]"))
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline", out="ascending"), 0, "ascending")
+        self.assertEqual(self.verdicts(docs), EXPECTED)
+        for point in ("seen11_branch", "seen11_line"):
+            self.assertEqual([w["code"] for w in self.results(docs)[point]["withheld"]], ["FOUR_STATE_GAP"])
+        self.assertEqual(self.candidates(docs), {})
+
+    def rewrite(self, *replacements: tuple[str, str], **decisions: tuple[str, str]) -> None:
+        """Rewrite the DUT with a decision of the same meaning, measure it again and generate its table."""
         folder = "docs/example-u3"
         dut = self.tree.root / folder / "fsm_seen.sv"
         text = dut.read_text(encoding="utf-8")
-        moved = {}
-        for old, new, line in (("!hi && lo;", "~hi & lo;", None), ("!hi && !lo;", "~(hi | lo);", None),
-                               ("if (hi && !lo)", "if ((hi ^ lo) & hi)", "seen10_line"),
-                               ("if (hi && lo)", "if (~(~hi | ~lo))", "seen11_line")):
-            self.assertEqual(text.count(old), 1)
+        moved = {f"{name}_line": len(new) - len(old) for name, (old, new) in decisions.items()}
+        for old, new in (*replacements, *((f"if ({old})", f"if ({new})") for old, new in decisions.values())):
+            self.assertEqual(text.count(old), 1, old)
             text = text.replace(old, new)
-            moved[line] = len(new) - len(old)
         dut.write_text(text, encoding="utf-8")
 
         def move(doc: dict) -> None:
@@ -504,7 +528,6 @@ class Real(U3cCase):
 
         self.tree.edit(PLAN, move)
         self.generate(dut.parent, "fsm_seen")
-        self.assertIn("(~((~(hi) | ~(lo))))", (dut.parent / "targets.json").read_text(encoding="utf-8"))
         for mode in ("idle", "drive"):
             out = f"runs/example-u3/{mode}"
             run = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb", "--code-coverage=line,branch",
@@ -512,19 +535,18 @@ class Real(U3cCase):
                                   f"{folder}/fsm_seen.sv", f"{folder}/tb.sv", f"+{mode}"],
                                  cwd=self.tree.root, capture_output=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr)
-        self.check_c11()
 
     def test_c11(self) -> None:
         self.check_c11()
 
-    def check_c11(self) -> None:
+    def check_c11(self, bad: str = "lo & hi") -> None:
         docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
         self.assertEqual(self.verdicts(docs), EXPECTED)
         candidates = self.candidates(docs)
         self.assertEqual(list(candidates), ["seen11_branch", "seen11_line"])
         for candidate in candidates.values():
             self.assertTrue(candidate["structure"]["anchored"])
-            self.assertEqual(candidate["invariant"]["bad"], "lo & hi")
+            self.assertEqual(candidate["invariant"]["bad"], bad)
             self.assertEqual(candidate["simulation_check"]["state"], "CONSISTENT")
         self.assertEqual(set(docs["report"]["analysis"]["proof"]["structure"].values()), {"PROVEN"})
 

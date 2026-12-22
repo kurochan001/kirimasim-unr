@@ -14,8 +14,11 @@
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/MemberSymbols.h>
+#include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
+#include <slang/ast/types/NetType.h>
 #include <slang/ast/types/Type.h>
 #include <slang/text/Json.h>
 #include <slang/text/SourceManager.h>
@@ -67,6 +70,7 @@ class Producer {
     const Symbol* clockSymbol = nullptr;
     std::set<const Symbol*> signals;
     std::set<const Symbol*> inputs;
+    std::set<const Symbol*> driven;
     JsonWriter json;
     size_t count = 0;
 
@@ -103,13 +107,40 @@ class Producer {
         return id;
     }
 
-    static string literal(const Expression& input) {
+    static bool parameter(const Expression& expr) {
+        return expr.kind == ExpressionKind::NamedValue &&
+               expr.as<NamedValueExpression>().symbol.kind == SymbolKind::Parameter;
+    }
+
+    // A number, or a localparam, which has the same value in every instance.
+    static std::optional<SVInt> constant(const Expression& input) {
         const auto& expr = input.unwrapImplicitConversions();
-        require(expr.kind == ExpressionKind::IntegerLiteral, "expected an integer constant");
-        const auto value = expr.as<IntegerLiteral>().getValue();
-        require(value.getBitWidth() <= 64 && !value.hasUnknown() && !value.isSigned(),
+        if (expr.kind == ExpressionKind::IntegerLiteral)
+            return expr.as<IntegerLiteral>().getValue();
+        if (parameter(expr)) {
+            const auto& value = expr.as<NamedValueExpression>().symbol.as<ParameterSymbol>().getValue();
+            if (value.isInteger())
+                return value.integer();
+        }
+        return std::nullopt;
+    }
+
+    // Whether this is a constant outside the table, where its width and sign do not matter.
+    static bool known(const Expression& input) {
+        const auto& expr = input.unwrapImplicitConversions();
+        auto value = constant(expr);
+        if (expr.kind == ExpressionKind::UnbasedUnsizedIntegerLiteral)
+            value = expr.as<UnbasedUnsizedIntegerLiteral>().getValue();
+        require(!value || !value->hasUnknown(), "expected a known constant");
+        return value.has_value();
+    }
+
+    static string literal(const Expression& input) {
+        const auto value = constant(input);
+        require(value.has_value(), "expected an integer constant");
+        require(value->getBitWidth() <= 64 && !value->hasUnknown() && !value->isSigned(),
                 "expected a known unsigned constant up to 64 bits");
-        return std::to_string(value.getBitWidth()) + "'d" + std::to_string(value.as<uint64_t>().value());
+        return std::to_string(value->getBitWidth()) + "'d" + std::to_string(value->as<uint64_t>().value());
     }
 
     const Symbol* reference(const Expression& expr) const {
@@ -123,12 +154,10 @@ class Producer {
     int32_t index(const Expression& vector, const Expression& selector) const {
         reference(vector);
         const auto& type = vector.type->getCanonicalType();
-        const auto& expr = selector.unwrapImplicitConversions();
-        require(type.isPackedArray() && type.getArrayElementType()->isScalar() &&
-                    expr.kind == ExpressionKind::IntegerLiteral,
+        const auto value = constant(selector);
+        require(type.isPackedArray() && type.getArrayElementType()->isScalar() && value,
                 "expected a vector with constant indices");
-        const auto value = expr.as<IntegerLiteral>().getValue();
-        const auto bit = value.hasUnknown() ? std::nullopt : value.as<int32_t>();
+        const auto bit = value->hasUnknown() ? std::nullopt : value->as<int32_t>();
         require(bit && *bit >= 0 && type.getFixedRange().containsPoint(*bit), "index outside the declared range");
         return *bit;
     }
@@ -174,13 +203,13 @@ class Producer {
     string expression(const Expression& input) const {
         const auto& expr = input.unwrapImplicitConversions();
         using K = ExpressionKind;
+        if (expr.kind == K::IntegerLiteral || parameter(expr))
+            return literal(expr);
         if (expr.kind == K::NamedValue) {
             const auto* signal = reference(expr);
             require(signal != clockSymbol, "clock used as data");
             return string(signal->name);
         }
-        if (expr.kind == K::IntegerLiteral)
-            return literal(expr);
         if (expr.kind == K::ElementSelect)
             return select(expr.as<ElementSelectExpression>());
         if (expr.kind == K::UnaryOp) {
@@ -242,20 +271,16 @@ class Producer {
 
     // The right side of an assignment is not written to the table, so its
     // widths and signs do not matter. It must have no effect, no point of its
-    // own, as ?: has, and no X that the two-state proof would not see.
-    void value(const Expression& input) const {
+    // own, as ?: has in a statement but not in an assign, and no X that the
+    // two-state proof would not see.
+    void value(const Expression& input, bool statement = true) const {
         const auto& expr = input.unwrapImplicitConversions();
         using K = ExpressionKind;
+        if (known(expr))
+            return;
         switch (expr.kind) {
             case K::NamedValue:
                 expression(expr);
-                return;
-            case K::IntegerLiteral:
-                require(!expr.as<IntegerLiteral>().getValue().hasUnknown(), "expected a known constant");
-                return;
-            case K::UnbasedUnsizedIntegerLiteral:
-                require(!expr.as<UnbasedUnsizedIntegerLiteral>().getValue().hasUnknown(),
-                        "expected a known constant");
                 return;
             case K::ElementSelect:
                 select(expr.as<ElementSelectExpression>());
@@ -269,25 +294,35 @@ class Producer {
             }
             case K::Conversion:
                 require(expr.type->isIntegral(), "expected an integral cast");
-                return value(expr.as<ConversionExpression>().operand());
+                return value(expr.as<ConversionExpression>().operand(), statement);
             case K::Concatenation:
                 for (const auto* operand : expr.as<ConcatenationExpression>().operands())
-                    value(*operand);
+                    value(*operand, statement);
                 return;
             case K::Replication: // The count is a constant.
-                return value(expr.as<ReplicationExpression>().concat());
+                return value(expr.as<ReplicationExpression>().concat(), statement);
             case K::UnaryOp: {
                 const auto& u = expr.as<UnaryExpression>();
                 using O = UnaryOperator;
                 require(u.op != O::Preincrement && u.op != O::Predecrement && u.op != O::Postincrement &&
                             u.op != O::Postdecrement, "expected an operator without an effect");
-                return value(u.operand());
+                return value(u.operand(), statement);
             }
             case K::BinaryOp: {
                 const auto& b = expr.as<BinaryExpression>();
                 require(total(b.op), "unsupported operator in an assignment");
-                value(b.left());
-                return value(b.right());
+                value(b.left(), statement);
+                return value(b.right(), statement);
+            }
+            case K::ConditionalOp: {
+                require(!statement, "the simulator counts the arms of ?: in a statement");
+                const auto& c = expr.as<ConditionalExpression>();
+                for (const auto& condition : c.conditions) {
+                    require(!condition.pattern, "expected an ordinary ?:");
+                    value(*condition.expr, statement);
+                }
+                value(c.left(), statement);
+                return value(c.right(), statement);
             }
             default:
                 throw std::runtime_error("unsupported expression in an assignment");
@@ -348,7 +383,9 @@ class Producer {
             const auto& a = expr.as<AssignmentExpression>();
             require(a.isNonBlocking() && !a.timingControl && !a.isCompound(),
                     "expected an undelayed nonblocking assignment");
-            require(!inputs.contains(reference(a.left())), "cannot assign an input");
+            const auto* target = reference(a.left());
+            require(!inputs.contains(target), "cannot assign an input");
+            require(!driven.contains(target), "expected one driver of an assigned signal");
             value(a.right());
             return;
         }
@@ -380,11 +417,32 @@ class Producer {
         statement(timed.stmt, "1'b1", "");
     }
 
+    // kirimasim measures nothing here, but the conditions can read the target.
+    void assign(const ContinuousAssignSymbol& symbol) {
+        const auto [strength0, strength1] = symbol.getDriveStrength();
+        const auto& expr = symbol.getAssignment();
+        require(!symbol.getDelay() && !strength0 && !strength1 && expr.kind == ExpressionKind::Assignment,
+                "expected an assign without delay or strength");
+        const auto& a = expr.as<AssignmentExpression>();
+        const auto* target = reference(a.left());
+        require(!inputs.contains(target), "cannot assign an input");
+        // Another net type, or a second driver, can give the target another value or X.
+        require(target->kind == SymbolKind::Variable ||
+                    target->as<NetSymbol>().netType.netKind == NetType::Wire, "expected a wire or a variable");
+        require(driven.insert(target).second && !target->as<ValueSymbol>().getInitializer(),
+                "expected one driver of an assigned signal");
+        value(a.right(), false);
+    }
+
     void declare(const Symbol& symbol) {
         using K = SymbolKind;
-        if (symbol.kind == K::ProceduralBlock)
+        if (symbol.kind == K::ProceduralBlock || symbol.kind == K::ContinuousAssign)
             return;
         identifier(symbol.name);
+        if (symbol.kind == K::Parameter) {
+            require(symbol.as<ParameterSymbol>().isLocalParam(), "parameters are not supported, only localparams");
+            return;
+        }
         if (symbol.kind == K::Port) {
             const auto& port = symbol.as<PortSymbol>();
             require(port.internalSymbol && port.internalSymbol->name == port.name &&
@@ -406,7 +464,7 @@ class Producer {
             require(type.isScalar(), "expected a scalar clock");
         if (const auto* init = signal.getInitializer()) {
             require(symbol.kind == K::Variable, "net initializer is not supported");
-            literal(*init);
+            require(known(*init), "expected a constant initial value");
         }
         signals.insert(&symbol);
     }
@@ -431,6 +489,9 @@ public:
         field("source_sha256", digest(text));
         json.writeProperty("targets");
         json.startArray();
+        for (const auto& member : instance.body.members())
+            if (member.kind == SymbolKind::ContinuousAssign)
+                assign(member.as<ContinuousAssignSymbol>());
         for (const auto& member : instance.body.members())
             if (member.kind == SymbolKind::ProceduralBlock)
                 process(member.as<ProceduralBlockSymbol>());

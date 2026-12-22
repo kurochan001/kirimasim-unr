@@ -532,6 +532,17 @@ class Real(U3cCase):
         self.rewrite(("s <= {s[0], ~|s};", "if (s[1]) s <= '0; else s <= (s << 1) | 2'(s == 2'd0);"))
         self.check_c11(bad="s[1] & s[0]", out="shift")
 
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_named_states(self) -> None:
+        # The states as constants, and the decision of seen10 in a continuous assignment with ?:.
+        self.use_vectors()
+        self.rewrite(("logic hi = 1'b0;", "localparam logic [1:0] S0 = 2'd0, S1 = 2'd1, S2 = 2'd2, S3 = 2'd3;"),
+                     ("logic lo = 1'b0;", "logic [1:0] s = S0; wire last; assign last = s[0] ? 1'b0 : s[1];"),
+                     ("hi <= !hi && lo;", "case (s) S0: s <= S1; S1: s <= S2;"),
+                     ("lo <= !hi && !lo;", "default: s <= S0; endcase"),
+                     seen10=("hi && !lo", "last"), seen11=("hi && lo", "s == S3"))
+        self.check_c11(bad="s[1] & s[0]")
+
     def use_vectors(self) -> None:
         if not os.environ.get("NATIVE_VECTORS"):
             self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))

@@ -104,6 +104,48 @@ VALUES = (
 )
 
 
+def constants(declaration="", initial="4'd0", zero="4'd0", last="4'd3", high="1'b1", bit="0", step="1"):
+    """The defaults are as long as the names in NAMED, which leaves every column in place."""
+    return f"""module m(input logic clk, en);
+  {declaration} logic [3:0] c = {initial}; logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    if (c == {last} && {high}) x <= c[{bit}];
+    case (c) {zero}: x <= en; {last}: c <= {zero}; endcase
+    if (en && c[{bit}] == {high}) c <= c + {step}; else if (en) c <= c + {step};
+    if ({high}) x <= {high};
+  end
+endmodule
+"""
+
+
+NAMED = {"initial": "ZERO", "zero": "ZERO", "last": "LAST", "high": "HIGH", "bit": "B", "step": "S"}
+
+
+def wired(declaration, condition="w"):
+    return f"""module m(input logic clk, en);
+  logic [3:0] c = 4'd0; logic x = 1'b0; {declaration}
+  always_ff @(posedge clk) begin
+    if ({condition}) x <= en;
+    if (en) c <= c + 1;
+  end
+endmodule
+"""
+
+
+# Continuous assignments, a condition on them, and its value for (c, x, en).
+ASSIGNS = (
+    ("logic w; assign w = c == 4'd3;", "w", lambda c, x, en: c == 3),
+    ("wire w; assign w = en ? c[1] : c[0];", "w", lambda c, x, en: c >> 1 & 1 if en else c & 1),
+    ("wire w; assign w = c[3] ? (x ? en : c[0]) : c[2] ? c[1] : c > 4'd2;", "!w",
+     lambda c, x, en: not ((en if x else c & 1) if c >> 3 else c >> 1 & 1 if c >> 2 else c > 2)),
+    ("wire w; assign w = |{2{2'(!(c[0] & (en ? c[1] : x)))}} & ((en ? c[2] : x) ? 1'b1 : c[3]);", "w",
+     lambda c, x, en: not (c & 1 and (c >> 1 & 1 if en else x)) and ((c >> 2 & 1 if en else x) or c >> 3)),
+    ("logic w; wire [1:0] v; assign w = v == 2'd1; assign v = {c[2], x} ^ 2'd3;", "w && v != 2'd3",
+     lambda c, x, en: ((c >> 2 & 1) * 2 + x) ^ 3 == 1),
+    ("localparam logic [3:0] TOP = 4'd9; wire w, v; assign w = c == TOP, v = !w;", "~v ^ x", lambda c, x, en: (c == 9) ^ x),
+)
+
+
 @unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
 class Producer(unittest.TestCase):
     def invoke(self, dut: Path, top="m", clock="clk", ok=True):
@@ -370,6 +412,101 @@ class Producer(unittest.TestCase):
                 with self.subTest(text=text):
                     dut.write_text(text, encoding="utf-8")
                     self.invoke(dut, ok=False)
+
+    # Typed, typed by its value, two-state, from an expression, and signed where no condition compares it.
+    LOCALPARAMS = ("localparam logic [3:0] ZERO = 4'd0; localparam LAST = 4'b0011; localparam bit HIGH = 1;"
+                   " localparam B = 0; localparam int S = 3 - 2;")
+
+    def test_localparams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            dut.write_text(constants(), encoding="utf-8")
+            plain = self.invoke(dut)
+            dut.write_text(constants(self.LOCALPARAMS, **NAMED), encoding="utf-8")
+            self.assertEqual(self.invoke(dut), plain)  # A name stands for its value.
+            for initial in ("0", "'0", "'1", "4'sd5", "ZERO"):
+                with self.subTest(initial=initial):
+                    dut.write_text(constants(self.LOCALPARAMS, initial=initial), encoding="utf-8")
+                    self.assertEqual(self.invoke(dut), plain)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_localparam_counts(self):
+        rng = random.Random(20261225)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "m.sv").write_text(constants(self.LOCALPARAMS, **NAMED), encoding="utf-8")
+            hits = self.compare_counts(root, self.invoke(root / "m.sv"), [rng.randrange(2) for _ in range(64)])
+            self.assertGreater(min(count for name, count in hits.items() if not name.startswith("s7_")), 0)
+
+    def test_unsupported_localparams(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            named = {"ZERO": "zero", "LAST": "last", "HIGH": "high", "B": "bit", "S": "step"}
+            for declaration in (
+                    # In a condition, only what a literal could stand for: known, unsigned and as wide.
+                    "localparam LAST = 3;", "localparam LAST = 4'sd3;", "localparam int unsigned LAST = 3;",
+                    "localparam LAST = 3'd3;", "localparam LAST = 4'bx011;", "localparam LAST = 3.0;",
+                    'localparam LAST = "a";', "localparam logic [3:0] ZERO = 4'd3;",
+                    # On the right side and as an index, only a known integer, and one inside the range.
+                    "localparam S = 4'bz;", "localparam S = 1.0;", "localparam B = 4;", "localparam B = -1;",
+                    "localparam B = 1'bx;",
+                    # A testbench can override a parameter.
+                    "parameter LAST = 4'd3;", "parameter logic [3:0] LAST = 4'd3;"):
+                name = next(n for n in named if f" {n} =" in declaration)
+                with self.subTest(declaration=declaration):
+                    dut.write_text(constants(declaration, **{named[name]: name}), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+            dut.write_text(constants("localparam type T = logic;"), encoding="utf-8")
+            self.invoke(dut, ok=False)
+            for initial in ("4'bx", "'z", "$random", "4'd1 / 4'd0", "1.0"):
+                with self.subTest(initial=initial):
+                    dut.write_text(constants(initial=initial), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_assigns(self):
+        rng = random.Random(20261226)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for declaration, condition, value in ASSIGNS:
+                (root / "m.sv").write_text(wired(declaration, condition), encoding="utf-8")
+                rows = self.invoke(root / "m.sv")  # No row for the assignment, nor for the arms of its ?:.
+                self.assertEqual({row["line"] for row in rows}, {4, 5})
+                for drive in ([1] * 40, [rng.randrange(2) for _ in range(64)]):
+                    with self.subTest(declaration=declaration, drive=drive):
+                        c, x, taken = 0, 0, 0
+                        for en in drive:
+                            now = bool(value(c, x, en))
+                            taken += now
+                            c, x = (c + en) % 16, en if now else x
+                        self.assertIn(taken, range(1, len(drive)))
+                        hits = self.compare_counts(root, rows, drive)
+                        self.assertEqual({p["arm"]: hits[p["id"]] for p in rows if p["line"] == 4 and p["arm"]},
+                                         {"true": taken, "false": len(drive) - taken})
+
+    def test_unsupported_assigns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for declaration in (
+                    # The clock, an effect or X in the value, also under ?:.
+                    "wire w; assign w = clk;", "wire w; assign w = x ? clk : en;", "wire w; assign w = clk ? en : x;",
+                    "wire w; assign w = $random;", "wire w; assign w = 1'bx;", "wire w; assign w = c[x];",
+                    "wire w; assign w = c / 4'd2;", "wire w; assign w = x ? c[4] : en;", "wire w; assign w = x ? en : c[4];", "wire w; assign w = 1'bx ? x : en;",
+                    # Drivers that make another value than the right side, or the value of an input.
+                    "wire w; assign w = en; assign w = x;", "supply0 w; assign w = en;", "wand w; assign w = en;",
+                    "wire w; assign (weak1, strong0) w = en;", "wire w; assign #1 w = en;",
+                    "wire w; assign w = x; assign en = 1'b0;",
+                    # Only a whole named signal.
+                    "wire [1:0] w; assign w[0] = en;", "wire [1:0] w; assign w[1:0] = c[1:0];",
+                    "wire w, v; assign {w, v} = c[1:0];", "wire w = en;", "logic w = 1'b0; assign w = en;",
+                    "logic w; assign w = en; always_ff @(posedge clk) w <= x;"):
+                with self.subTest(declaration=declaration):
+                    dut.write_text(wired(declaration, "w == w"), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+            # The simulator counts the arms of ?: in a statement, whatever the module assigns.
+            dut.write_text(wired("wire w; assign w = en ? x : c[0];").replace("x <= en", "x <= en ? x : w"),
+                           encoding="utf-8")
+            self.invoke(dut, ok=False)
 
     @staticmethod
     def arms(rows, counts):

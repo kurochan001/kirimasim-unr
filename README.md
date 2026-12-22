@@ -19,7 +19,7 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 ## Development status
 
-**UNR classifies lines, branches and toggles from simulator output. The expression and FSM readers have been tested on synthetic inputs.** Witness search, replay and checked proofs currently work for supported named `cover property` points, and for lines, branches and toggles (of registers updated by the clock) given a target table.
+**UNR classifies lines, branches and toggles, and the expressions and FSMs that kirimasim 0.7.1 reports.** Witness search, replay and checked proofs currently work for supported named `cover property` points, and for lines, branches and toggles (of registers updated by the clock) given a target table.
 
 ### Coverage support
 
@@ -28,8 +28,8 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 | Named `cover property` | Available | Available | Route A, plus optional scalar induction (route B) | U0–U2c |
 | Lines (procedural statements) and branches | Available | Available with a target table (U3b) | Available with a target table (U3c, route A) | U3a–U3c |
 | Toggles by bit and direction | Available | Available with a hand-written target table (U4a, registers) | Available with a hand-written target table (U4a, route A) | U4a |
-| Expressions and conditions | Synthetic `code-3` inputs | Planned | Planned | U4b |
-| FSM states and transitions | Synthetic `code-4` inputs | Planned | Planned | U4c |
+| Expressions and conditions | Available (`code-3`; real output compared on [one small circuit, Japanese](docs/example-u4/README.md#071-の実出力との照合)) | Planned | Planned | U4b |
+| FSM states and transitions | Available (`code-4`; real output compared on the same circuit) | Planned | Planned | U4c |
 | Functional bins and crosses | Planned | Planned | Planned | U5 |
 
 `scan` matches the points selected in the plan. A `MISS` means that this simulation never hit the point. For missed lines, branches and toggles without a target table, `analyze` reports `UNSUPPORTED` (`NO_FORMAL_TARGET`). Lines and branches are searched, and their witnesses replayed on the original DUT, when the plan names a target table, either hand-written or produced by the [optional generator](tools/targets/README.md) (`code_targets`, U3b). With a `proof` section in the plan their unreachability is proved and checked as well (U3c, [base circuit, Japanese](docs/example-u3/README.md)). A proven point becomes `UNREACHABLE` only when the table's counts were matched on two runs or more (`code_target_runs`) and every structure monitor of its target was proven too. Toggles of registers updated only by nonblocking assignments in `always_ff @(posedge <clock>)` work with the same kind of table (U4a, `plan-toggle.json`); inputs, `assign` nets and pulses that return within a time slot are `UNSUPPORTED`. A search that leaves reachability undetermined yields `INCONCLUSIVE`. Neither outcome qualifies for exclusion review.
@@ -38,7 +38,7 @@ If coverage or formal verification is new to you, start with [What UNR is (Japan
 
 The [L2 tests](tests/README.md#例題-l2) compare both checkers and witness replay with the exhaustive counter and FIFO models in kirimasim-formal-tests.
 
-UNR reads P12 K1 `sources` and `--coverage-root`. Checks against simulator output for K1, expressions and FSMs await those features in kirimasim. The [development plan](docs/development-priorities.ja.md#コードカバレッジの解析手順) and [acceptance tests](docs/acceptance.ja.md#コードカバレッジの解析試験) describe the steps and completion criteria in Japanese.
+UNR reads P12 K1 `sources` and `--coverage-root`. These and the expression and FSM readers were checked on real output of kirimasim 0.7.1 on 2026-12-22. The [development plan](docs/development-priorities.ja.md#コードカバレッジの解析手順) and [acceptance tests](docs/acceptance.ja.md#コードカバレッジの解析試験) describe the steps and completion criteria in Japanese.
 
 | Stage | Scope | Status |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 [ring.sv](ring.sv) のレジスター `q` は初期値が0で、`en` が1の立ち上がりに `0 → 1 → 2 → 0` と進みます。`ready` に代入する式は `en && (q == 2'd1)` です。[tb.sv](tb.sv) はクロックを4回立ち上げます。
 
-この例で UNR が照合・再生・証明する対象は [plan.json](plan.json) に書いた8個の名前付き `cover property` です。下表の式と FSM の回数は P12 M4・M5 の測定値を照合するための期待値です。kirimasim 0.6.2 の 00e538d1f では、これらの専用カウンターは未実装です。UNR は式・FSM のカウンターから除外候補を作りません。
+この例で UNR が照合・再生・証明する対象は [plan.json](plan.json) に書いた8個の名前付き `cover property` です。下表の式と FSM の回数は P12 M4・M5 の測定値を照合するための期待値です。これらの専用カウンターは kirimasim 0.7.1 からあり、[実出力と一致](#071-の実出力との照合)しました。UNR は式・FSM のカウンターから除外候補を作りません。
 
 ## 動かし方
 
@@ -46,3 +46,25 @@ python3 -m kirimasim_unr analyze docs/example-u4/plan.json --rerun-baseline --ou
 ```bash
 NATIVE_VECTORS="$NATIVE" python3 -m unittest discover -s tests -p test_example_u4.py -v
 ```
+
+## 0.7.1 の実出力との照合
+
+2026年12月22日に、公式の macOS 配布物の kirimasim 0.7.1（`e7a1e0c8ec14`）で上の2つの表を確かめました。3つの入力すべてで、`tb.dut` の式の項、状態、遷移の回数が表と一致し、表にない区分は0回でした。次の手順で回数を表示できます。
+
+```bash
+mkdir -p runs/example-u4-code
+for mode in idle drive unknown; do
+  "$KIRIMASIM" --top=tb --state=4 --code-coverage=expression,fsm \
+    --coverage="runs/example-u4-code/$mode.json" --result="runs/example-u4-code/$mode-result.json" \
+    docs/example-u4/ring.sv docs/example-u4/tb.sv "+$mode"
+done
+python3 - <<'EOF'
+import json
+for mode in ("idle", "drive", "unknown"):
+    points = json.load(open(f"runs/example-u4-code/{mode}.json"))["code"]["points"]
+    for kind in ("expression", "fsm"):
+        print(mode, kind, {p["arm"]: p["count"] for p in points if p["kind"] == kind and p["instance"] == "tb.dut" and p["count"]})
+EOF
+```
+
+`idle` の実出力から作った計画（式11点、FSM 11点）は UNR の `scan` で読め、既達3点、未達19点に分類されました。この照合は手作業で、自動試験にはまだ入っていません。

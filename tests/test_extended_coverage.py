@@ -1,4 +1,4 @@
-"""P12 M4 and M5 reader tests. Rows are synthetic until the simulator emits them."""
+"""P12 M4 and M5 reader tests on synthetic rows. docs/example-u4 has counts to compare with kirimasim 0.7.1."""
 
 from test_u3 import CodeCase, IDLE, IDLE_RESULT, PLAN, code_target
 

@@ -1,4 +1,4 @@
-"""U4b/c reference observations. Named covers are independent controls for the future code counters."""
+"""U4b/c reference observations. Named covers are independent controls for the code counters."""
 
 from collections import Counter
 import json

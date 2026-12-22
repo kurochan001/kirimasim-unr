@@ -10,7 +10,7 @@
 
 | 構成 | 現状と境界 |
 |---|---|
-| [kirimasim 2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea) | 0.6.1 の `--coverage` は `kirimasim.coverage/1`、`definitions=functional-1` を出力します。`--result` は `kirimasim.result/1` です。U3・U4 の入口は、P12 M1〜M3 を実装した [main 93613a0b](https://github.com/kurochan001/kirimasim/tree/93613a0bab7017faf62542c51fb9b3b937dffcbc) の CLI 2.10（`--code-coverage`、`--coverage-scope`）とカバレッジ仕様の `code` の欄に合わせ、行と分岐は 7576f3bf の実出力で確かめました（第7節）。 |
+| [kirimasim 0.7.1（e7a1e0c8）](https://github.com/kurochan001/kirimasim/tree/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157) | `--coverage` は `kirimasim.coverage/1`、`definitions=functional-1`、`--result` は `kirimasim.result/1` を出力します。ソース名の表 `sources`（P12 K1）と、CLI 2.10 の `--code-coverage` による行・分岐（`code-1`）、トグル（`code-2`）、式（`code-3`）、FSM（`code-4`）をすべて出力する最初の版です。2026年12月22日に公式の macOS 配布物で全試験を実行しました（[記録](../HANDOFF.md#12月22日の試験)）。以前の版では、7576f3bf（0.6.1）の行・分岐の固定入力と、0.6.2（00e538d1）の実出力も読めることを確かめています。以前の固定版は 2772e55f（0.6.1）です。 |
 | [kirimasim-formal 2e6dd92](https://github.com/kurochan001/kirimasim-formal/tree/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f) | Rust 製の追加 CLI が InFormal の svlang と CaDiCaL で BMC を実行します。到達例は VCD です。上流の `informal shell` は別コマンドです。2026年12月14日に、上流 v0.2.1 を取り込んだ [c283ada7](https://github.com/kurochan001/kirimasim-formal/tree/c283ada7bd403628603b2e51f2a1d8774496856e) でも U1・U2b の実ツール試験26件が通り、例題の7つの計画で判定、到達のサンプル、証明のエンジンと不変条件、候補が同じでした（到達した cover のトレースを出すエンジンは、BMC と IC3 の競争で実行ごとに変わります。2e6dd928 でも同じです）。検査器の固定版も同じです。固定版はスイートの基準構成に合わせて 2e6dd92 のままにします。 |
 | [kirimasim-formal-native 550c7ce](https://github.com/kurochan001/kirimasim-formal-native/tree/550c7ce6ee02d6ef308b1ed1d1f9120aa4948566) | C++ 版 slang と Z3 で1ビット同期制御回路の BMC を実行します。到達例は JSON の `trace` です。 |
 | [kirimasim-formal-tests 606d314](https://github.com/kurochan001/kirimasim-formal-tests/tree/606d314e9ff8b2c6c7efff9ff8da571b50715e07) | [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/606d314e9ff8b2c6c7efff9ff8da571b50715e07/docs/spec.ja.md) と両方式の期待値を管理します。UNR 固有の入力・集計・レビュー試験は本リポジトリに置きます。 |
@@ -18,7 +18,7 @@
 | [kirimasim-regress 0ff3547](https://github.com/kurochan001/kirimasim-regress/tree/0ff354774975dcc8eca5f83002a53935042ac9ff) | 回帰連携先です。複数実行の管理や承認済み除外の適用は別の責務です。除外は計画の `[[coverage.exclude]]`（理由・根拠・承認者）に人が書き、フォーマルの結果はランナーが書く `kirimasim-regress.formal/1` で受け取ります（M8、2026年12月13日承認）。UNR から元の DB を更新しません。M8 の実装は [PR #2](https://github.com/kurochan001/kirimasim-regress/pull/2)（[d9702782](https://github.com/kurochan001/kirimasim-regress/tree/d9702782551b652db0959f7e8e5dda61b5cfcb13)）で、2026年12月14日に main にマージされました（0ff3547。ツリーは d9702782 と同じ）。U1d はその `run/formal.py` の形式に合わせています。 |
 | [lsi-verification-handbook 7293e38](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) | 同じ分類を SBY と Verilator で行う教材 `local-coverage-unreachable` です。分類の規則、除外の台帳の検査、負例をこの仕様の参照元にし、例題 L1 の独立した期待値に使います。教材の RTL を複製するときは元のライセンス表示（Apache-2.0 WITH LLVM-exception）を残し、変更点を注記します。 |
 
-設計根拠は本体の [カバレッジ仕様](https://github.com/kurochan001/kirimasim/blob/2772e55f59805d366c3e7621301860683f3605ea/docs/spec/ASSERTION_COVERAGE_SPEC.md)、[出力処理](https://github.com/kurochan001/kirimasim/blob/2772e55f59805d366c3e7621301860683f3605ea/src/driver/coverage_file.cpp)、[マージ処理](https://github.com/kurochan001/kirimasim/blob/2772e55f59805d366c3e7621301860683f3605ea/tools/merge_coverage.py) です。行・分岐・トグルの定義は本体の[カバレッジ仕様（P12 M1〜M3）](https://github.com/kurochan001/kirimasim/blob/93613a0bab7017faf62542c51fb9b3b937dffcbc/docs/spec/ASSERTION_COVERAGE_SPEC.md)を参照します。
+設計根拠は本体の [カバレッジ仕様](https://github.com/kurochan001/kirimasim/blob/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157/docs/spec/ASSERTION_COVERAGE_SPEC.md)（行・分岐・トグル・式・FSM の定義 P12 M1〜M5 を含む）、[出力処理](https://github.com/kurochan001/kirimasim/blob/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157/src/driver/coverage_file.cpp)、[マージ処理](https://github.com/kurochan001/kirimasim/blob/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157/tools/merge_coverage.py) です。
 
 ## 2. 開発段階
 
@@ -208,7 +208,7 @@ U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力�
 | `formal.clock` が1ビットの入力ポート。他の入力ポートの名前と幅が `formal.inputs` と同じ（D1） | 同上 |
 | UNR が駆動できないポート（inout、ref、interface、名前のないポートと、1つの packed な整数型でない入力。`real`、`string`、unpacked 配列など）がない | 未達の点をすべて `UNSUPPORTED`（`PORT_NOT_SUPPORTED`）にし、検証器を起動しない。計画の `formal.inputs` にあるそのような入力も、入力の不一致ではなくこの理由にする |
 | 2つの階層が、同じ相対パスに同じ定義・同じファイルのインスタンスを持つ。テストベンチの `bind` で入ったインスタンスは、ポートがすべて入力なら観測だけとみなし（`analysis.inspect.hierarchy.bound`）、その下も比べない | 未達の点をすべて `UNSUPPORTED`（`HIERARCHY_DIFFERS`）にし、検証器を起動しない |
-| すべてのインスタンスのすべてのパラメーターの種類・型・値が、シミュレーションと DUT 単独で同じ（K2。代入で同じ値を与えた場合も同じとみなす。下位のインスタンスは `u.INV` のように相対パスで示す） | `formal.parameter_overrides: {}` と申告していれば終了2。申告がなければ未達の点をすべて `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）。一致すれば申告がなくても `PARAMETERS_UNCONFIRMED` で候補を止めず、候補の `parameters.source` を `inspect` にして照会の出力を根拠に加える |
+| すべてのインスタンスのすべてのパラメーターの種類・型・値が、シミュレーションと DUT 単独で同じ（K2。代入で同じ値を与えた場合も同じとみなす。UTF-8 でない文字列は、0.7.0 以降の `valueHex` のバイト列でも比べる。下位のインスタンスは `u.INV` のように相対パスで示す） | `formal.parameter_overrides: {}` と申告していれば終了2。申告がなければ未達の点をすべて `UNSUPPORTED`（`PARAMETERS_OVERRIDDEN`）。一致すれば申告がなくても `PARAMETERS_UNCONFIRMED` で候補を止めず、候補の `parameters.source` を `inspect` にして照会の出力を根拠に加える |
 
 `inspect` のない本体（P8 M1 より前）や、照会が失敗・時間切れ（120秒）・読めない出力のときは、状態を `UNAVAILABLE` にして照合せずに続けます。そのときは到達例の再生が入力の食い違いを `MAPPING_ERROR`（`FORMAL_INPUTS_MISMATCH`）で見つけ、パラメーターは計画の申告だけを根拠にします。照会できないことで判定が緩むことはありません。照会は根拠を足すか、合わない計画を止めるだけです。
 
@@ -364,7 +364,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 ### U3 の入口（2026年12月14日）
 
-`scan` は `code-1`（行と分岐）と `code-2`（トグルを含む）を IN-02〜IN-04 に従って照合します。行と分岐は kirimasim 7576f3bf、トグルは P12 M3 対応版で分類を確認しました。計画に対応表（`code_targets`）がなければ、`analyze` は未達のコードの点を `UNSUPPORTED`（`NO_FORMAL_TARGET`）とし、その点の検証器を起動しません。対応表がある場合の探索と再生は下の U3b です（2026年12月14日）。トグルの目標は下の U4a です。
+`scan` は `code-1`（行と分岐）と `code-2`（トグルを含む）を IN-02〜IN-04 に従って照合します。行と分岐は kirimasim 7576f3bf、トグルは P12 M3 対応版、式（`code-3`）と FSM（`code-4`）は 0.7.1 の実出力で分類を確認しました。計画に対応表（`code_targets`）がなければ、`analyze` は未達のコードの点を `UNSUPPORTED`（`NO_FORMAL_TARGET`）とし、その点の検証器を起動しません。対応表がある場合の探索と再生は下の U3b です（2026年12月14日）。トグルの目標は下の U4a です。
 
 ### U3a　目標と測定点の対応
 
@@ -446,6 +446,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 | 版 | 日付 | 変更 |
 |---|---|---|
+| 0.2 追記 | 2026年12月22日 | 固定版の一覧の kirimasim を 2772e55f（0.6.1）から公開版の 0.7.1（e7a1e0c8）に更新。UNR が読む出力の違いは、`sources`、`files.coverage_sha256`、`code-3`・`code-4` の追加と、クラスで宣言した covergroup の `type` の名前。0.7.1 で全試験が通ることを確かめた。BMC-01 の計画と設計の照合で、文字列パラメーターの `valueHex`（0.7.0 以降）も比べる。分類と判定の規則は変えていない |
 | 0.2 追記 | 2026年12月18日 | レビューの修正。BMC-01 で断るイベント・cover・DUT の書き方（`SOURCE_NOT_SELF_CONTAINED` を含む）を明記。BMC-02 の到達時点の確認を、行・分岐と同じ「0回の後に1回」にし、仮定の矛盾と同時に起きたもう一方の失敗で終了値を3にする。IN-04 の列はバイト単位。OUT-01 の入力に対応表を加え、OUT-02 で SIGTERM を割り込みと同じ扱いにする。第7節の4値の書き方の検査は、基数と数字の間の空白（`4'b 1x`）も読む |
 | 0.1 | 2026年12月13日 | 初版 |
 | 0.2 追記 | 2026年12月14日 | 固定版の一覧の kirimasim-regress を d0baa33 から、M8 をマージした 0ff3547 に更新。U1d が合わせた PR #2 の d9702782 と同じツリーで、`main`（1ecc11f）でも `src/` は同じ。回帰の読み取りで U1d の試験が通ることを確かめた。仕様の規則は変えていない |

@@ -18,6 +18,7 @@
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
+#include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/NetType.h>
 #include <slang/ast/types/Type.h>
 #include <slang/text/Json.h>
@@ -107,21 +108,22 @@ class Producer {
         return id;
     }
 
-    static bool parameter(const Expression& expr) {
-        return expr.kind == ExpressionKind::NamedValue &&
-               expr.as<NamedValueExpression>().symbol.kind == SymbolKind::Parameter;
+    // A localparam or a value of an enum, which are the same in every instance.
+    static const ConstantValue* named(const Expression& expr) {
+        if (expr.kind != ExpressionKind::NamedValue)
+            return nullptr;
+        const auto& symbol = expr.as<NamedValueExpression>().symbol;
+        if (symbol.kind == SymbolKind::Parameter)
+            return &symbol.as<ParameterSymbol>().getValue();
+        return symbol.kind == SymbolKind::EnumValue ? &symbol.as<EnumValueSymbol>().getValue() : nullptr;
     }
 
-    // A number, or a localparam, which has the same value in every instance.
     static std::optional<SVInt> constant(const Expression& input) {
         const auto& expr = input.unwrapImplicitConversions();
         if (expr.kind == ExpressionKind::IntegerLiteral)
             return expr.as<IntegerLiteral>().getValue();
-        if (parameter(expr)) {
-            const auto& value = expr.as<NamedValueExpression>().symbol.as<ParameterSymbol>().getValue();
-            if (value.isInteger())
-                return value.integer();
-        }
+        if (const auto* value = named(expr); value && value->isInteger())
+            return value->integer();
         return std::nullopt;
     }
 
@@ -153,7 +155,12 @@ class Producer {
     // A constant index of a named vector. Outside the declared range it reads X.
     int32_t index(const Expression& vector, const Expression& selector) const {
         reference(vector);
-        const auto& type = vector.type->getCanonicalType();
+        // The simulator numbers the bits of an enum from zero. Require its base to do so too.
+        const bool isEnum = vector.type->isEnum();
+        const auto& type = isEnum ? vector.type->getCanonicalType().as<EnumType>().baseType.getCanonicalType()
+                                  : vector.type->getCanonicalType();
+        require(!isEnum || type.getFixedRange() == vector.type->getFixedRange(),
+                "expected an enum with bits numbered down to zero");
         const auto value = constant(selector);
         require(type.isPackedArray() && type.getArrayElementType()->isScalar() && value,
                 "expected a vector with constant indices");
@@ -275,7 +282,7 @@ class Producer {
     string expression(const Expression& input) const {
         const auto& expr = input.unwrapImplicitConversions();
         using K = ExpressionKind;
-        if (expr.kind == K::IntegerLiteral || parameter(expr))
+        if (expr.kind == K::IntegerLiteral || named(expr))
             return literal(expr);
         if (expr.kind == K::NamedValue) {
             const auto* signal = reference(expr);
@@ -525,10 +532,17 @@ class Producer {
             }
             return;
         }
+        // The names of an enum, and types. The signals below are checked whatever the name of their type.
+        if (symbol.kind == K::TypeAlias ||
+            (symbol.kind == K::TransparentMember &&
+             symbol.as<TransparentMemberSymbol>().wrapped.kind == K::EnumValue))
+            return;
         require(symbol.kind == K::Variable || symbol.kind == K::Net, "unsupported module member");
         const auto& signal = symbol.as<ValueSymbol>();
         const auto& type = signal.getType();
-        require((type.isScalar() || type.isPackedArray()) && type.isFourState() && !type.isSigned() &&
+        // A replay drives the inputs from plain vectors, which an enum does not take.
+        require(!type.isEnum() || !inputs.contains(&symbol), "inputs of an enum type are not supported");
+        require((type.isScalar() || type.isPackedArray() || type.isEnum()) && type.isFourState() && !type.isSigned() &&
                     type.getBitWidth() <= 64, "expected unsigned four-state signals up to 64 bits");
         if (symbol.name == clock)
             require(type.isScalar(), "expected a scalar clock");

@@ -146,6 +146,25 @@ ASSIGNS = (
 )
 
 
+def states(declaration="", kind="logic [1:0]", idle="2'd0", run="2'd1", done="2'd2", cast="", ports="input logic clk, en", before=""):
+    """s goes 0, 1, 2, 0 while en is high. The defaults are as long as the names in ENUM."""
+    return f"""{before}module m({ports});
+  {declaration} {kind} s = {idle}; logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    case (s) {idle}: if (en) s <= {run}; {run}: s <= {done}; default: s <= {idle}; endcase
+    if (s == {done} || {run} < s && x) x <= en;
+    if (s != {idle} && s[0]) x <= {run} == s; else x <= {cast}(en) == s;
+  end
+endmodule
+"""
+
+
+# The names are padded to the width of what they stand for, which leaves every column in place.
+ENUM = {"kind": "state_t    ", "idle": "IDLE", "run": "RUN_", "done": "DONE", "cast": "state_t'"}
+PLAIN = {"kind": "logic [1:0]", "cast": "2'      "}
+STATES = "typedef enum logic [1:0] {IDLE, RUN_, DONE} state_t;"
+
+
 def ones(value):
     return value.bit_count()
 
@@ -496,6 +515,77 @@ class Producer(unittest.TestCase):
                 with self.subTest(initial=initial):
                     dut.write_text(constants(initial=initial), encoding="utf-8")
                     self.invoke(dut, ok=False)
+
+    def test_enums(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            dut.write_text(states(**PLAIN), encoding="utf-8")
+            plain = self.invoke(dut)
+            for declaration in (STATES, "typedef enum logic [1:0] {IDLE = 0, RUN_ = 2'd1, DONE = RUN_ + 1} state_t;",
+                                "localparam logic [1:0] ONE = 1; typedef enum logic [1:0] {IDLE, RUN_ = ONE, DONE} state_t;",
+                                "typedef logic [1:0] base_t; typedef enum base_t {IDLE, RUN_, DONE} state_t;",
+                                "typedef enum logic [1:0] {OTHER = 3, DONE = 2, RUN_ = 1, IDLE = 0} state_t;",
+                                # Without a type of their own the names have 32 bits, as numbers without a size.
+                                "typedef enum {IDLE, RUN_, DONE} names_t; typedef logic [1:0] state_t;"):
+                with self.subTest(declaration=declaration):
+                    dut.write_text(states(declaration, **ENUM), encoding="utf-8")
+                    self.assertEqual(self.invoke(dut), plain)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_enum_counts(self):
+        rng = random.Random(20261228)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "m.sv").write_text(states(STATES, **ENUM), encoding="utf-8")
+            rows = self.invoke(root / "m.sv")
+            for drive in ([1] * 40, [rng.randrange(2) for _ in range(64)]):
+                with self.subTest(drive=drive):
+                    s, taken = 0, {"0": 0, "1": 0, "default": 0}
+                    for en in drive:
+                        taken[{0: "0", 1: "1"}.get(s, "default")] += 1
+                        s = (en, 2, 0)[s]
+                    hits = self.compare_counts(root, rows, drive)
+                    self.assertEqual({p["arm"]: hits[p["id"]] for p in rows if p["line"] == 4 and p["arm"] in taken}, taken)
+                    self.assertGreater(min(taken.values()), 0)
+                    for line in (5, 6):
+                        self.assertGreater(min(hits[p["id"]] for p in rows if p["line"] == line and p["arm"]), 0)
+
+    def test_unsupported_enums(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for declaration in (
+                    # Not an unsigned four-state value of the width that is compared.
+                    "typedef enum {IDLE, RUN_, DONE} state_t;", "typedef enum bit [1:0] {IDLE, RUN_, DONE} state_t;",
+                    "typedef enum integer {IDLE, RUN_, DONE} state_t;", "typedef enum logic signed [1:0] {IDLE, RUN_, DONE = -1} state_t;",
+                    # A name for X.
+                    "typedef enum logic [1:0] {IDLE, RUN_, DONE = 2'b1x} state_t;", "typedef enum logic [1:0] {IDLE = 'x, RUN_ = 1, DONE} state_t;",
+                    # The simulator numbers the bits of an enum from zero, whatever the range of its base.
+                    "typedef enum logic [0:1] {IDLE, RUN_, DONE} state_t;", "typedef enum logic [2:1] {IDLE, RUN_, DONE} state_t;",
+                    "typedef struct packed {logic a, b;} state_t; localparam state_t IDLE = 0, RUN_ = 1, DONE = 2;"):
+                with self.subTest(declaration=declaration):
+                    dut.write_text(states(declaration, **ENUM), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+            for old, new in (("IDLE && s[0]", "IDLE && s[2]"), ("IDLE && s[0]", "IDLE && s.next() == DONE"),
+                             ("IDLE && s[0]", "IDLE && state_t'(en) == s"), ("x <= RUN_ == s", "x <= s.next() == DONE"),
+                             ("IDLE && s[0]", "IDLE && s == 3'd1"), ("s <= DONE;", "s[1] <= en;")):
+                with self.subTest(new=new):
+                    text = states(STATES, **ENUM)
+                    self.assertEqual(text.count(old), 1, old)
+                    dut.write_text(text.replace(old, new), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+            # Read as a whole, without a constant that is refused for its own type.
+            for kind, ok in (("logic [1:0]", True), ("enum logic [1:0] {A, B}", True), ("logic signed [1:0]", False),
+                             ("enum logic signed [1:0] {A, B}", False), ("struct packed {logic a, b;}", False),
+                             ("bit [1:0]", False), ("enum bit [1:0] {A, B}", False)):
+                with self.subTest(kind=kind):
+                    dut.write_text(wired(f"typedef {kind} v_t; v_t v; assign v = v_t'(c[1:0]);", "v == c[3:2]"), encoding="utf-8")
+                    self.invoke(dut, ok=ok)
+            # A testbench needs a variable of the same type to drive an enum port.
+            for ports, ok in (("input logic clk, en", True), ("input logic clk, en, output state_t o", True),
+                              ("input logic clk, en, input state_t i", False)):
+                with self.subTest(ports=ports):
+                    dut.write_text(states(ports=ports, before=STATES + "\n", **ENUM), encoding="utf-8")
+                    self.invoke(dut, ok=ok)
 
     @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
     def test_assigns(self):

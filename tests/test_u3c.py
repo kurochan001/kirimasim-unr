@@ -551,6 +551,16 @@ class Real(U3cCase):
                      seen10=("hi && !lo", "s > 2'd1 && ~&s"), seen11=("hi && lo", "&s[1:0] && s != 0"))
         self.check_c11(bad="s[1] & s[0]")
 
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_enum(self) -> None:
+        self.use_vectors()
+        self.rewrite(("logic hi = 1'b0;", "typedef enum logic [1:0] {S0, S1, S2, S3} state_t;"),
+                     ("logic lo = 1'b0;", "state_t s = S0;"),
+                     ("hi <= !hi && lo;", "case (s) S0: s <= S1; S1: s <= S2;"),
+                     ("lo <= !hi && !lo;", "default: s <= S0; endcase"),
+                     seen10=("hi && !lo", "s == S2"), seen11=("hi && lo", "s > S2"))
+        self.check_c11(bad="s[1] & s[0]")
+
     def use_vectors(self) -> None:
         if not os.environ.get("NATIVE_VECTORS"):
             self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
@@ -653,7 +663,29 @@ class Real(U3cCase):
 
     @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
     def test_generated_c01(self) -> None:
-        self.generate(self.c01(), "c01")
+        self.c01()
+        self.check_generated_c01()
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c01_enum(self) -> None:
+        # The default is for the value without a name. The checkers do not assume that it never comes.
+        dut = self.c01() / "c01.sv"
+        text = dut.read_text(encoding="utf-8")
+        for old, new in (("logic [1:0] st = 2'd0;", "typedef enum logic [1:0] {ST_0, ST_1, ST_2} st_t; st_t st = ST_0;"),
+                         ("2'd0: st <= 2'd1;", "ST_0: st <= ST_1;"), ("2'd1: st <= 2'd2;", "ST_1: st <= ST_2;"),
+                         ("2'd2: st <= 2'd0;", "ST_2: st <= ST_0;")):
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        dut.write_text(text, encoding="utf-8")
+        for mode in ("idle", "drive"):
+            run = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb", "--code-coverage=line,branch",
+                                  f"--coverage={mode}.json", f"--result={mode}-result.json", "c01.sv", "tb.sv",
+                                  f"+{mode}"], cwd=dut.parent, capture_output=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+        self.check_generated_c01()
+
+    def check_generated_c01(self) -> None:
+        self.generate(self.tree.root / "c01", "c01")
         if os.environ.get("NATIVE_VECTORS"):
             self.extra_env["NATIVE"] = os.environ["NATIVE_VECTORS"]
             self.tree.edit("c01/plan.json", lambda d: d["formal"].update(backends=["informal", "native"]))

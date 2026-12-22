@@ -11,7 +11,7 @@
 | 構成 | 現状と境界 |
 |---|---|
 | [kirimasim 0.7.1（e7a1e0c8）](https://github.com/kurochan001/kirimasim/tree/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157) | `--coverage` は `kirimasim.coverage/1`、`definitions=functional-1`、`--result` は `kirimasim.result/1` を出力します。ソース名の表 `sources`（P12 K1）と、CLI 2.10 の `--code-coverage` による行・分岐（`code-1`）、トグル（`code-2`）、式（`code-3`）、FSM（`code-4`）をすべて出力する最初の版です。2026年12月22日に公式の macOS 配布物で全試験を実行しました（[記録](../HANDOFF.md#12月22日の試験)）。以前の版では、7576f3bf（0.6.1）の行・分岐の固定入力と、0.6.2（00e538d1）の実出力も読めることを確かめています。以前の固定版は 2772e55f（0.6.1）です。 |
-| [kirimasim-formal 2e6dd92](https://github.com/kurochan001/kirimasim-formal/tree/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f) | Rust 製の追加 CLI が InFormal の svlang と CaDiCaL で BMC を実行します。到達例は VCD です。上流の `informal shell` は別コマンドです。2026年12月14日に、上流 v0.2.1 を取り込んだ [c283ada7](https://github.com/kurochan001/kirimasim-formal/tree/c283ada7bd403628603b2e51f2a1d8774496856e) でも U1・U2b の実ツール試験26件が通り、例題の7つの計画で判定、到達のサンプル、証明のエンジンと不変条件、候補が同じでした（到達した cover のトレースを出すエンジンは、BMC と IC3 の競争で実行ごとに変わります。2e6dd928 でも同じです）。検査器の固定版も同じです。固定版はスイートの基準構成に合わせて 2e6dd92 のままにします。 |
+| [kirimasim-formal 2e6dd92](https://github.com/kurochan001/kirimasim-formal/tree/2e6dd928f2a91f3792948bd2de36adc9cdc6eb3f) | Rust 製の追加 CLI が InFormal の svlang と CaDiCaL で BMC を実行します。到達例は VCD です。上流の `informal shell` は別コマンドです。2026年12月14日に、上流 v0.2.1 を取り込んだ [c283ada7](https://github.com/kurochan001/kirimasim-formal/tree/c283ada7bd403628603b2e51f2a1d8774496856e) でも U1・U2b の実ツール試験26件が通り、例題の7つの計画で判定、到達のサンプル、証明のエンジンと不変条件、候補が同じでした（到達した cover のトレースを出すエンジンは、BMC と IC3 の競争で実行ごとに変わります。2e6dd928 でも同じです）。検査器の固定版も同じです。固定版は 2e6dd92 のままにします。スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) は、フォークの版を定めていません。 |
 | [kirimasim-formal-native 550c7ce](https://github.com/kurochan001/kirimasim-formal-native/tree/550c7ce6ee02d6ef308b1ed1d1f9120aa4948566) | C++ 版 slang と Z3 で1ビット同期制御回路の BMC を実行します。到達例は JSON の `trace` です。 |
 | [kirimasim-formal-tests 606d314](https://github.com/kurochan001/kirimasim-formal-tests/tree/606d314e9ff8b2c6c7efff9ff8da571b50715e07) | [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/606d314e9ff8b2c6c7efff9ff8da571b50715e07/docs/spec.ja.md) と両方式の期待値を管理します。UNR 固有の入力・集計・レビュー試験は本リポジトリに置きます。 |
 | kirimasim-unr | 未達点の抽出、検証目標との対応付け、検証器の呼び出し、証拠の検算、結果とレビュー候補の生成を担当します。 |
@@ -446,6 +446,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 | 版 | 日付 | 変更 |
 |---|---|---|
+| 0.2 追記 | 2026年12月23日 | 第1節で、フォークの固定版を 2e6dd92 にしている理由の誤りを訂正。スイートの基準構成 `2026.12.1` にフォークは載っていない。固定版と規則は変えていない |
 | 0.2 追記 | 2026年12月22日 | 固定版の一覧の kirimasim を 2772e55f（0.6.1）から公開版の 0.7.1（e7a1e0c8）に更新。UNR が読む出力の違いは、`sources`、`files.coverage_sha256`、`code-3`・`code-4` の追加と、クラスで宣言した covergroup の `type` の名前。0.7.1 で全試験が通ることを確かめた。BMC-01 の計画と設計の照合で、文字列パラメーターの `valueHex`（0.7.0 以降）も比べる。分類と判定の規則は変えていない |
 | 0.2 追記 | 2026年12月18日 | レビューの修正。BMC-01 で断るイベント・cover・DUT の書き方（`SOURCE_NOT_SELF_CONTAINED` を含む）を明記。BMC-02 の到達時点の確認を、行・分岐と同じ「0回の後に1回」にし、仮定の矛盾と同時に起きたもう一方の失敗で終了値を3にする。IN-04 の列はバイト単位。OUT-01 の入力に対応表を加え、OUT-02 で SIGTERM を割り込みと同じ扱いにする。第7節の4値の書き方の検査は、基数と数字の間の空白（`4'b 1x`）も読む |
 | 0.1 | 2026年12月13日 | 初版 |

@@ -25,6 +25,17 @@ endmodule
 """
 
 
+def bitwise(operator):
+    return f"""module m(input logic clk, en);
+  logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    if (en {operator} x) x <= 1'b0;
+    else x <= en;
+  end
+endmodule
+"""
+
+
 @unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
 class Producer(unittest.TestCase):
     def invoke(self, dut: Path, top="m", clock="clk", ok=True):
@@ -89,9 +100,74 @@ class Producer(unittest.TestCase):
             rng = random.Random(20261217)
             for drive in ([1, 0, 0], [0] * 4, [1] * 4, [rng.randrange(2) for _ in range(64)]):
                 with self.subTest(drive=drive):
-                    self.compare_counts(root, rows, drive)
+                    hits = self.compare_counts(root, rows, drive)
+                    # x before the edge is the previous en, initially zero.
+                    falling = sum(before and not now for before, now in zip([0] + drive, drive))
+                    self.assertEqual(self.arms(rows, hits),
+                                     {"true": sum(drive), "false": drive.count(0),
+                                      "0": falling, "default": drive.count(0) - falling})
+
+    def test_bitwise_and(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            tables = []
+            for operator in ("&&", "& "):  # The same columns.
+                dut.write_text(bitwise(operator), encoding="utf-8")
+                tables.append(self.invoke(dut))
+            logical, bits = tables
+            self.assertEqual(len(bits), 5)
+            self.assertIn("(en & x)", next(p for p in bits if p["arm"] == "true")["condition"])
+            self.assertEqual([p | {"condition": p["condition"].replace(" & ", " && ")} for p in bits], logical)
+            # Nested, under a comparison, beside a constant and as the selector of a case.
+            for body in ("if ((en & x) & !x) x <= en;", "if ((en & x) == 1'b1) x <= en;", "if (en & 1'b1) x <= en;",
+                         "if ((en == x) & (en || x)) x <= en;", "case (en & x) 1'b1: x <= en & x; endcase"):
+                with self.subTest(body=body):
+                    dut.write_text(design(body), encoding="utf-8")
+                    self.invoke(dut)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_bitwise_and_counts(self):
+        rng = random.Random(20261222)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "m.sv").write_text(bitwise("&"), encoding="utf-8")
+            rows = self.invoke(root / "m.sv")
+            # In the last drive x is unknown before the second edge, and en = 0 masks it.
+            for drive in ([1, 1, 0, 1], [0] * 4, [1] * 4, [rng.randrange(2) for _ in range(64)],
+                          ["1'bx", 0, 1, 1]):
+                with self.subTest(drive=drive):
+                    x = taken = 0
+                    for en in drive:
+                        hit = en == x == 1
+                        taken += hit
+                        x = 0 if hit else en
+                    hits = self.compare_counts(root, rows, drive)
+                    self.assertEqual(self.arms(rows, hits), {"true": taken, "false": len(drive) - taken})
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_unknown_condition_fails_the_count_comparison(self):
+        # if takes the false side on X, and !(X) does not match. The comparison of the counts must show
+        # it, for & as for &&, so that UNR does not use the table (TARGET_COUNT_MISMATCH).
+        for operator in ("&&", "&"):
+            with self.subTest(operator=operator), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "m.sv").write_text(bitwise(operator), encoding="utf-8")
+                rows = self.invoke(root / "m.sv")
+                counts, hits = self.measure(root, rows, [1, "1'bx"])
+                self.assertEqual(self.arms(rows, counts), {"true": 0, "false": 2})
+                self.assertEqual(self.arms(rows, hits), {"true": 0, "false": 1})
+
+    @staticmethod
+    def arms(rows, counts):
+        return {p["arm"]: counts[p["id"]] for p in rows if p["arm"]}
 
     def compare_counts(self, root, rows, drive):
+        counts, hits = self.measure(root, rows, drive)
+        self.assertEqual(hits, counts)
+        return hits
+
+    def measure(self, root, rows, drive):
+        """The simulator's counts of the DUT and the matches of the generated conditions, by target."""
         stimulus = "\n".join(f"    en = {bit}; #5 clk = 1; #5 clk = 0;" for bit in drive)
         (root / "tb.sv").write_text(f"""module tb;
   logic clk, en;
@@ -120,13 +196,10 @@ endmodule
         self.assertEqual(counts.pop((3, 13, "line", 0, "")), len(drive) + 1)
         seen = json.loads((root / "check.json").read_bytes())["directives"]
         hits = {p["name"].removeprefix("tb.dut."): p["successes"] for p in seen}
-        self.assertEqual({(r["line"], r["column"], r["kind"], r["ordinal"], r["arm"]): hits[r["id"]]
-                          for r in rows}, counts)
-        # x before the edge is the previous en, initially zero.
-        falling = sum(before and not now for before, now in zip([0] + drive, drive))
-        self.assertEqual({p["arm"]: hits[p["id"]] for p in rows if p["arm"]},
-                         {"true": sum(drive), "false": drive.count(0),
-                          "0": falling, "default": drive.count(0) - falling})
+        ids = {(r["line"], r["column"], r["kind"], r["ordinal"], r["arm"]): r["id"] for r in rows}
+        self.assertEqual(set(ids), set(counts))
+        self.assertEqual(set(ids.values()), set(hits))
+        return {ids[key]: count for key, count in counts.items()}, hits
 
     def test_unsupported_never_writes_a_partial_table(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -138,7 +211,24 @@ endmodule
                          "unique if (en) x <= en;", "repeat (2) x <= en;", "x <= ;",
                          "casez (en) 1'b?: x <= en; endcase",
                          "case (en) 1'b1: x <= en; 1'd1: x <= !en; endcase",
-                         "case (en) 1'b1, 1'b0: x <= en; endcase"):
+                         "case (en) 1'b1, 1'b0: x <= en; endcase",
+                         # Only & of two unsigned one-bit operands. The context widens the last three.
+                         "if (en | x) x <= en;", "if (en ^ x) x <= en;", "if (~en) x <= en;", "if (&en) x <= en;",
+                         "if (en & 1) x <= en;", "if (en & 1'sb1) x <= en;", "if (en & 1'bx) x <= en;",
+                         "if (en & clk) x <= en;", "if (en & 2'd1) x <= en;", "x <= en & 2'd1;",
+                         "if ((en & x) == 2'd1) x <= en;", "if (2'd1 != (en & x & en)) x <= en;",
+                         "case (en & x) 2'd1: x <= en; endcase"):
                 with self.subTest(body=body):
                     dut.write_text(design(body), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+            for width in (2, 8):
+                with self.subTest(width=width):
+                    dut.write_text(f"""module m(input logic clk, input logic [{width - 1}:0] a, b);
+  logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    x <= 1'b0;
+    if (a & b) x <= 1'b1;
+  end
+endmodule
+""", encoding="utf-8")
                     self.invoke(dut, ok=False)

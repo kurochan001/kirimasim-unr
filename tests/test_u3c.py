@@ -483,6 +483,23 @@ class Real(U3cCase):
         self.generate(self.tree.root / "docs/example-u3", "fsm_seen")
         self.check_c11()
 
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_bitwise(self) -> None:
+        # The same circuit written with & in the same columns: the plan and the verdicts stay as they are.
+        folder = "docs/example-u3"
+        dut = self.tree.root / folder / "fsm_seen.sv"
+        dut.write_text(dut.read_text(encoding="utf-8").replace("&&", "& "), encoding="utf-8")
+        self.generate(dut.parent, "fsm_seen")
+        self.assertIn("(hi & lo)", (dut.parent / "targets.json").read_text(encoding="utf-8"))
+        for mode in ("idle", "drive"):
+            out = f"runs/example-u3/{mode}"
+            run = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb", "--code-coverage=line,branch",
+                                  f"--coverage={out}.json", f"--result={out}-result.json",
+                                  f"{folder}/fsm_seen.sv", f"{folder}/tb.sv", f"+{mode}"],
+                                 cwd=self.tree.root, capture_output=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr)
+        self.check_c11()
+
     def test_c11(self) -> None:
         self.check_c11()
 

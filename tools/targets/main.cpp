@@ -19,6 +19,7 @@
 #include <slang/text/SourceManager.h>
 #include <slang/util/VersionInfo.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -115,6 +116,18 @@ class Producer {
         return symbol;
     }
 
+    // The width before the context widens it. slang widens a bitwise operator
+    // itself, not only its operands, so its own type can hide a mismatch.
+    static bitwidth_t width(const Expression& input) {
+        const auto& expr = input.unwrapImplicitConversions();
+        if (expr.kind == ExpressionKind::BinaryOp) {
+            const auto& b = expr.as<BinaryExpression>();
+            if (b.op == BinaryOperator::BinaryAnd)
+                return std::max(width(b.left()), width(b.right()));
+        }
+        return expr.type->getBitWidth();
+    }
+
     string expression(const Expression& input) const {
         const auto& expr = input.unwrapImplicitConversions();
         using K = ExpressionKind;
@@ -133,15 +146,17 @@ class Producer {
         if (expr.kind == K::BinaryOp) {
             const auto& b = expr.as<BinaryExpression>();
             if (b.op == BinaryOperator::Equality || b.op == BinaryOperator::Inequality) {
-                require(b.left().unwrapImplicitConversions().type->getBitWidth() ==
-                            b.right().unwrapImplicitConversions().type->getBitWidth(),
-                        "equality requires matching widths");
+                require(width(b.left()) == width(b.right()), "equality requires matching widths");
                 return "(" + expression(b.left()) + (b.op == BinaryOperator::Equality ? " == " : " != ") +
                        expression(b.right()) + ")";
             }
             if (b.op == BinaryOperator::LogicalAnd || b.op == BinaryOperator::LogicalOr)
                 return "(" + expression(b.left()) + (b.op == BinaryOperator::LogicalAnd ? " && " : " || ") +
                        expression(b.right()) + ")";
+            if (b.op == BinaryOperator::BinaryAnd) {
+                require(width(b.left()) == 1 && width(b.right()) == 1, "bitwise & requires one-bit operands");
+                return "(" + expression(b.left()) + " & " + expression(b.right()) + ")";
+            }
         }
         throw std::runtime_error("unsupported expression in always_ff");
     }
@@ -157,7 +172,7 @@ class Producer {
         for (const auto& item : branch.items) {
             require(item.expressions.size() == 1, "expected one literal per case item");
             const auto& expr = item.expressions.front()->unwrapImplicitConversions();
-            require(expr.type->getBitWidth() == selector.type->getBitWidth(), "case item width mismatch");
+            require(width(expr) == width(selector), "case item width mismatch");
             const auto value = literal(expr);
             require(values.insert(value).second, "duplicate case item");
             const auto match = "(" + name + " == " + value + ")";

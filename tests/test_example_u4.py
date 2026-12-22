@@ -4,6 +4,7 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -28,6 +29,13 @@ STATES = {
     "idle": {"state@0": 1},
     "unknown": {"state@0": 1},
 }
+# Every point of the DUT's one expression and one state register. What TERMS and STATES leave out counts 0.
+OUTCOMES = ("true", "false", "true-masked", "false-masked", "unknown")
+ARMS = {
+    ("expression", 5, 14): [f"{outcome}@{term}" for term in (0, 1) for outcome in OUTCOMES] + ["skipped@1"],
+    ("fsm", 2, 15): ["state@0", "state@1", "state@2", "state@3", "state@unknown",
+                     "arc@0-1", "arc@1-2", "arc@2-0", "arc@2-1", "arc@3-0", "arc@other"],
+}
 
 
 @unittest.skipUnless(os.access(SIM, os.X_OK), "未実施: KIRIMASIM にシミュレータを指定")
@@ -40,11 +48,14 @@ class Reference(ScanCase):
         self.runs = self.tree.root / "runs/example-u4"
         self.runs.mkdir()
 
-    def simulate(self, mode: str):
+    def simulate(self, mode: str, *options: str):
         result = subprocess.run(
-            [SIM, "--top=tb", "--state=4", f"--coverage=runs/example-u4/{mode}.json",
+            [SIM, "--top=tb", "--state=4", *options, f"--coverage=runs/example-u4/{mode}.json",
              f"--result=runs/example-u4/{mode}-result.json", "docs/example-u4/ring.sv", "docs/example-u4/tb.sv",
              f"+{mode}"], cwd=self.tree.root, capture_output=True, text=True, timeout=120)
+        kinds = re.search(r"--code-coverage needs one list of distinct kinds from (.*)", result.stderr)
+        if kinds and "expression" not in kinds[1]:
+            self.skipTest("この kirimasim は式と FSM を計測しません（P12 M4・M5 は 0.7.1 以降）")
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads((self.runs / f"{mode}.json").read_bytes())
 
@@ -55,6 +66,34 @@ class Reference(ScanCase):
                 hits = {row["name"].split(".")[-1]: row["successes"] for row in doc["directives"] if row["successes"]}
                 self.assertEqual(hits, {"drive": DRIVE, "idle": {"cp_skipped": 4}, "unknown": {}}[mode])
                 self.check_wave(mode)
+
+    def test_code_counters(self):
+        # The simulator's own counters (P12 M4 and M5) against the documented counts, then through scan.
+        for mode in TERMS:
+            doc = self.simulate(mode, "--code-coverage=expression,fsm")
+            self.assertEqual(doc["code"]["definitions"], "code-4", mode)
+            ring = doc["sources"].index("docs/example-u4/ring.sv")
+            counts = TERMS[mode] | STATES[mode]
+            expected = {(kind, ring, line, column, arm): counts.get(arm, 0)
+                        for (kind, line, column), arms in ARMS.items() for arm in arms}
+            points = [p for p in doc["code"]["points"] if p["instance"] == "tb.dut"]
+            self.assertEqual({(p["kind"], *p["source"], p["arm"]): p["count"] for p in points}, expected, mode)
+            self.assertEqual(len(points), len(expected), mode)
+            self.check_scan(mode, points)
+
+    def check_scan(self, mode: str, points: list):
+        plan = "docs/example-u4/plan-code.json"
+        doc = self.tree.read(PLAN)
+        doc["simulation"].update(result=f"../../runs/example-u4/{mode}-result.json",
+                                 coverage=f"../../runs/example-u4/{mode}.json")
+        doc["targets"] = [{"id": f"p{i}", "kind": p["kind"], "name": "tb.dut", "source": p["source"],
+                           "ordinal": p["ordinal"], "arm": p["arm"]} for i, p in enumerate(points)]
+        self.tree.write(plan, doc)
+        run = self.scan(out=mode, plan=plan)
+        self.assertEqual(run.code, 0, mode + run.stderr)
+        rows = self.assert_complete(0, mode, plan)["points"]["points"]
+        self.assertEqual([(r["scan"], r["counters"]) for r in rows],
+                         [("HIT" if p["count"] else "MISS", {"count": p["count"]}) for p in points], mode)
 
     def check_wave(self, mode: str):
         # For this circuit q changes only at a posedge. Include the settled

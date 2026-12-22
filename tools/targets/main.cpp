@@ -116,13 +116,32 @@ class Producer {
         return symbol;
     }
 
+    static string_view bitwise(BinaryOperator op) {
+        switch (op) {
+            case BinaryOperator::BinaryAnd:
+                return " & ";
+            case BinaryOperator::BinaryOr:
+                return " | ";
+            case BinaryOperator::BinaryXor:
+                return " ^ ";
+            default:
+                return {};
+        }
+    }
+
     // The width before the context widens it. slang widens a bitwise operator
-    // itself, not only its operands, so its own type can hide a mismatch.
+    // itself, not only its operands, so its own type can hide a mismatch:
+    // ~en == 2'd1 inverts two bits.
     static bitwidth_t width(const Expression& input) {
         const auto& expr = input.unwrapImplicitConversions();
+        if (expr.kind == ExpressionKind::UnaryOp) {
+            const auto& u = expr.as<UnaryExpression>();
+            if (u.op == UnaryOperator::BitwiseNot)
+                return width(u.operand());
+        }
         if (expr.kind == ExpressionKind::BinaryOp) {
             const auto& b = expr.as<BinaryExpression>();
-            if (b.op == BinaryOperator::BinaryAnd)
+            if (!bitwise(b.op).empty())
                 return std::max(width(b.left()), width(b.right()));
         }
         return expr.type->getBitWidth();
@@ -142,6 +161,10 @@ class Producer {
             const auto& u = expr.as<UnaryExpression>();
             if (u.op == UnaryOperator::LogicalNot)
                 return "!(" + expression(u.operand()) + ")";
+            if (u.op == UnaryOperator::BitwiseNot) {
+                require(width(u.operand()) == 1, "bitwise operators require one-bit operands");
+                return "~(" + expression(u.operand()) + ")";
+            }
         }
         if (expr.kind == K::BinaryOp) {
             const auto& b = expr.as<BinaryExpression>();
@@ -153,9 +176,10 @@ class Producer {
             if (b.op == BinaryOperator::LogicalAnd || b.op == BinaryOperator::LogicalOr)
                 return "(" + expression(b.left()) + (b.op == BinaryOperator::LogicalAnd ? " && " : " || ") +
                        expression(b.right()) + ")";
-            if (b.op == BinaryOperator::BinaryAnd) {
-                require(width(b.left()) == 1 && width(b.right()) == 1, "bitwise & requires one-bit operands");
-                return "(" + expression(b.left()) + " & " + expression(b.right()) + ")";
+            if (const auto op = bitwise(b.op); !op.empty()) {
+                require(width(b.left()) == 1 && width(b.right()) == 1,
+                        "bitwise operators require one-bit operands");
+                return "(" + expression(b.left()) + string(op) + expression(b.right()) + ")";
             }
         }
         throw std::runtime_error("unsupported expression in always_ff");

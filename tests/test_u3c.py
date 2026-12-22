@@ -485,12 +485,26 @@ class Real(U3cCase):
 
     @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
     def test_generated_c11_bitwise(self) -> None:
-        # The same circuit written with & in the same columns: the plan and the verdicts stay as they are.
+        # The same circuit written with bitwise operators: the verdicts and the candidates stay as they are.
         folder = "docs/example-u3"
         dut = self.tree.root / folder / "fsm_seen.sv"
-        dut.write_text(dut.read_text(encoding="utf-8").replace("&&", "& "), encoding="utf-8")
+        text = dut.read_text(encoding="utf-8")
+        moved = {}
+        for old, new, line in (("!hi && lo;", "~hi & lo;", None), ("!hi && !lo;", "~(hi | lo);", None),
+                               ("if (hi && !lo)", "if ((hi ^ lo) & hi)", "seen10_line"),
+                               ("if (hi && lo)", "if (~(~hi | ~lo))", "seen11_line")):
+            self.assertEqual(text.count(old), 1)
+            text = text.replace(old, new)
+            moved[line] = len(new) - len(old)
+        dut.write_text(text, encoding="utf-8")
+
+        def move(doc: dict) -> None:
+            for target in doc["targets"]:
+                target["source"][2] += moved.get(target["id"], 0)
+
+        self.tree.edit(PLAN, move)
         self.generate(dut.parent, "fsm_seen")
-        self.assertIn("(hi & lo)", (dut.parent / "targets.json").read_text(encoding="utf-8"))
+        self.assertIn("(~((~(hi) | ~(lo))))", (dut.parent / "targets.json").read_text(encoding="utf-8"))
         for mode in ("idle", "drive"):
             out = f"runs/example-u3/{mode}"
             run = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb", "--code-coverage=line,branch",

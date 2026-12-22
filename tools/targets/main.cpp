@@ -169,6 +169,51 @@ class Producer {
         return string(reference(expr.value())->name) + "[" + std::to_string(bit) + "]";
     }
 
+    string range(const RangeSelectExpression& expr) const {
+        require(expr.getSelectionKind() == RangeSelectionKind::Simple, "expected a constant range");
+        const auto left = index(expr.value(), expr.left());
+        const auto right = index(expr.value(), expr.right());
+        return string(reference(expr.value())->name) + "[" + std::to_string(left) + ":" + std::to_string(right) + "]";
+    }
+
+    static string_view reduction(UnaryOperator op) {
+        switch (op) {
+            case UnaryOperator::BitwiseAnd:
+                return "&";
+            case UnaryOperator::BitwiseOr:
+                return "|";
+            case UnaryOperator::BitwiseXor:
+                return "^";
+            case UnaryOperator::BitwiseNand:
+                return "~&";
+            case UnaryOperator::BitwiseNor:
+                return "~|";
+            case UnaryOperator::BitwiseXnor:
+                return "~^";
+            default:
+                return {};
+        }
+    }
+
+    static string_view comparison(BinaryOperator op) {
+        switch (op) {
+            case BinaryOperator::Equality:
+                return " == ";
+            case BinaryOperator::Inequality:
+                return " != ";
+            case BinaryOperator::LessThan:
+                return " < ";
+            case BinaryOperator::LessThanEqual:
+                return " <= ";
+            case BinaryOperator::GreaterThan:
+                return " > ";
+            case BinaryOperator::GreaterThanEqual:
+                return " >= ";
+            default:
+                return {};
+        }
+    }
+
     static string_view bitwise(BinaryOperator op) {
         switch (op) {
             case BinaryOperator::BinaryAnd:
@@ -200,6 +245,33 @@ class Producer {
         return expr.type->getBitWidth();
     }
 
+    // A number beside another value, as wide as that value. This is for '0 and
+    // '1, and for a number of 32 bits, as one without a size has, if it fits.
+    // The wider context must not widen an operator on the other side: ~en == 0
+    // inverts 32 bits.
+    static std::optional<string> sized(const Expression& input, const Expression& other) {
+        const auto& expr = input.unwrapImplicitConversions();
+        auto number = constant(expr);
+        if (expr.kind == ExpressionKind::UnbasedUnsizedIntegerLiteral)
+            number = expr.as<UnbasedUnsizedIntegerLiteral>().getValue();
+        else if (number && number->getBitWidth() != 32)
+            return std::nullopt;
+        const auto size = width(other);
+        if (!number || number->hasUnknown() || (number->isSigned() && number->isNegative()) ||
+            number->getActiveBits() > size ||
+            other.unwrapImplicitConversions().type->getBitWidth() != size)
+            return std::nullopt;
+        number->setSigned(false);
+        return std::to_string(size) + "'d" + std::to_string(number->as<uint64_t>().value());
+    }
+
+    string compare(const Expression& left, string_view op, const Expression& right) const {
+        const auto first = sized(left, right);
+        const auto second = sized(right, left);
+        require(first || second || width(left) == width(right), "a comparison requires matching widths");
+        return "(" + (first ? *first : expression(left)) + string(op) + (second ? *second : expression(right)) + ")";
+    }
+
     string expression(const Expression& input) const {
         const auto& expr = input.unwrapImplicitConversions();
         using K = ExpressionKind;
@@ -212,6 +284,8 @@ class Producer {
         }
         if (expr.kind == K::ElementSelect)
             return select(expr.as<ElementSelectExpression>());
+        if (expr.kind == K::RangeSelect)
+            return range(expr.as<RangeSelectExpression>());
         if (expr.kind == K::UnaryOp) {
             const auto& u = expr.as<UnaryExpression>();
             if (u.op == UnaryOperator::LogicalNot)
@@ -220,14 +294,13 @@ class Producer {
                 require(width(u.operand()) == 1, "bitwise operators require one-bit operands");
                 return "~(" + expression(u.operand()) + ")";
             }
+            if (const auto op = reduction(u.op); !op.empty())
+                return string(op) + "(" + expression(u.operand()) + ")";
         }
         if (expr.kind == K::BinaryOp) {
             const auto& b = expr.as<BinaryExpression>();
-            if (b.op == BinaryOperator::Equality || b.op == BinaryOperator::Inequality) {
-                require(width(b.left()) == width(b.right()), "equality requires matching widths");
-                return "(" + expression(b.left()) + (b.op == BinaryOperator::Equality ? " == " : " != ") +
-                       expression(b.right()) + ")";
-            }
+            if (const auto op = comparison(b.op); !op.empty())
+                return compare(b.left(), op, b.right());
             if (b.op == BinaryOperator::LogicalAnd || b.op == BinaryOperator::LogicalOr)
                 return "(" + expression(b.left()) + (b.op == BinaryOperator::LogicalAnd ? " && " : " || ") +
                        expression(b.right()) + ")";
@@ -285,13 +358,9 @@ class Producer {
             case K::ElementSelect:
                 select(expr.as<ElementSelectExpression>());
                 return;
-            case K::RangeSelect: {
-                const auto& range = expr.as<RangeSelectExpression>();
-                require(range.getSelectionKind() == RangeSelectionKind::Simple, "expected a constant range");
-                index(range.value(), range.left());
-                index(range.value(), range.right());
+            case K::RangeSelect:
+                range(expr.as<RangeSelectExpression>());
                 return;
-            }
             case K::Conversion:
                 require(expr.type->isIntegral(), "expected an integral cast");
                 return value(expr.as<ConversionExpression>().operand(), statement);
@@ -340,8 +409,9 @@ class Producer {
         for (const auto& item : branch.items) {
             require(item.expressions.size() == 1, "expected one literal per case item");
             const auto& expr = item.expressions.front()->unwrapImplicitConversions();
-            require(width(expr) == width(selector), "case item width mismatch");
-            const auto value = literal(expr);
+            const auto number = sized(expr, selector);
+            require(number || width(expr) == width(selector), "case item width mismatch");
+            const auto value = number ? *number : literal(expr);
             require(values.insert(value).second, "duplicate case item");
             const auto match = "(" + name + " == " + value + ")";
             if (!any.empty())

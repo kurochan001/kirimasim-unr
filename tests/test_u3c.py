@@ -543,6 +543,14 @@ class Real(U3cCase):
                      seen10=("hi && !lo", "last"), seen11=("hi && lo", "s == S3"))
         self.check_c11(bad="s[1] & s[0]")
 
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_comparisons(self) -> None:
+        self.use_vectors()
+        self.rewrite(("logic hi = 1'b0;", "logic [1:0] s = 0;"), ("  logic lo = 1'b0;", ""),
+                     ("hi <= !hi && lo;", "if (s >= 2'd2) s <= 0;"), ("lo <= !hi && !lo;", "else s <= s + 1;"),
+                     seen10=("hi && !lo", "s > 2'd1 && ~&s"), seen11=("hi && lo", "&s[1:0] && s != 0"))
+        self.check_c11(bad="s[1] & s[0]")
+
     def use_vectors(self) -> None:
         if not os.environ.get("NATIVE_VECTORS"):
             self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))

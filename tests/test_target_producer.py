@@ -146,6 +146,36 @@ ASSIGNS = (
 )
 
 
+def ones(value):
+    return value.bit_count()
+
+
+# A condition on the counter c, how the table writes it, and its value for (c, x).
+CONDITIONS = (
+    ("c < 4'd9", "(c < 4'd9)", lambda c, x: c < 9),
+    ("4'd12 <= c", "(4'd12 <= c)", lambda c, x: c >= 12),
+    ("c[2:1] > c[1:0]", "(c[2:1] > c[1:0])", lambda c, x: (c >> 1) % 4 > c % 4),
+    ("c[0] >= x", "(c[0] >= x)", lambda c, x: c % 2 >= x),
+    # A number without a size gets the width of the other side.
+    ("c > 10", "(c > 4'd10)", lambda c, x: c > 10),
+    ("c != 0", "(c != 4'd0)", lambda c, x: c != 0),
+    ("15 == c", "(4'd15 == c)", lambda c, x: c == 15),
+    ("c <= 32'd5", "(c <= 4'd5)", lambda c, x: c <= 5),
+    ("c == '1", "(c == 4'd15)", lambda c, x: c == 15),
+    ("'0 != c[3:2]", "(2'd0 != c[3:2])", lambda c, x: c > 3),
+    ("(c < 9) == 0", "((c < 4'd9) == 1'd0)", lambda c, x: c >= 9),
+    ("c[3:2] == 2'd1", "(c[3:2] == 2'd1)", lambda c, x: c >> 2 == 1),
+    ("c[3:1]", "c[3:1]", lambda c, x: c > 1),
+    ("&c", "&(c)", lambda c, x: c == 15),
+    ("|c[3:1]", "|(c[3:1])", lambda c, x: c > 1),
+    ("^c", "^(c)", lambda c, x: ones(c) % 2),
+    ("~&c[1:0]", "~&(c[1:0])", lambda c, x: c % 4 != 3),
+    ("~|c", "~|(c)", lambda c, x: c == 0),
+    ("~^c", "~^(c)", lambda c, x: ones(c) % 2 == 0),
+    ("&c[1:0] & ~|c[3:2] | ^c == x", "((&(c[1:0]) & ~|(c[3:2])) | (^(c) == x))", lambda c, x: c == 3 or ones(c) % 2 == x),
+)
+
+
 @unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
 class Producer(unittest.TestCase):
     def invoke(self, dut: Path, top="m", clock="clk", ok=True):
@@ -338,7 +368,7 @@ class Producer(unittest.TestCase):
                     *(("logic [1:0] q", body) for body in (
                         "if (q[2]) x <= en;", "if (q[-1]) x <= en;", "if (q[1'bx]) x <= en;", "if (q[2'sd3]) x <= en;",
                         "if (q[32'hffffffff]) x <= en;", "if (q['0]) x <= en;", "if (q[en]) x <= en;",
-                        "if (q[0 + 1]) x <= en;", "if (q[1:0]) x <= en;", "if (q[0:0]) x <= en;",
+                        "if (q[0 + 1]) x <= en;",
                         "if (q[0+:1]) x <= en;", "if (q[1-:1]) x <= en;", "if (q[0] == 2'd1) x <= en;",
                         "if (~q[0] == 2'd1) x <= en;", "case (q[0]) 2'd1: x <= en; endcase", "if (en[0]) x <= en;",
                         "x <= q[2];", "q[0] <= en;", "if (en) q[1] <= en;")),
@@ -389,8 +419,8 @@ class Producer(unittest.TestCase):
                     # What only the right side may use does not belong in a condition.
                     *(counter("c", condition) for condition in (
                         "c + 4'd1", "c + 4'd1 == 4'd3", "4'd3 != c - 4'd1", "!(c - 4'd1)", "en && c + 4'd1",
-                        "en + x", "(en - x) == 1'b1", "~(en + x)", "c == '0", "c < 4'd3", "en * x", "en ~^ x", "&c",
-                        "(c ^ 4'd1) == 4'd2", "c << 1 == 4'd2", "c[1:0] == 2'd3", "{en, x} == 2'd1", "{1{en}}",
+                        "en + x", "(en - x) == 1'b1", "~(en + x)", "en * x", "en ~^ x",
+                        "(c ^ 4'd1) == 4'd2", "c << 1 == 4'd2", "{en, x} == 2'd1", "{1{en}}",
                         "1'(en)")),
                     *(counter(value) for value in (
                         # A point of its own, wherever it stands.
@@ -407,7 +437,7 @@ class Producer(unittest.TestCase):
                         "4'(real'(c))")),
                     *(counter("c").replace("if (en) c <= c;", update) for update in (
                         "case (c + 4'd1) 4'd3: c <= c; endcase", "case (c) 4'd1 + 4'd2: c <= c; endcase",
-                        "case (c) '0: c <= c; endcase", "c += 4'd1;", "c++;", "c = c + 4'd1;", "{c, x} <= {x, c};",
+                        "c += 4'd1;", "c++;", "c = c + 4'd1;", "{c, x} <= {x, c};",
                         "c[1:0] <= c[3:2];"))):
                 with self.subTest(text=text):
                     dut.write_text(text, encoding="utf-8")
@@ -424,6 +454,10 @@ class Producer(unittest.TestCase):
             plain = self.invoke(dut)
             dut.write_text(constants(self.LOCALPARAMS, **NAMED), encoding="utf-8")
             self.assertEqual(self.invoke(dut), plain)  # A name stands for its value.
+            for last in ("LAST = 3", "int unsigned LAST = 3", "integer LAST = 3"):
+                with self.subTest(last=last):
+                    dut.write_text(constants(f"localparam {last};", last="LAST"), encoding="utf-8")
+                    self.assertEqual(self.invoke(dut), plain)
             for initial in ("0", "'0", "'1", "4'sd5", "ZERO"):
                 with self.subTest(initial=initial):
                     dut.write_text(constants(self.LOCALPARAMS, initial=initial), encoding="utf-8")
@@ -444,7 +478,7 @@ class Producer(unittest.TestCase):
             named = {"ZERO": "zero", "LAST": "last", "HIGH": "high", "B": "bit", "S": "step"}
             for declaration in (
                     # In a condition, only what a literal could stand for: known, unsigned and as wide.
-                    "localparam LAST = 3;", "localparam LAST = 4'sd3;", "localparam int unsigned LAST = 3;",
+                    "localparam LAST = 16;", "localparam LAST = -3;", "localparam LAST = 4'sd3;",
                     "localparam LAST = 3'd3;", "localparam LAST = 4'bx011;", "localparam LAST = 3.0;",
                     'localparam LAST = "a";', "localparam logic [3:0] ZERO = 4'd3;",
                     # On the right side and as an index, only a known integer, and one inside the range.
@@ -508,6 +542,80 @@ class Producer(unittest.TestCase):
                            encoding="utf-8")
             self.invoke(dut, ok=False)
 
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_conditions(self):
+        rng = random.Random(20261227)
+        # The bits keep their numbers in an ascending range and in one that does not start at zero.
+        ranges = ((wired("logic [0:3] v; assign v = c;", "v[0:1] == 1"), "(v[0:1] == 2'd1)", lambda c, x: c >> 2 == 1),
+                  (wired("wire [7:4] v; assign v = c;", "v[5:4] < 2"), "(v[5:4] < 2'd2)", lambda c, x: c % 4 < 2),
+                  (wired("wire [39:0] v; assign v = c;", "v == 3"), "(v == 40'd3)", lambda c, x: c == 3))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for text, written, value in (*((wired("", c), w, v) for c, w, v in CONDITIONS), *ranges):
+                (root / "m.sv").write_text(text, encoding="utf-8")
+                rows = self.invoke(root / "m.sv")
+                arms = {p["arm"]: p for p in rows if p["line"] == 4 and p["arm"]}
+                self.assertEqual({arm: p["condition"] for arm, p in arms.items()},
+                                 {"true": f"(1'b1) && ({written})", "false": f"(1'b1) && !({written})"})
+                for drive in ([1] * 40, [rng.randrange(2) for _ in range(64)]):
+                    with self.subTest(condition=written, drive=drive):
+                        c, x, taken = 0, 0, 0
+                        for en in drive:
+                            now = bool(value(c, x))
+                            taken += now
+                            c, x = (c + en) % 16, en if now else x
+                        self.assertIn(taken, range(1, len(drive)))
+                        hits = self.compare_counts(root, rows, drive)
+                        self.assertEqual({arm: hits[p["id"]] for arm, p in arms.items()},
+                                         {"true": taken, "false": len(drive) - taken})
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_case_items(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "m.sv").write_text(counter("c + 1").replace(
+                "if (c == 4'd3) x <= en;", "case (c[3:1]) 0: x <= en; 3'd2: x <= en; 7: x <= en; 32'd6: x <= en; endcase"),
+                encoding="utf-8")
+            rows = self.invoke(root / "m.sv")
+            arms = {p["arm"]: p for p in rows if p["line"] == 4 and p["arm"]}
+            self.assertEqual([arms[str(i)]["condition"] for i in range(4)],
+                             [f"(1'b1) && (c[3:1] == 3'd{value})" for value in (0, 2, 7, 6)])
+            hits = self.compare_counts(root, rows, [1] * 37)
+            before = [i % 16 // 2 for i in range(37)]
+            taken = [before.count(value) for value in (0, 2, 7, 6)]
+            self.assertEqual([hits[arms[arm]["id"]] for arm in ("0", "1", "2", "3", "default")], [*taken, 37 - sum(taken)])
+
+    def test_unsupported_conditions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for condition in (
+                    # A number that does not fit, or one with a size of its own.
+                    "c < 16", "c == 16", "c[3:2] != 4", "c > -1", "c < 5'd9", "c == 3'd1", "c[3:2] == 3'd1", "&c == 2'd1",
+                    "c[1:0] < c", "c == 4'sd3", "c < 4'sd3", "c == 4'bx", "c == 'x", "c != 32'bx", "c == 1.0",
+                    # The context widens these operators, and ~en == 0 inverts 32 bits.
+                    "~en == 0", "~x != 1", "~en == '0 + 1", "0 == ~(en & x)", "(en & x) == 0", "(en | x) != 1",
+                    # Not one state, not one value, or not known.
+                    "clk < x", "&clk", "c[4:3] == 2'd1", "c[x]", "c[0+:2] == 2'd1", "c === 4'd1", "c < c + 4'd1",
+                    "-c == 4'd1", "&(c + 4'd1)", "$signed(c) < 0", "~c == 4'd1", "(c & 4'd3) == 4'd3"):
+                with self.subTest(condition=condition):
+                    dut.write_text(counter("c", condition), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+            dut.write_text(wired("localparam N = -1; wire [39:0] v; assign v = c;", "v == N"), encoding="utf-8")
+            self.invoke(dut, ok=False)
+            dut.write_text(counter("c").replace("if (c == 4'd3) x <= en;", "case (c) '0: x <= en; '1: x <= x; endcase"),
+                           encoding="utf-8")
+            self.assertEqual([p["condition"] for p in self.invoke(dut) if p["line"] == 4 and p["arm"] in ("0", "1")],
+                             ["(1'b1) && (c == 4'd0)", "(1'b1) && (c == 4'd15)"])
+            for case in ("case (c) 16: x <= en; endcase", "case (c) 1: x <= en; 4'd1: x <= x; endcase",
+                         "case (c) '0: x <= en; 0: x <= x; endcase", "case (c) 1: x <= en; 5'd2: x <= x; endcase",
+                         "case (~en) 0: x <= en; endcase", "case (~en) 1'b1: x <= en; 0: x <= x; endcase",
+                         "case (c) c[3:0]: x <= en; endcase", "case (1) en: x <= en; endcase", "case (c) 'x: x <= en; endcase",
+                         # Beside a number of 32 bits, '1 is 32 ones, which c never equals.
+                         "case (c) 0: x <= en; '1: x <= x; endcase"):
+                with self.subTest(case=case):
+                    dut.write_text(counter("c").replace("if (c == 4'd3) x <= en;", case), encoding="utf-8")
+                    self.invoke(dut, ok=False)
+
     @staticmethod
     def arms(rows, counts):
         return {p["arm"]: counts[p["id"]] for p in rows if p["arm"]}
@@ -564,8 +672,7 @@ endmodule
                          "case (en) 1'b1: x <= en; 1'd1: x <= !en; endcase",
                          "case (en) 1'b1, 1'b0: x <= en; endcase",
                          # Bitwise operators only of unsigned one-bit operands.
-                         "if (en ~^ x) x <= en;", "if (&en) x <= en;", "if (|en) x <= en;", "if (^en) x <= en;",
-                         "if (~|en) x <= en;", "if (-en) x <= en;", "if (en + x) x <= en;",
+                         "if (en ~^ x) x <= en;", "if (-en) x <= en;", "if (en + x) x <= en;",
                          "if (en & 1) x <= en;", "if (en | 1'sb1) x <= en;", "if (en ^ 1'bx) x <= en;",
                          "if (~1'bx) x <= en;", "if (~1'sb1) x <= en;", "if (~0) x <= en;",
                          "if (en & clk) x <= en;", "if (~clk) x <= en;",

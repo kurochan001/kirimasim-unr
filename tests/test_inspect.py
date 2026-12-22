@@ -171,6 +171,18 @@ class Inspect(AnalyzeCase):
         self.assertEqual(docs["report"]["analysis"]["inspect"]["parameters"]["differences"], ["W"])
         self.assertEqual(self.launches(self.fork_log), [])
 
+    def test_string_parameters_with_the_same_text(self) -> None:
+        # "\xff" and "\xc3\xbf" both read as U+00FF; only the first is not UTF-8 and has valueHex (0.7.0).
+        text = {"name": "S", "kind": "value", "local": False, "constType": "string", "value": "\u00ff"}
+        utf8, byte = dict(text, override="assignment"), dict(text, override="none", valueHex="ff")
+        self.sim_scenario(inspect_parameters={"simulation": [utf8], "dut": [byte]})
+        docs = self.assert_analyzed(self.analyze(out="bytes"), 4, "bytes")
+        self.assertEqual(self.verdicts(docs)["state_10"], ("UNSUPPORTED", "PARAMETERS_OVERRIDDEN"))
+        self.assertEqual(docs["report"]["analysis"]["inspect"]["parameters"]["differences"], ["S"])
+        self.sim_scenario(inspect_parameters={"simulation": [dict(byte, override="assignment")], "dut": [byte]})
+        docs = self.assert_analyzed(self.analyze(out="same"), 4, "same")
+        self.assertEqual(docs["report"]["analysis"]["inspect"]["parameters"]["differences"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -287,7 +287,8 @@ def _ports(plan: Plan, instance: dict[str, Any]) -> tuple[dict[str, int], list[s
 def _parameter_differences(simulated: dict[str, Any], alone: dict[str, Any]) -> list[str]:
     """Parameters whose kind, type or value differ between the instance and the DUT alone."""
     def identity(parameter: dict[str, Any]) -> Any:
-        return {k: parameter.get(k) for k in ("kind", "local", "type", "constType", "value")}
+        # valueHex (kirimasim 0.7.0): the bytes of a string that is not UTF-8. Its value alone can equal another's.
+        return {k: parameter.get(k) for k in ("kind", "local", "type", "constType", "value", "valueHex")}
     left = {p.get("name"): identity(p) for p in simulated["parameters"]}
     right = {p.get("name"): identity(p) for p in alone["parameters"]}
     return sorted(str(n) for n in set(left) | set(right) if left.get(n) != right.get(n))

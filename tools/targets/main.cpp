@@ -204,6 +204,26 @@ class Producer {
         throw std::runtime_error("unsupported expression in always_ff");
     }
 
+    // The right side of an assignment is not written to the table. It must only
+    // have no effect and no point of its own, as ?: has, so widths and signs
+    // do not matter in a sum.
+    void value(const Expression& input) const {
+        const auto& expr = input.unwrapImplicitConversions();
+        if (expr.kind == ExpressionKind::BinaryOp) {
+            const auto& b = expr.as<BinaryExpression>();
+            if (b.op == BinaryOperator::Add || b.op == BinaryOperator::Subtract) {
+                value(b.left());
+                value(b.right());
+                return;
+            }
+        }
+        if (expr.kind == ExpressionKind::IntegerLiteral) {
+            require(!expr.as<IntegerLiteral>().getValue().hasUnknown(), "expected a known constant");
+            return;
+        }
+        expression(expr);
+    }
+
     void cases(const CaseStatement& branch, const string& guard, SourceLocation loc) {
         require(branch.condition == CaseStatementCondition::Normal && branch.check == UniquePriorityCheck::None &&
                     !branch.items.empty(), "expected an ordinary case with explicit items");
@@ -259,7 +279,7 @@ class Producer {
             require(a.isNonBlocking() && !a.timingControl && !a.isCompound(),
                     "expected an undelayed nonblocking assignment");
             require(!inputs.contains(reference(a.left())), "cannot assign an input");
-            expression(a.right());
+            value(a.right());
             return;
         }
         if (stmt.kind == K::Case)

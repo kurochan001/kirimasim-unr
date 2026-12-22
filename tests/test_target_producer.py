@@ -62,6 +62,29 @@ endmodule
 """
 
 
+def counter(value, condition="c == 4'd3"):
+    return f"""module m(input logic clk, en);
+  logic [3:0] c = 4'd0; logic x = 1'b0;
+  always_ff @(posedge clk) begin
+    if ({condition}) x <= en;
+    if (en) c <= {value};
+  end
+endmodule
+"""
+
+
+# The right side of an assignment, and its value for (c, x) before it is cut to four bits.
+SUMS = (
+    ("c + 4'd1", lambda c, x: c + 1),
+    ("c - 4'd1", lambda c, x: c - 1),
+    ("c + 1", lambda c, x: c + 1),
+    ("4'd3 - c", lambda c, x: 3 - c),
+    ("c + x + 4'd3", lambda c, x: c + x + 3),
+    ("c - (4'd3 - x)", lambda c, x: c - 3 + x),
+    ("c + (x && c[0]) + 1", lambda c, x: c + (x and c % 2) + 1),
+)
+
+
 @unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
 class Producer(unittest.TestCase):
     def invoke(self, dut: Path, top="m", clock="clk", ok=True):
@@ -261,6 +284,56 @@ class Producer(unittest.TestCase):
                     ("logic [1:0][0:0] q", "if (q[1]) x <= en;")):
                 with self.subTest(declaration=declaration, statement=statement):
                     write(declaration, statement)
+                    self.invoke(dut, ok=False)
+
+    def test_sums(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            dut.write_text(counter("c"), encoding="utf-8")
+            plain = self.invoke(dut)
+            self.assertEqual(len(plain), 8)
+            for value, _ in SUMS:
+                with self.subTest(value=value):
+                    dut.write_text(counter(value), encoding="utf-8")
+                    # The right side of an assignment is not part of the table.
+                    self.assertEqual(self.invoke(dut), plain)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_sum_counts(self):
+        rng = random.Random(20261224)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for text, value in SUMS:
+                (root / "m.sv").write_text(counter(text), encoding="utf-8")
+                rows = self.invoke(root / "m.sv")
+                for drive in ([1] * 40, [rng.randrange(2) for _ in range(64)]):
+                    with self.subTest(value=text, drive=drive):
+                        c, x, threes = 0, 0, 0
+                        for en in drive:
+                            threes += c == 3
+                            c, x = value(c, x) % 16 if en else c, en if c == 3 else x
+                        self.assertGreater(threes, 0)  # Otherwise the first if shows nothing about c.
+                        hits = self.compare_counts(root, rows, drive)
+                        taken = {(p["line"], p["arm"]): hits[p["id"]] for p in rows if p["arm"]}
+                        self.assertEqual(taken, {(4, "true"): threes, (4, "false"): len(drive) - threes,
+                                                 (5, "true"): sum(drive), (5, "false"): drive.count(0)})
+
+    def test_unsupported_sums(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            # A sum does not belong in a condition, and nothing with an effect, a point of its own or X in a sum.
+            for text in (*(counter("c", condition) for condition in (
+                             "c + 4'd1", "c + 4'd1 == 4'd3", "4'd3 != c - 4'd1", "!(c - 4'd1)", "en && c + 4'd1",
+                             "en + x", "(en - x) == 1'b1", "~(en + x)")),
+                         *(counter(value) for value in (
+                             "x ? c + 4'd1 : c", "c + (x ? 4'd1 : 4'd2)", "c + $random", "$random - c",
+                             "c + 4'bx", "c - 4'b1z00", "c + clk", "clk - c", "c + c[4]", "c + c[x]",
+                             "c + (x = en)", "c + c++", "c * 4'd2", "c + c * 4'd2", "c + (en & 2'd1)")),
+                         *(counter("c").replace("if (en) c <= c;", update) for update in (
+                             "case (c + 4'd1) 4'd3: c <= c; endcase", "case (c) 4'd1 + 4'd2: c <= c; endcase",
+                             "c += 4'd1;", "c++;", "c = c + 4'd1;"))):
+                with self.subTest(text=text):
+                    dut.write_text(text, encoding="utf-8")
                     self.invoke(dut, ok=False)
 
     @staticmethod

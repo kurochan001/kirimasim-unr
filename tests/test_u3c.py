@@ -492,10 +492,7 @@ class Real(U3cCase):
     @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
     def test_generated_c11_bit_select(self) -> None:
         # The two registers as one vector, declared in both directions: {hi, lo} is the value of s.
-        if not os.environ.get("NATIVE_VECTORS"):
-            self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
-        else:
-            self.extra_env["NATIVE"] = os.environ["NATIVE_VECTORS"]
+        self.use_vectors()
         self.rewrite(("logic hi = 1'b0;", "logic [1:0] s = 2'd0;"), ("  logic lo = 1'b0;", ""),
                      ("hi <= !hi && lo;", "case (s) 2'd0: s <= 2'd1; 2'd1: s <= 2'd2;"),
                      ("lo <= !hi && !lo;", "default: s <= 2'd0; endcase"),
@@ -510,6 +507,23 @@ class Real(U3cCase):
         for point in ("seen11_branch", "seen11_line"):
             self.assertEqual([w["code"] for w in self.results(docs)[point]["withheld"]], ["FOUR_STATE_GAP"])
         self.assertEqual(self.candidates(docs), {})
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_counter(self) -> None:
+        # The state as a counter that skips 3, first upward and then downward.
+        self.use_vectors()
+        self.rewrite(("logic hi = 1'b0;", "logic [1:0] s = 2'd0;"), ("  logic lo = 1'b0;", ""),
+                     ("hi <= !hi && lo;", "if (s == 2'd2) s <= 2'd0;"), ("lo <= !hi && !lo;", "else s <= s + 2'd1;"),
+                     seen10=("hi && !lo", "s == 2'd2"), seen11=("hi && lo", "s == 2'd3"))
+        self.check_c11(bad="s[1] & s[0]")
+        self.rewrite(("if (s == 2'd2) s <= 2'd0;", "if (s == 2'd0) s <= 2'd2;"), ("s + 2'd1;", "s - 1;"))
+        self.check_c11(bad="s[1] & s[0]", out="downward")
+
+    def use_vectors(self) -> None:
+        if not os.environ.get("NATIVE_VECTORS"):
+            self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
+        else:
+            self.extra_env["NATIVE"] = os.environ["NATIVE_VECTORS"]
 
     def rewrite(self, *replacements: tuple[str, str], **decisions: tuple[str, str]) -> None:
         """Rewrite the DUT with a decision of the same meaning, measure it again and generate its table."""
@@ -539,8 +553,8 @@ class Real(U3cCase):
     def test_c11(self) -> None:
         self.check_c11()
 
-    def check_c11(self, bad: str = "lo & hi") -> None:
-        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 0)
+    def check_c11(self, bad: str = "lo & hi", out: str = "analyze") -> None:
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline", out=out), 0, out)
         self.assertEqual(self.verdicts(docs), EXPECTED)
         candidates = self.candidates(docs)
         self.assertEqual(list(candidates), ["seen11_branch", "seen11_line"])

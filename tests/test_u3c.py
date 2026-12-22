@@ -519,6 +519,19 @@ class Real(U3cCase):
         self.rewrite(("if (s == 2'd2) s <= 2'd0;", "if (s == 2'd0) s <= 2'd2;"), ("s + 2'd1;", "s - 1;"))
         self.check_c11(bad="s[1] & s[0]", out="downward")
 
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_shift_register(self) -> None:
+        # The state shifted left, 01 entering after 00: as a concatenation, and as a shift with a cleared state.
+        self.use_vectors()
+        self.rewrite(("logic hi = 1'b0;", "logic [1:0] s = 2'd0;"), ("  logic lo = 1'b0;", ""),
+                     ("hi <= !hi && lo;", ""), ("lo <= !hi && !lo;", "s <= {s[0], ~|s};"),
+                     seen10=("hi && !lo", "s[1] && !s[0]"), seen11=("hi && lo", "s[1] && s[0]"))
+        self.check_c11(bad="s[1] & s[0]")
+        # The native checker refuses shifts, so only the fork searches.
+        self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))
+        self.rewrite(("s <= {s[0], ~|s};", "if (s[1]) s <= '0; else s <= (s << 1) | 2'(s == 2'd0);"))
+        self.check_c11(bad="s[1] & s[0]", out="shift")
+
     def use_vectors(self) -> None:
         if not os.environ.get("NATIVE_VECTORS"):
             self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))

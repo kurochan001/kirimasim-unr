@@ -4,6 +4,7 @@
 #include <slang/syntax/SyntaxTree.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/ConversionExpression.h>
 #include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
@@ -118,19 +119,25 @@ class Producer {
         return symbol;
     }
 
-    // One bit of a named signal. Keep the index as written: the conditions are
-    // read inside the module, where the declaration gives it its bit.
-    string select(const ElementSelectExpression& expr) const {
-        const auto* signal = reference(expr.value());
-        const auto& type = expr.value().type->getCanonicalType();
-        const auto& index = expr.selector().unwrapImplicitConversions();
+    // A constant index of a named vector. Outside the declared range it reads X.
+    int32_t index(const Expression& vector, const Expression& selector) const {
+        reference(vector);
+        const auto& type = vector.type->getCanonicalType();
+        const auto& expr = selector.unwrapImplicitConversions();
         require(type.isPackedArray() && type.getArrayElementType()->isScalar() &&
-                    index.kind == ExpressionKind::IntegerLiteral,
-                "expected one bit at a constant index");
-        const auto value = index.as<IntegerLiteral>().getValue();
+                    expr.kind == ExpressionKind::IntegerLiteral,
+                "expected a vector with constant indices");
+        const auto value = expr.as<IntegerLiteral>().getValue();
         const auto bit = value.hasUnknown() ? std::nullopt : value.as<int32_t>();
         require(bit && *bit >= 0 && type.getFixedRange().containsPoint(*bit), "index outside the declared range");
-        return string(signal->name) + "[" + std::to_string(*bit) + "]";
+        return *bit;
+    }
+
+    // Keep the index as written: the conditions are read inside the module,
+    // where the declaration gives it its bit.
+    string select(const ElementSelectExpression& expr) const {
+        const auto bit = index(expr.value(), expr.selector());
+        return string(reference(expr.value())->name) + "[" + std::to_string(bit) + "]";
     }
 
     static string_view bitwise(BinaryOperator op) {
@@ -204,24 +211,87 @@ class Producer {
         throw std::runtime_error("unsupported expression in always_ff");
     }
 
-    // The right side of an assignment is not written to the table. It must only
-    // have no effect and no point of its own, as ?: has, so widths and signs
-    // do not matter in a sum.
+    // The operators that make no X from known values, unlike a division by zero.
+    static bool total(BinaryOperator op) {
+        using O = BinaryOperator;
+        switch (op) {
+            case O::Add:
+            case O::Subtract:
+            case O::Multiply:
+            case O::BinaryAnd:
+            case O::BinaryOr:
+            case O::BinaryXor:
+            case O::BinaryXnor:
+            case O::Equality:
+            case O::Inequality:
+            case O::GreaterThanEqual:
+            case O::GreaterThan:
+            case O::LessThanEqual:
+            case O::LessThan:
+            case O::LogicalAnd:
+            case O::LogicalOr:
+            case O::LogicalShiftLeft:
+            case O::LogicalShiftRight:
+            case O::ArithmeticShiftLeft:
+            case O::ArithmeticShiftRight:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // The right side of an assignment is not written to the table, so its
+    // widths and signs do not matter. It must have no effect, no point of its
+    // own, as ?: has, and no X that the two-state proof would not see.
     void value(const Expression& input) const {
         const auto& expr = input.unwrapImplicitConversions();
-        if (expr.kind == ExpressionKind::BinaryOp) {
-            const auto& b = expr.as<BinaryExpression>();
-            if (b.op == BinaryOperator::Add || b.op == BinaryOperator::Subtract) {
-                value(b.left());
-                value(b.right());
+        using K = ExpressionKind;
+        switch (expr.kind) {
+            case K::NamedValue:
+                expression(expr);
+                return;
+            case K::IntegerLiteral:
+                require(!expr.as<IntegerLiteral>().getValue().hasUnknown(), "expected a known constant");
+                return;
+            case K::UnbasedUnsizedIntegerLiteral:
+                require(!expr.as<UnbasedUnsizedIntegerLiteral>().getValue().hasUnknown(),
+                        "expected a known constant");
+                return;
+            case K::ElementSelect:
+                select(expr.as<ElementSelectExpression>());
+                return;
+            case K::RangeSelect: {
+                const auto& range = expr.as<RangeSelectExpression>();
+                require(range.getSelectionKind() == RangeSelectionKind::Simple, "expected a constant range");
+                index(range.value(), range.left());
+                index(range.value(), range.right());
                 return;
             }
+            case K::Conversion:
+                require(expr.type->isIntegral(), "expected an integral cast");
+                return value(expr.as<ConversionExpression>().operand());
+            case K::Concatenation:
+                for (const auto* operand : expr.as<ConcatenationExpression>().operands())
+                    value(*operand);
+                return;
+            case K::Replication: // The count is a constant.
+                return value(expr.as<ReplicationExpression>().concat());
+            case K::UnaryOp: {
+                const auto& u = expr.as<UnaryExpression>();
+                using O = UnaryOperator;
+                require(u.op != O::Preincrement && u.op != O::Predecrement && u.op != O::Postincrement &&
+                            u.op != O::Postdecrement, "expected an operator without an effect");
+                return value(u.operand());
+            }
+            case K::BinaryOp: {
+                const auto& b = expr.as<BinaryExpression>();
+                require(total(b.op), "unsupported operator in an assignment");
+                value(b.left());
+                return value(b.right());
+            }
+            default:
+                throw std::runtime_error("unsupported expression in an assignment");
         }
-        if (expr.kind == ExpressionKind::IntegerLiteral) {
-            require(!expr.as<IntegerLiteral>().getValue().hasUnknown(), "expected a known constant");
-            return;
-        }
-        expression(expr);
     }
 
     void cases(const CaseStatement& branch, const string& guard, SourceLocation loc) {

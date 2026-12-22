@@ -74,7 +74,7 @@ endmodule
 
 
 # The right side of an assignment, and its value for (c, x) before it is cut to four bits.
-SUMS = (
+VALUES = (
     ("c + 4'd1", lambda c, x: c + 1),
     ("c - 4'd1", lambda c, x: c - 1),
     ("c + 1", lambda c, x: c + 1),
@@ -82,6 +82,25 @@ SUMS = (
     ("c + x + 4'd3", lambda c, x: c + x + 3),
     ("c - (4'd3 - x)", lambda c, x: c - 3 + x),
     ("c + (x && c[0]) + 1", lambda c, x: c + (x and c % 2) + 1),
+    ("'0 - c - 4'd13", lambda c, x: -c - 13),
+    ("'1 - 4'd12 - c", lambda c, x: 3 - c),
+    ("-(c + 4'd13)", lambda c, x: -(c + 13)),
+    ("c * 4'd2 + 1", lambda c, x: c * 2 + 1),
+    ("{c[2:0], !c[3]}", lambda c, x: c * 2 + (c < 8)),
+    ("{2'd0, {2{!c[0]}}}", lambda c, x: 0 if c % 2 else 3),
+    ("c[1:0] + 4'd3", lambda c, x: c % 4 + 3),
+    ("c << 1 | 4'd1", lambda c, x: c << 1 | 1),
+    ("(c >> 1) + 4'd3", lambda c, x: (c >> 1) + 3),
+    ("(c >>> 1) + (c <<< 1) + 4'd3", lambda c, x: (c >> 1) + (c << 1) + 3),
+    ("c ^ 4'd3", lambda c, x: c ^ 3),
+    ("~c & 4'd3", lambda c, x: ~c & 3),
+    ("c ~^ 4'd12", lambda c, x: ~(c ^ 12)),
+    ("{~|c, !(|c)}", lambda c, x: 0 if c else 3),
+    ("{^c, &c} ^ 4'd3", lambda c, x: (c.bit_count() % 2 * 2 + (c == 15)) ^ 3),
+    ("{~&c, ~^c}", lambda c, x: (c != 15) * 2 + (c.bit_count() + 1) % 2),
+    ("{4'd3 > c, c < 4'd3}", lambda c, x: 3 if c < 3 else 0),
+    ("{4'd2 >= c, c <= 4'd2}", lambda c, x: 3 if c <= 2 else 0),
+    ("4'(c == 4'd0) * 3", lambda c, x: 3 * (c == 0)),
 )
 
 
@@ -271,6 +290,8 @@ class Producer(unittest.TestCase):
                                        ("logic [1:-1] q", "0"), ("logic [0:0] q", "0")):
                 write(declaration, f"if (q[{index}]) x <= en;")
                 self.invoke(dut)
+            write("logic [4:1] q", "x <= q[2:1];")
+            self.invoke(dut)
             for declaration, statement in (
                     *(("logic [1:0] q", body) for body in (
                         "if (q[2]) x <= en;", "if (q[-1]) x <= en;", "if (q[1'bx]) x <= en;", "if (q[2'sd3]) x <= en;",
@@ -279,6 +300,7 @@ class Producer(unittest.TestCase):
                         "if (q[0+:1]) x <= en;", "if (q[1-:1]) x <= en;", "if (q[0] == 2'd1) x <= en;",
                         "if (~q[0] == 2'd1) x <= en;", "case (q[0]) 2'd1: x <= en; endcase", "if (en[0]) x <= en;",
                         "x <= q[2];", "q[0] <= en;", "if (en) q[1] <= en;")),
+                    ("logic [4:1] q", "x <= q[2:0];"), ("logic [4:1] q", "x <= q[5:1];"),
                     ("logic [4:3] q", "if (q[0]) x <= en;"), ("logic [1:-1] q", "if (q[-1]) x <= en;"),
                     ("logic [1:0][1:0] q", "if (q[1]) x <= en;"), ("logic [1:0][1:0] q", "if (q[1][0]) x <= en;"),
                     ("logic [1:0][0:0] q", "if (q[1]) x <= en;")):
@@ -286,24 +308,24 @@ class Producer(unittest.TestCase):
                     write(declaration, statement)
                     self.invoke(dut, ok=False)
 
-    def test_sums(self):
+    def test_right_side(self):
         with tempfile.TemporaryDirectory() as tmp:
             dut = Path(tmp) / "m.sv"
             dut.write_text(counter("c"), encoding="utf-8")
             plain = self.invoke(dut)
             self.assertEqual(len(plain), 8)
-            for value, _ in SUMS:
+            for value, _ in VALUES:
                 with self.subTest(value=value):
                     dut.write_text(counter(value), encoding="utf-8")
                     # The right side of an assignment is not part of the table.
                     self.assertEqual(self.invoke(dut), plain)
 
     @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
-    def test_sum_counts(self):
+    def test_right_side_counts(self):
         rng = random.Random(20261224)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for text, value in SUMS:
+            for text, value in VALUES:
                 (root / "m.sv").write_text(counter(text), encoding="utf-8")
                 rows = self.invoke(root / "m.sv")
                 for drive in ([1] * 40, [rng.randrange(2) for _ in range(64)]):
@@ -318,20 +340,33 @@ class Producer(unittest.TestCase):
                         self.assertEqual(taken, {(4, "true"): threes, (4, "false"): len(drive) - threes,
                                                  (5, "true"): sum(drive), (5, "false"): drive.count(0)})
 
-    def test_unsupported_sums(self):
+    def test_unsupported_right_side(self):
         with tempfile.TemporaryDirectory() as tmp:
             dut = Path(tmp) / "m.sv"
-            # A sum does not belong in a condition, and nothing with an effect, a point of its own or X in a sum.
-            for text in (*(counter("c", condition) for condition in (
-                             "c + 4'd1", "c + 4'd1 == 4'd3", "4'd3 != c - 4'd1", "!(c - 4'd1)", "en && c + 4'd1",
-                             "en + x", "(en - x) == 1'b1", "~(en + x)")),
-                         *(counter(value) for value in (
-                             "x ? c + 4'd1 : c", "c + (x ? 4'd1 : 4'd2)", "c + $random", "$random - c",
-                             "c + 4'bx", "c - 4'b1z00", "c + clk", "clk - c", "c + c[4]", "c + c[x]",
-                             "c + (x = en)", "c + c++", "c * 4'd2", "c + c * 4'd2", "c + (en & 2'd1)")),
-                         *(counter("c").replace("if (en) c <= c;", update) for update in (
-                             "case (c + 4'd1) 4'd3: c <= c; endcase", "case (c) 4'd1 + 4'd2: c <= c; endcase",
-                             "c += 4'd1;", "c++;", "c = c + 4'd1;"))):
+            for text in (
+                    # What only the right side may use does not belong in a condition.
+                    *(counter("c", condition) for condition in (
+                        "c + 4'd1", "c + 4'd1 == 4'd3", "4'd3 != c - 4'd1", "!(c - 4'd1)", "en && c + 4'd1",
+                        "en + x", "(en - x) == 1'b1", "~(en + x)", "c == '0", "c < 4'd3", "en * x", "en ~^ x", "&c",
+                        "(c ^ 4'd1) == 4'd2", "c << 1 == 4'd2", "c[1:0] == 2'd3", "{en, x} == 2'd1", "{1{en}}",
+                        "1'(en)")),
+                    *(counter(value) for value in (
+                        # A point of its own, wherever it stands.
+                        "x ? c + 4'd1 : c", "c + (x ? 4'd1 : 4'd2)", "{c[2:0], x ? en : x}", "{2{x ? 2'd1 : 2'd2}}",
+                        "c << (x ? 1 : 2)", "~(x ? c : 4'd1)", "4'(x ? en : x)",
+                        # An effect, or a value that no condition shows.
+                        "c + $random", "$random - c", "{c[2:0], 1'($random)}", "c + (x = en)", "c + c++", "-(c++)",
+                        "c + clk", "clk - c", "{c[2:0], clk}", "~clk",
+                        # X, written or made from known values: the proof has two states.
+                        "c + 4'bx", "c - 4'b1z00", "'x", "'z", "{c[2:0], 1'bx}", "c / 4'd2", "c % 4'd2", "c ** 2",
+                        "c + c[4]", "c + c[x]", "c[4:1]", "c[x+:2]", "c === 4'd1", "c !== 4'd1", "c ==? 4'd1",
+                        # Not needed so far.
+                        "c[0+:2]", "$signed(c)", "{<<{c}}", "en inside {1'b1}", "c + real'(c)",
+                        "4'(real'(c))")),
+                    *(counter("c").replace("if (en) c <= c;", update) for update in (
+                        "case (c + 4'd1) 4'd3: c <= c; endcase", "case (c) 4'd1 + 4'd2: c <= c; endcase",
+                        "case (c) '0: c <= c; endcase", "c += 4'd1;", "c++;", "c = c + 4'd1;", "{c, x} <= {x, c};",
+                        "c[1:0] <= c[3:2];"))):
                 with self.subTest(text=text):
                     dut.write_text(text, encoding="utf-8")
                     self.invoke(dut, ok=False)
@@ -398,7 +433,7 @@ endmodule
                          "if (~1'bx) x <= en;", "if (~1'sb1) x <= en;", "if (~0) x <= en;",
                          "if (en & clk) x <= en;", "if (~clk) x <= en;",
                          "if (en & 2'd1) x <= en;", "if (2'd1 | en) x <= en;", "if (en ^ 2'd1) x <= en;",
-                         "if (~2'd1) x <= en;", "x <= en & 2'd1;", "x <= ~2'd1;", "x <= ~en | 2'd1;",
+                         "if (~2'd1) x <= en;", "if (~en | 2'd1) x <= en;",
                          # The context widens these: ~en == 2'd1 compares 2'b11 or 2'b10, not one bit.
                          "if ((en & x) == 2'd1) x <= en;", "if (2'd1 != (en & x & en)) x <= en;",
                          "if ((en | x) == 2'd1) x <= en;", "if ((en ^ x) != 2'd1) x <= en;",

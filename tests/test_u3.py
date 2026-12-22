@@ -348,7 +348,11 @@ class RealKirimasim(CodeCase):
     def test_outputs_match_the_fixtures(self) -> None:
         for mode in ("idle", "drive"):
             fixture = json.loads((FIXTURES / f"{mode}-code.json").read_text(encoding="utf-8"))
-            self.assertEqual(self.tree.read(f"runs/example/{mode}-code.json"), fixture, mode)
+            coverage = self.tree.read(f"runs/example/{mode}-code.json")
+            if "sources" in coverage:
+                # The fixtures predate the source names of 0.7.1 (P12 K1).
+                fixture["sources"] = ["docs/example/fsm.sv", "docs/example/tb.sv"]
+            self.assertEqual(coverage, fixture, mode)
             result = self.tree.read(f"runs/example/{mode}-code-result.json")
             fixture = json.loads((FIXTURES / f"{mode}-code-result.json").read_text(encoding="utf-8"))
             if "coverage_sha256" in result["files"]:

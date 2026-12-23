@@ -235,7 +235,7 @@ class Assumptions(ProofCase):
         self.assertEqual(without["disabled_assumptions"], ["as_en_low"])
         self.assertEqual(docs["report"]["analysis"]["proof"]["required"], {"cp_10": "UNREACHABLE"})
         tcl = (self.out() / without["evidence"] / "prove.tcl").read_text(encoding="utf-8")
-        self.assertIn("assume -disable fsm.as_en_low\n", tcl)
+        self.assertIn("assume -disable {fsm.as_en_low}\n", tcl)
 
     def test_conditional_proof(self) -> None:
         docs = self.assert_proved(self.analyze("--rerun-baseline"), 4)
@@ -265,7 +265,7 @@ class Assumptions(ProofCase):
                          {"as_en_low": "covered", "as_any": "unreachable"})
         self.assertEqual(each["runs"]["as_any"]["disabled_assumptions"], ["as_any"])
         tcl = (self.out() / each["runs"]["as_any"]["evidence"] / "prove.tcl").read_text(encoding="utf-8")
-        self.assertIn("assume -disable fsm.as_any\n", tcl)
+        self.assertIn("assume -disable {fsm.as_any}\n", tcl)
         self.assertNotIn("as_en_low", tcl.replace("UNR", ""))
         self.assertEqual(set(docs["report"]["analysis"]["proof"]["without_each"]), {"as_en_low", "as_any"})
 

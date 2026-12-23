@@ -52,13 +52,13 @@
 | `NO_FORMAL_TARGET` | コードの点に対応表がないか、対応表にその点がありません | `unr-targets` で対応表を作る。式・FSM の点と `always_comb` の中の点は対象外 |
 | `SOURCE_NOT_SELF_CONTAINED` | DUT が `` `include `` で別のファイルを読みます | 1つのファイルにまとめる |
 | `SOURCE_NOT_IN_DUT` | 点が `formal.source` とは別のファイルにあります | DUT のファイルにある点を選ぶ |
-| `CLOCK_NOT_SUPPORTED` | `posedge clk` 以外のイベントで動く部分があります。非同期リセットも含みます | 対応外。同期リセットの設計なら、クロックを名前で書いているか確かめる |
+| `CLOCK_NOT_SUPPORTED` | `posedge clk` 以外のイベントで動く部分があります。非同期リセットも含みます。generate の中の cover では、ブロックの中に `clk` という名前の宣言があるか、ないと確かめられないときも出ます | 対応外。同期リセットの設計なら、クロックを名前で書いているか確かめる |
 | `COVER_NOT_SINGLE_SAMPLE` | cover の条件が、1つのサンプルでは決まらないか、確かめられません | `##`、`\|->`、`$past`、関数、名前付きの sequence を使わない形に書き直す |
 | `PORT_NOT_SUPPORTED` | 再生で駆動できない入力があります（`inout`、interface など） | 対応外。ビットのベクターの入力にした写しで調べる |
 | `HIERARCHY_DIFFERS` | テストベンチの中と DUT 単独で、下の階層が違います。入力だけの `bind` は、観測とみなして許します | DUT の外から階層を変えない構成で流す |
 | `PARAMETERS_OVERRIDDEN` | テストベンチが、パラメーターを DUT の既定値と違う値にしています | 調べたい値を既定値にした DUT で流す |
 | `CONDITIONAL_NOT_SUPPORTED` | 分岐の点が `if` 文でも `case` 文でもありません（`?:` など） | `if` に書き直すか、未達のまま残す |
-| `SCOPE_NOT_SUPPORTED` | 文が、トップのモジュール直下の手続きブロックにありません（generate の中など） | 対応外 |
+| `SCOPE_NOT_SUPPORTED` | 行・分岐の文が、トップのモジュール直下の手続きブロックにありません（generate の中など）。cover なら、トップの generate ブロックの中にあると確かめられません（下の階層のインスタンスの中など） | 対応外。下の階層の cover は、そのモジュールを `formal.top` にして調べる |
 | `TOGGLE_NOT_EDGE_SAMPLED` | トグルの信号が、クロックで更新するレジスタだと確かめられません | 入力、`assign` のネット、組み合わせの信号は対応外 |
 
 ## 対応表の検査
@@ -83,7 +83,7 @@
 | `BACKEND_REJECTED_INPUT` | `UNSUPPORTED` | 4 | 検証器が DUT を受け付けません | `evidence/` の `stderr.txt` で構文を調べる。もう一方の検証器も試す |
 | `LEGAL_PATHS_END` | `INCONSISTENT` | 2 | 仮定を満たす経路が、途中で途切れます | 仮定どうしの矛盾を直す |
 | `WITNESS_AGAINST_BOUNDED_MISS` | `DISAGREEMENT` | 3 | 一方の到達例は再生できましたが、もう一方は同じ深さで「届かない」と答えました | 証拠を残し、検証器の不具合として調べる |
-| `BACKEND_FAILED` | `ERROR` | 3 | 検証器が異常終了しました | `stderr.txt` を見る |
+| `BACKEND_FAILED` | `ERROR` | 3 | 検証器が異常終了しました | `stderr.txt` を見る。フォークの `unexpected hierarchy` は、generate ブロックか下の階層にプロパティがあるときに出ます。[`backends` を `["native"]` にする](user-guide.ja.md#cover-property-を調べる) |
 | `REPORT_MISSING`、`REPORT_INVALID` | `ERROR` | 3 | 検証器の報告がないか、形が違います | 検証器の版を確かめる |
 | `ASSUMPTIONS_MISMATCH` | `ERROR` | 3 | 検証器が使った仮定と、計画の `assumptions` が違います | DUT の仮定をすべて計画に書く |
 | `PROPERTY_INVENTORY_MISMATCH` | `ERROR` | 3 | 検証器の cover の一覧が、カバレッジと違います | DUT とカバレッジの組み合わせを確かめる |

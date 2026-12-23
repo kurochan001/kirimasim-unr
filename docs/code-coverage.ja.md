@@ -129,7 +129,7 @@ analyze を終えました（終了値 0）
 | `always_comb` の中の行と分岐 | 作れません。値が変わるたびに数えるので、クロックごとの回数になりません | できません。`NO_FORMAL_TARGET` |
 | イベント待ち（`@`）の行 | 作れません。時刻0にも数えます | できません |
 | `?:` の分岐 | 作れません。条件が X なら両側を数えることがあります | できません |
-| 下の階層のモジュール、generate の中 | 作れません | できません |
+| 下の階層のモジュール、generate の中の行・分岐・トグル | 作れません | できません。generate の中の `cover property` は[対応表なしで調べられます](user-guide.ja.md#cover-property-を調べる) |
 | 式（`expression`）、FSM（`fsm`） | 作れません | 分類だけです |
 
 `unr-targets` が受け付ける式と文の一覧は[生成器の README](../tools/targets/README.md#範囲と検査)にあります。受け付けない構文が1つでもあると、終了値2でファイル全体を断ります。`assume`、`assert`、`cover property` も受け付けません（[手引きの回避策](user-guide.ja.md#リセットで初期化する設計)）。

@@ -60,6 +60,7 @@ class Inspection:
     files: dict[str, bytes] = field(default_factory=dict)  # Evidence, by file name.
     unsupported: tuple[str, str] | None = None  # (reason, message) for every point to search.
     parameters_confirmed: bool = False
+    bound: tuple[str, ...] = ()  # Instances that a testbench bind adds to the DUT, by path.
 
     @property
     def checked(self) -> bool:
@@ -166,7 +167,8 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
         "message": "シミュレーションのインスタンスとその下の階層の定義、クロック、入力の名前と幅、パラメーターの値を"
                    "計画と DUT 単独の展開に照らしました",
     }
-    return Inspection(record, files, unsupported, parameters_confirmed=not differences and not structure)
+    return Inspection(record, files, unsupported, parameters_confirmed=not differences and not structure,
+                      bound=tuple(bound))
 
 
 def _tree(document: dict[str, Any], root: str, source: str) -> dict[str, dict[str, Any]]:

@@ -48,6 +48,7 @@ SCENARIO = {
     "history": {},           # informal_past_N -> "assertion" or "assumption", the property that reads it.
     "no_certs": False,       # Write no certs/ directory at all.
     "cert_bad": {},          # label -> "hi", "lo" or "hi&lo" (the default): the invariant's bad output.
+    "covers": [],            # Further covers by path (counts[2].cp), which COVER does not see in dut.sv.
     "sleep": 0,
 }
 COVER = re.compile(r"(?:^\s*|; |\bend )([A-Za-z_][A-Za-z0-9_]*)\s*:\s*cover\s+property\b", re.M)
@@ -83,9 +84,9 @@ def main() -> int:
     work, certs, probe = Path(options["--workdir"]), Path(options["--certificate"]), options["--report-json"]
     tcl = Path("prove.tcl").read_text(encoding="utf-8")
     top = re.search(r"^elaborate -top (\S+)", tcl, re.M).group(1)
-    disabled = re.findall(r"^assume -disable (\S+)$", tcl, re.M)
+    disabled = re.findall(r"^assume -disable \{(\S+)\}$", tcl, re.M)
     dut = Path("dut.sv").read_text(encoding="utf-8")
-    covers, assumes = COVER.findall(dut), ASSUME.findall(dut)
+    covers, assumes = COVER.findall(dut) + s["covers"], ASSUME.findall(dut)
     if s["dut_suffix"]:
         with open("dut.sv", "a", encoding="utf-8") as handle:
             handle.write(s["dut_suffix"])

@@ -290,6 +290,17 @@ REGRESS=/path/to/kirimasim-regress ./check.sh
 
 `test_inspect.py` は、偽の kirimasim の `inspect` で、受け入れ試験 I01〜I06（`analyze` が `kirimasim inspect` で計画をインスタンスと DUT 単独の展開に照らすこと）を確かめます。偽の kirimasim はソースの ANSI のポート宣言から照会の出力を作り、`FAKE_KIRIMASIM` の `inspect_exit`、`inspect_definition`、`inspect_file`、`inspect_ports`、`inspect_parameters` で1か所ずつ変えられます。`inspect_children` は、`--depth=all` の照会に下位のインスタンス（`defparam` の届いた `u`、`bind` の `c` など）を加えます。照会は `FAKE_KIRIMASIM_LOG` に `-inspect` を付けたファイルに記録します。B13 と P13 の一部は、`inspect_exit` で照会を止めて、照会できない本体での振る舞いを確かめます。
 
+## generate ブロックの中のプロパティの試験
+
+`test_generate.py` は、受け入れ試験 B17（`counts[2].cp` のような階層のある名前）を確かめます。
+
+| 試験 | 確かめること |
+|---|---|
+| `Names` | 計画と報告で受け付ける名前と、受け付けない名前（`counts[2]`、`counts[02].cp`、`a..b` など） |
+| `Block`（4件） | DUT の文字列で、cover がトップの generate ブロックの中にあり、クロックがトップの入力ポートだと言えるかの検査。ブロックの中のクロックと同じ名前の宣言、マクロ、`import`、下の階層のモジュールは断る |
+| `Reports`（7件） | 偽のツールで、例題に generate と下の階層の cover を足す。例題の2点の答えは変わらない。検証器とシェルの一覧の欠け・余りは `PROPERTY_INVENTORY_MISMATCH`。テストベンチの `bind` の cover は一覧から除き、必須の cover にもできない。既達の cover の到達不能は、階層があっても所見になる。下の階層の対象は `SCOPE_NOT_SUPPORTED` |
+| `Real`（3件） | `KIRIMASIM`、`FORK`、`NATIVE`、`PROOF_TOOLS` を指定したときだけ。[fixtures/generate](fixtures/generate) の4つの cover を独自版で探し、上流シェルで証明する。繰り返しの3回目は `REACHABLE`、4回目は `UNREACHABLE` で候補になる。繰り返しの中の仮定を1つずつ外す証明と、計画に書き漏らした仮定も確かめる |
+
 ## U3 の入口の試験
 
 `test_u3.py` は、例題を `--code-coverage=line,branch` で実行した[固定入力](fixtures/README.md)と [plan-code.json](../docs/example/plan-code.json) で、`scan` がコードカバレッジの行と分岐を読んで分類することを確かめます（受け入れ試験 E01〜E05）。トグルの読み取り試験（U4 の入口）は E06 です。

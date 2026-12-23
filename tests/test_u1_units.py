@@ -11,6 +11,7 @@ from support import EXAMPLE
 from kirimasim_unr import replay, screen, vcd
 from kirimasim_unr.analyze import combine
 
+TOP = "fsm"
 FSM = (EXAMPLE / "fsm.sv").read_text(encoding="utf-8")
 
 
@@ -46,8 +47,8 @@ class Vcd(unittest.TestCase):
 
 class Screen(unittest.TestCase):
     def test_example_covers(self) -> None:
-        self.assertTrue(screen.check_cover(FSM, 12, 3, "cp_10", "clk").single_sample)
-        self.assertTrue(screen.check_cover(FSM, 13, 3, "cp_11", "clk").single_sample)
+        self.assertTrue(screen.check_cover(FSM, 12, 3, "cp_10", "clk", TOP).single_sample)
+        self.assertTrue(screen.check_cover(FSM, 13, 3, "cp_11", "clk", TOP).single_sample)
 
     def test_refused_covers(self) -> None:
         cases = {
@@ -66,7 +67,7 @@ class Screen(unittest.TestCase):
         }
         for text, reason in cases.items():
             with self.subTest(text=text):
-                check = screen.check_cover(text, 1, 1, "cp", "clk")
+                check = screen.check_cover(text, 1, 1, "cp", "clk", TOP)
                 self.assertFalse(check.single_sample)
                 self.assertEqual(check.reason, reason)
 
@@ -84,7 +85,7 @@ class Screen(unittest.TestCase):
         }
         for name, (condition, definitions, needle) in cases.items():
             with self.subTest(name):
-                check = screen.check_cover(cover.format(condition) + definitions, 1, 1, "cp", "clk")
+                check = screen.check_cover(cover.format(condition) + definitions, 1, 1, "cp", "clk", TOP)
                 self.assertFalse(check.single_sample)
                 self.assertEqual(check.reason, "COVER_NOT_SINGLE_SAMPLE")
                 self.assertIn(needle, check.message)
@@ -92,24 +93,24 @@ class Screen(unittest.TestCase):
                                        ("full(n)", "let full(x) = x == 4'd8;\n`define UNUSED a ##1 b\n"),
                                        ("a[+1]", "")):
             with self.subTest(condition):
-                check = screen.check_cover(cover.format(condition) + definitions, 1, 1, "cp", "clk")
+                check = screen.check_cover(cover.format(condition) + definitions, 1, 1, "cp", "clk", TOP)
                 self.assertTrue(check.single_sample, check.message)
 
     def test_column_in_bytes(self) -> None:
         # kirimasim counts columns in UTF-8 bytes (its issue #279): 日本語 takes nine of them.
         text = "/* 日本語 */ cp: cover property (@(posedge clk) a);"
-        self.assertTrue(screen.check_cover(text, 1, 17, "cp", "clk").single_sample)
+        self.assertTrue(screen.check_cover(text, 1, 17, "cp", "clk", TOP).single_sample)
         for column in (5, 11, 100):  # Inside a character, the column in characters, past the line.
-            self.assertFalse(screen.check_cover(text, 1, column, "cp", "clk").single_sample, column)
+            self.assertFalse(screen.check_cover(text, 1, column, "cp", "clk", TOP).single_sample, column)
 
     def test_comments_do_not_count(self) -> None:
         text = "cp: cover property (@(posedge clk) /* ##1 */ a // |->\n);"
-        self.assertTrue(screen.check_cover(text, 1, 1, "cp", "clk").single_sample)
+        self.assertTrue(screen.check_cover(text, 1, 1, "cp", "clk", TOP).single_sample)
 
     def test_wrong_position(self) -> None:
-        self.assertFalse(screen.check_cover(FSM, 12, 4, "cp_10", "clk").single_sample)
-        self.assertFalse(screen.check_cover(FSM, 99, 1, "cp_10", "clk").single_sample)
-        self.assertFalse(screen.check_cover(FSM, 13, 3, "cp_10", "clk").single_sample)
+        self.assertFalse(screen.check_cover(FSM, 12, 4, "cp_10", "clk", TOP).single_sample)
+        self.assertFalse(screen.check_cover(FSM, 99, 1, "cp_10", "clk", TOP).single_sample)
+        self.assertFalse(screen.check_cover(FSM, 13, 3, "cp_10", "clk", TOP).single_sample)
 
     def test_clocks(self) -> None:
         self.assertIsNone(screen.check_clocks(FSM, "clk"))

@@ -177,15 +177,24 @@ def _outcome(verdict: str, reason: str, exit_code: int, message: str | None = No
     return out
 
 
-def _covers_in_instance(prep: Prepared, hit: bool = False) -> set[str]:
-    """Labels of every cover directly in the DUT instance, selected or not; with ``hit`` only those with successes."""
+def _covers(prep: Prepared, hit: bool = False) -> set[str]:
+    """Labels of every cover of the DUT, selected or not; with ``hit`` only those with successes.
+
+    A cover in a generate block or a lower instance goes by its path in the DUT
+    (``counts[2].cp``), as the checkers and the shell name it. A cover in an
+    instance that the testbench binds into the DUT is not one of the DUT's.
+    """
     prefix = prep.plan.instance + "."
-    labels = set()
-    for d in prep.coverage.directives:
-        if d.name.startswith(prefix) and "." not in d.name[len(prefix):]:
-            if not hit or d.counts.get("successes", 0) > 0:
-                labels.add(d.name[len(prefix):])
-    return labels
+    outside = tuple(f"{prefix}{path}." for path in prep.bound)
+    return {d.name[len(prefix):] for d in prep.coverage.directives
+            if d.name.startswith(prefix) and not d.name.startswith(outside)
+            and (not hit or d.counts.get("successes", 0) > 0)}
+
+
+def _check_required(plan: Plan, covers: set[str]) -> None:
+    unknown = [label for label in plan.required if label not in covers]
+    if plan.proof is not None and unknown:
+        raise InputError(plan.display, "formal.required", f"{', '.join(unknown)} は DUT の cover ではありません")
 
 
 def _write_json(path: Path, document: Any) -> None:
@@ -246,7 +255,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             outcomes[target.id] = _outcome("UNSUPPORTED", "CLOCK_NOT_SUPPORTED", EXIT_UNDECIDED, clocks)
             continue
         _, line, column = point.directive.source
-        check = screen.check_cover(dut_text, line, column, target.label, plan.clock)
+        check = screen.check_cover(dut_text, line, column, target.label, plan.clock, plan.formal_top)
         if not check.single_sample:
             outcomes[target.id] = _outcome("UNSUPPORTED", check.reason, EXIT_UNDECIDED, check.message)
             continue
@@ -256,12 +265,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         generated = _generated(prep, dut_text, code_points, outcomes)
         targets += [p for p in code_points if p.target.id in generated.goals]
 
-    covers = _covers_in_instance(prep)
-    if plan.proof is not None:
-        unknown = [label for label in plan.required if label not in covers]
-        if unknown:
-            raise InputError(plan.display, "formal.required",
-                             f"{', '.join(unknown)} は DUT のインスタンス直下の cover ではありません")
+    _check_required(plan, _covers(prep))
     simulator = None
     searches: list[Search] = []
     tools: dict[str, Any] = {"kirimasim-unr": __version__, "simulator": prep.run.tool}
@@ -291,6 +295,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         # kirimasim inspect (P8 M1): the plan against the simulated instance and the DUT alone.
         assert simulator is not None
         inspection = design.inspect(simulator, plan, prep.run)
+        prep = replace(prep, bound=inspection.bound)
+        _check_required(plan, _covers(prep))
         if inspection.unsupported is not None:
             reason, message = inspection.unsupported
             for point in targets:
@@ -365,7 +371,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         assert shell is not None and check_tools is not None
         # A generated target's proof belongs to its table: a new table (or generator) never reuses the location.
         proof_tools = {**tools["proof"], **({"code_targets": tools["code_targets"]} if generated else {})}
-        main = _prove(prep, out, shell, check_tools, proof_tools, targets, covers, outcomes, analysis, generated)
+        main = _prove(prep, out, shell, check_tools, proof_tools, targets, outcomes, analysis, generated)
         required_ids = {p.target.id for p in prep.points if p.target.label in plan.required}
         confirmed = inspection is not None and inspection.parameters_confirmed
         labels = {p.target.id: _label(p, generated) for p in prep.points
@@ -441,7 +447,7 @@ def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTool
 
 
 def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certificates.CheckTools,
-           tool_hashes: dict[str, Any], targets: list[PointResult], covers: set[str],
+           tool_hashes: dict[str, Any], targets: list[PointResult],
            outcomes: dict[str, dict[str, Any]], analysis: dict[str, Any],
            generated: Generated | None = None) -> proof.ProofRun:
     """Run the proof (and the runs without the environment assumptions) and fold it into ``outcomes``.
@@ -457,7 +463,7 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
     assert plan.proof is not None
     labels = [_label(p, generated) for p in targets]
     ports = (plan.clock, *(i.name for i in plan.inputs))
-    hits = _covers_in_instance(prep, hit=True)
+    covers, hits = _covers(prep), _covers(prep, hit=True)
     model, monitors = prep.dut.data, set()
     if generated is not None and generated.path is not None:
         model, monitors = generated.source, generated.labels()
@@ -591,7 +597,7 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         problem = Problem("ERROR", "INPUT_CHANGED", EXIT_FAILURE,
                           "検証器が読んだ DUT が、UNR が読んだ DUT と違います。実行中に書き換えられました")
     if problem is None or problem.verdict == "INCONSISTENT":
-        inventory = backends.check_inventory(run, plan.assumptions, _covers_in_instance(prep) | monitors,
+        inventory = backends.check_inventory(run, plan.assumptions, _covers(prep) | monitors,
                                              [_label(p, generated) for p in targets])
         problem = inventory or problem
         if inventory is None and backend.witness == "trace" and run.report and "signals" in run.report:

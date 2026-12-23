@@ -51,6 +51,8 @@ class Prepared:
     coverage: Coverage
     points: list[PointResult]
     unselected: dict
+    # Instances that a testbench bind adds inside the DUT, by path (kirimasim inspect, analyze only).
+    bound: tuple[str, ...] = ()
 
     @property
     def inputs(self) -> list[InputFile]:

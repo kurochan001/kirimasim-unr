@@ -213,6 +213,12 @@ U0 はその変更に気付けません。kirimasim の結果ファイルには�
 
 U1 が扱えるのは、`label: cover property (@(posedge clk) 条件);` の形で、条件が1サンプルで決まる cover だけです。`##`、`|->`、`$past` などを使う cover は、到達時点を確かめられないので `COVER_NOT_SINGLE_SAMPLE` です。条件が使うマクロと `let` も定義までたどります。DUT のファイルに定義のないマクロを使う cover も、確かめられないので同じ理由になります。DUT に計画のクロック以外の `posedge` や `negedge`（非同期リセットを含みます）があれば `CLOCK_NOT_SUPPORTED` で、検証器を起動しません。クロックは `posedge clk` のように名前で書いてください。`` posedge `CLK `` や `posedge clk[0]` は、計画のクロックと同じか確かめられないので断ります。
 
+generate ブロックの中の cover も調べられます。計画の `label` には `counts[2].cp` のように、ブロックの名前を付けて書きます（[書き方](user-guide.ja.md#cover-property-を調べる)）。
+
+### BACKEND_FAILED（終了値3）で、stderr.txt に unexpected hierarchy とあります
+
+いまのフォーク（`informal`）は、generate ブロックや下の階層にプロパティがある DUT を断ります。同じ DUT のほかの cover の答えも出ません。`backends` を `["native"]` にすれば調べられます。フォーク側の対応は [kirimasim-formal#8](https://github.com/kurochan001/kirimasim-formal/issues/8) で扱っています。
+
 `` `include `` で別のファイルを読む DUT は `SOURCE_NOT_SELF_CONTAINED` です。`formal.source` には、その1ファイルだけで展開できる DUT を指定します。
 
 ### UNREACHABLE になった点はどうすればよいですか？

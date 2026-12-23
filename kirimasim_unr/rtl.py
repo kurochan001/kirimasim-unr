@@ -80,6 +80,11 @@ def blank(text: str) -> str:
     return "".join(out)
 
 
+def tokens(text: str) -> list[tuple[str, int]]:
+    """The tokens of a text without comments, with their offsets."""
+    return [(m.group(0), m.start()) for m in TOKEN.finditer(text)]
+
+
 def offset(text: str, line: int, column: int) -> int:
     """The offset of a 1-based line and column (len(text) when out of range).
 
@@ -120,7 +125,7 @@ class Module:
         self.source = text
         self.top = top
         self.text = blank(text)
-        self.tokens = [(m.group(0), m.start()) for m in TOKEN.finditer(self.text)]
+        self.tokens = tokens(self.text)
         words = [t for t, _ in self.tokens]
         start = next((i for i in range(len(words) - 1)
                       if words[i] in ("module", "macromodule") and words[i + 1] == top), None)

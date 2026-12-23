@@ -125,20 +125,22 @@ class ProofRun:
 
 
 def script(top: str, clock: str, disabled: tuple[str, ...], timeout_s: int) -> str:
+    # The name of a property in a generate loop has brackets (dut.counts[2].cp). Tcl would run them as a command,
+    # so a name goes in braces, and join takes away those that a Tcl list puts around it.
     lines = [
         "analyze -sv12 dut.sv",
         f"elaborate -top {top} -disable_auto_bbox",
         f"clock {clock}",
         "reset -none",
-        *(f"assume -disable {top}.{label}" for label in disabled),
+        *(f"assume -disable {{{top}.{label}}}" for label in disabled),
         f"set_engines {' '.join(ENGINES)}",
         "set_prove_cache off",
-        f'puts "{MARK}PROPERTIES [get_property_list]"',
-        f'puts "{MARK}ASSUMPTIONS [get_property_list -include {{type assume}}]"',
-        f'puts "{MARK}ENABLED [get_property_list -include {{type assume disabled 0}}]"',
+        f'puts "{MARK}PROPERTIES [join [get_property_list]]"',
+        f'puts "{MARK}ASSUMPTIONS [join [get_property_list -include {{type assume}}]]"',
+        f'puts "{MARK}ENABLED [join [get_property_list -include {{type assume disabled 0}}]]"',
         # -all also produces certificates for unrelated assertions, which
         # cannot be matched to a cover. Keep the full cover inventory.
-        "prove -property [get_property_list -include {type cover}] "
+        "prove -property [join [get_property_list -include {type cover}]] "
         f"-time_limit {timeout_s}s -total_time_limit {timeout_s}s",
     ]
     return "\n".join(lines) + "\n"

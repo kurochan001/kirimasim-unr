@@ -26,15 +26,11 @@ from typing import Any
 from . import procs
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED
 from .jsonutil import JsonError, load_json_strict
-from .plan import NativeBudget
+from .plan import INDEX, PROPERTY, NativeBudget
 
 REPORT_SCHEMA = "kirimasim-formal/1"
 LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_INDEX = r"\[(?:0|-?[1-9][0-9]{0,9})\]"
-MEMORY_WORD = re.compile(LABEL.pattern + _INDEX)
-# An assertion in a named generate block can be an ancillary finding.
-# Covers and plan labels still have to name top-level properties.
-_NATIVE_ASSERT = re.compile(rf"(?:{LABEL.pattern}(?:{_INDEX})?\.)*{LABEL.pattern}")
+MEMORY_WORD = re.compile(LABEL.pattern + INDEX)
 STATUS_EXIT = {"BOUNDED_SAFE": 0, "COVERED": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4}
 
 
@@ -412,7 +408,7 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
                 return "sample0_check の VCD を確認できません"
     assumptions = report["assumptions"]
     if not isinstance(assumptions, list) or any(
-            type(a) is not str or not LABEL.fullmatch(a) for a in assumptions):
+            type(a) is not str or not PROPERTY.fullmatch(a) for a in assumptions):
         return "assumptions がラベルの配列ではありません"
     if len(set(assumptions)) != len(assumptions):
         return "assumptions に重複があります"
@@ -444,9 +440,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
         kind, pid, pstatus = prop.get("kind"), prop.get("id"), prop.get("status")
         if not isinstance(kind, str) or kind not in allowed:
             return f"{where}.kind {kind!r} は知らない値です"
-        pattern = _NATIVE_ASSERT if backend.name == "native" and kind == "assert" else LABEL
-        if type(pid) is not str or not pattern.fullmatch(pid):
-            return f"{where}.id {pid!r} が単純なラベルではありません"
+        if type(pid) is not str or not PROPERTY.fullmatch(pid):
+            return f"{where}.id {pid!r} がラベルでも、generate ブロックの名前を前に付けたラベルでもありません"
         if any(pid == other for _, other in run.properties) or pid in assumptions:
             return f"ラベル {pid} が重複しています"
         if pstatus not in allowed[kind]:
@@ -493,8 +488,8 @@ def check_inventory(run: BackendRun, assumptions: tuple[str, ...], covers: set[s
                     labels: list[str]) -> Problem | None:
     """Compare the report with the plan and the simulation's list of covers.
 
-    ``covers`` are the labels of every cover directly in the DUT instance in
-    the coverage file, selected or not; ``labels`` are the planned targets.
+    ``covers`` are the labels of every cover of the DUT in the coverage file,
+    by path and selected or not; ``labels`` are the planned targets.
     """
     assert run.report is not None
     reported = list(run.report["assumptions"])

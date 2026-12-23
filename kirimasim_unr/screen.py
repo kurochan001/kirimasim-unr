@@ -38,6 +38,7 @@ EDGE = re.compile(r"\b(posedge|negedge|edge)\b")
 EVENT_CONTROL = re.compile(r"@\s*(\(|[A-Za-z_][A-Za-z0-9_$.]*)")
 MACRO = re.compile(r"`([A-Za-z_][A-Za-z0-9_$]*)")
 DEFINE = re.compile(r"`define\s+([A-Za-z_][A-Za-z0-9_$]*)((?:[^\n]*\\\r?\n)*[^\n]*)")
+CONDITIONAL = re.compile(r"`(?:(?:ifdef|ifndef|elsif)\s+[A-Za-z_][A-Za-z0-9_$]*|(?:else|endif)\b)")
 LET = re.compile(r"\blet\s+([A-Za-z_][A-Za-z0-9_]*)([^;]*);")
 
 
@@ -141,11 +142,14 @@ def check_clocks(text: str, clock: str) -> str | None:
     return None
 
 
-def check_cover(text: str, line: int, column: int, label: str, clock: str) -> CoverCheck:
+def check_cover(text: str, line: int, column: int, label: str, clock: str, top: str) -> CoverCheck:
     """Whether the cover at ``line``:``column`` (in bytes, as the coverage gives it) is
     ``label: cover property (@(posedge clock) e);`` with a condition that needs only the current sample.
 
-    The macros and ``let`` declarations that the condition uses are read too."""
+    The macros and ``let`` declarations that the condition uses are read too.
+    A ``label`` with a path (``counts[2].cp``) must be in a generate block of
+    ``top`` (``check_block``)."""
+    path, _, label = label.rpartition(".")
     clean = strip_comments(text)
     offset = rtl.offset(text, line, column)
     if offset == len(text):
@@ -173,6 +177,43 @@ def check_cover(text: str, line: int, column: int, label: str, clock: str) -> Co
         used = declared & set(WORD.findall(part))
         if used:
             return CoverCheck(False, f"{where}が名前付きの sequence か property（{', '.join(sorted(used))}）を使っています")
+    return check_block(text, line, column, clock, top) if path else CoverCheck(True, "")
+
+
+def check_block(text: str, line: int, column: int, clock: str, top: str) -> CoverCheck:
+    """Whether the cover at ``line``:``column`` is in a generate block of ``top``, where ``clock`` is the port of ``top``.
+
+    Its path in the coverage does not tell a generate block from a lower
+    instance, whose clock can be another signal, and a generate block can
+    declare a name of its own for the clock. All generate constructs around the
+    cover are read, with both sides of every `` `ifdef ``.
+    """
+    # Without the directive lines, a construct starts where its keyword is. Every position stays.
+    clean = CONDITIONAL.sub(lambda m: " " * len(m[0]), strip_comments(text))
+    try:
+        module = rtl.Module(clean, top)
+    except rtl.ReadError as error:
+        return CoverCheck(False, f"generate ブロックを読めません（{error}）", "SCOPE_NOT_SUPPORTED")
+    words = [word for word, _ in module.tokens]
+    if any(word == top and words[i - 1] not in ("module", "macromodule", ":", "bind") and words[i + 1] != "."
+           for i, word in enumerate(words[:-1])):
+        return CoverCheck(False, f"DUT のファイルの中に {top} のインスタンスがあり、cover の階層を特定できません",
+                          "SCOPE_NOT_SUPPORTED")
+    token = module.at(rtl.offset(text, line, column))
+    item = module.item(token) if token is not None else None
+    if item is None or item.kind != "generate":
+        return CoverCheck(False, f"{line} 行の cover は {top} の generate ブロックの中にありません。"
+                                 "下の階層のインスタンスの cover は対象外です", "SCOPE_NOT_SUPPORTED")
+    first, last = module.tokens[item.first][1], module.tokens[item.last - 1][1]
+    for name, part in _condition_parts(module.text, module.text[first:last]):
+        where = f"generate ブロックが使う {name} の定義" if name else "generate ブロックの中"
+        if part is None:
+            return CoverCheck(False, f"{where}が DUT のファイルになく、クロックを確かめられません", "CLOCK_NOT_SUPPORTED")
+        used = [word for word, _ in rtl.tokens(part)]
+        if "``" in part or "import" in used or any(
+                word == clock and (used[i - 1] if i else "") not in ("posedge", ".", "(") for i, word in enumerate(used)):
+            return CoverCheck(False, f"{where}に {clock} の宣言か、確かめられない使い方があります。"
+                                     f"cover のクロックが {top} の入力ポートだと言えません", "CLOCK_NOT_SUPPORTED")
     return CoverCheck(True, "")
 
 

@@ -56,6 +56,9 @@ PROOF_ROUTES = ("certificate", "induction")
 ASSUMPTION_ROLES = ("reset", "environment")
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+INDEX = r"\[(?:0|-?[1-9][0-9]{0,9})\]"
+# A property by its path in the DUT: its label after the generate blocks (and instances) around it, counts[2].cp.
+PROPERTY = re.compile(rf"(?:{IDENTIFIER.pattern}(?:{INDEX})?\.)*{IDENTIFIER.pattern}")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 # U1c drives multi-bit inputs (the fork alone). The bound only keeps testbenches finite.
 MAX_INPUT_WIDTH = 65536
@@ -69,7 +72,7 @@ class Target:
     kind: str
     name: str
     source: tuple[int, int, int]
-    label: str | None             # The cover's label; None for a code point, which has none.
+    label: str | None             # The cover's label, by its path in the DUT; None for a code point.
     ordinal: int | None = None    # Code points: the number within kind, instance and source.
     arm: str | None = None        # Code points: "" for a line, true/false, a case item, rise@0 ...
 
@@ -348,6 +351,14 @@ def _identifier(value: Any, display: str, field: str) -> str:
     return text
 
 
+def _property(value: Any, display: str, field: str) -> str:
+    text = require_text(value, display, field)
+    if not PROPERTY.fullmatch(text):
+        raise InputError(display, field, f"{text!r} はラベルでも、generate ブロックの名前を前に付けたラベル"
+                                         "（例 counts[2].cp）でもありません")
+    return text
+
+
 def _hierarchy(value: Any, display: str, field: str) -> str:
     text = require_text(value, display, field)
     if not all(HIERARCHY_SEGMENT.fullmatch(part) for part in text.split(".")):
@@ -386,7 +397,7 @@ def _assumptions(value: Any, display: str) -> tuple[str, ...]:
     items = require_list(value, display, "formal.assumptions")
     labels: list[str] = []
     for i, item in enumerate(items):
-        label = _identifier(item, display, f"formal.assumptions[{i}]")
+        label = _property(item, display, f"formal.assumptions[{i}]")
         if label in labels:
             raise InputError(display, f"formal.assumptions[{i}]", f"仮定 {label!r} が重複しています")
         labels.append(label)
@@ -462,7 +473,7 @@ def _required(value: Any, display: str) -> tuple[str, ...]:
     items = require_list(value, display, "formal.required")
     labels: list[str] = []
     for i, item in enumerate(items):
-        label = _identifier(item, display, f"formal.required[{i}]")
+        label = _property(item, display, f"formal.required[{i}]")
         if label in labels:
             raise InputError(display, f"formal.required[{i}]", f"cover {label!r} が重複しています")
         labels.append(label)
@@ -523,7 +534,7 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
             if kind == "fsm" and arm and not fsm_arm(arm):
                 raise InputError(display, join(field, "arm"), "fsm の arm が不正です（例 state@0、arc@0-1）")
         else:
-            label = _identifier(item["label"], display, join(field, "label"))
+            label = _property(item["label"], display, join(field, "label"))
             if name != f"{instance}.{label}":
                 raise InputError(
                     display, join(field, "name"),

@@ -57,18 +57,18 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `simulation` | `result`、`coverage`、`top`、DUT の完全階層名 `instance`、コンパイル順の `sources`。重複ファイルや存在しない入力を拒否 |
 | `formal` | `top`、`source`、`clock=clk`、`edge=posedge`、`initial=declared_or_free`。初期版はテストベンチを含まない単一 DUT ファイルで、simulation 側と同じ RTL を指定 |
 | `formal.inputs` | クロックを除く DUT の入力ポートの全リスト。各要素は `name` と `width`。空の場合も明示。重複、クロックと同じ名前、幅1未満を拒否。到達例の再生に使う。U1a・U1b の幅は1だけ。多ビットはフォークと、信号表を出す独自版で扱う |
-| `formal.assumptions` | 有効な仮定ラベルの全リスト。空の場合も明示。初期版は DUT に書いた仮定だけを許可。仮定を追加・削除した場合は別条件として扱う |
+| `formal.assumptions` | 有効な仮定ラベルの全リスト。空の場合も明示。初期版は DUT に書いた仮定だけを許可。仮定を追加・削除した場合は別条件として扱う。generate ブロックの中の仮定は、ブロックの名前を前に付けて `counts[2].as_hold` のように書く |
 | `formal.native_budget` | 任意。探索に native を含めた場合に `--details` を有効化。オブジェクトに1問の上限 `query_timeout_ms`（ミリ秒、既定3000）と全体の上限 `total_timeout_s`（秒、既定なし）をそれぞれ任意で指定。どちらも1〜2147483647の整数 |
 | `formal.native_antecedents` | 任意。真偽値、既定は偽。真のとき探索に native が必要。独自版の `--antecedents` で前件の到達性を追加で調べ、詳細報告も有効にします。予算は `formal.native_budget` と同じ既定値を使います。 |
 | `formal.depth` ・ `timeout_s` | 深さは2〜256の整数。時間制限は検証器ごとの正の整数秒。起動と解析も含む |
 | `formal.backends` | `informal`、`native` の重複のない非空リスト。選択した方式の未実行や欠落を成功扱いしない |
 | `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
-| `formal.required` | U2b。必須の動作として、DUT のインスタンス直下の cover のラベルを重複なく並べる。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
+| `formal.required` | U2b。必須の動作として、DUT の cover のラベルを重複なく並べる（generate ブロックや下の階層のものは、`simulation.instance` からの相対名）。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
 | `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があり、`kirimasim inspect` でも値の一致を確かめられなければ候補を出さない（PR-02、BMC-01 の照合）。`{}` と申告して `inspect` で値が違えば終了2 |
 | `code_targets` | U3b。省略可能。未達の行と分岐の目標を書いた対応表（`kirimasim-unr.targets/1`、第7節の U3a）のパス。計画の他の入力と別のファイルでなければならない。省略すると未達のコードの点は `NO_FORMAL_TARGET` |
 | `code_target_runs` | U3c。省略可能（`code_targets` があるときだけ）。対応表の回数を比べる、同じ設計の別の実行の `{"result", "coverage"}` の並び。計画の他の入力と別のファイルで、`design` が計画のカバレッジと同じでなければならない。コードの点を `UNREACHABLE` にするには、計画の実行と合わせて2つ以上の実行で回数を比べる必要がある（第7節の U3c） |
 | `proof` | U2b。省略可能な節。`routes`（`["certificate"]` または `["certificate", "induction"]`。後者だけ任意で対象 ID から不変条件の式への対応 `invariants`、証明書からの取り込み `import_invariants` を指定可能）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
-| `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。U3 のコードの点（`kind` が `line`、`branch`、`toggle`、`expression`、`fsm`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`、`toggle` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言なら空文字列）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
+| `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。`label` は、generate ブロックの中の cover ではブロックの名前を前に付けて `counts[2].cp` のように書く（添字は整数、要素ごとに1つまで）。`name` は `simulation.instance` と `label` をつないだ名前と一致しなければならない。U3 のコードの点（`kind` が `line`、`branch`、`toggle`、`expression`、`fsm`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`、`toggle` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言なら空文字列）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
 
@@ -190,12 +190,12 @@ kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 
 ### BMC-01　既存の検証器との接続
 
-U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力と状態、同期更新、1サンプルで条件が決まる名前付き `cover property` を共通範囲とします。対象外の構文や未解決モジュールは `UNSUPPORTED` とします。計画のクロックの `posedge` 以外のエッジ（括弧で囲んだもの、ビット選択や式、マクロで書いたものを含む）と、エッジを指定せずにクロックを待つイベントは `CLOCK_NOT_SUPPORTED`、条件が使うマクロや `let` の定義をたどっても1サンプルで決まると確かめられない cover は `COVER_NOT_SINGLE_SAMPLE`、`` `include `` で別のファイルを読む DUT は `SOURCE_NOT_SELF_CONTAINED` で、どれもその点を検証器で探しません。ブラックボックスへの暗黙の置換は禁止です。U1c は InFormal と、多ビット対応の独自版で多ビットの信号と初回リセットの仮定を扱います。共通範囲の外で得た結果は、両方式の試験の合格に数えません。
+U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力と状態、同期更新、1サンプルで条件が決まる名前付き `cover property` を共通範囲とします。対象外の構文や未解決モジュールは `UNSUPPORTED` とします。計画のクロックの `posedge` 以外のエッジ（括弧で囲んだもの、ビット選択や式、マクロで書いたものを含む）と、エッジを指定せずにクロックを待つイベントは `CLOCK_NOT_SUPPORTED`、条件が使うマクロや `let` の定義をたどっても1サンプルで決まると確かめられない cover は `COVER_NOT_SINGLE_SAMPLE`、`` `include `` で別のファイルを読む DUT は `SOURCE_NOT_SELF_CONTAINED` で、どれもその点を検証器で探しません。`label` に階層のある cover は、`formal.top` のモジュールの generate ブロックの中にあると DUT の文字列で確かめられたものだけを探します。下の階層のインスタンスの cover（インスタンスのクロックは別の信号かもしれないため）と、位置を特定できない書き方は `SCOPE_NOT_SUPPORTED`、generate ブロックの中にクロックと同じ名前の宣言があるか、ないと確かめられない cover は `CLOCK_NOT_SUPPORTED` です。ブラックボックスへの暗黙の置換は禁止です。U1c は InFormal と、多ビット対応の独自版で多ビットの信号と初回リセットの仮定を扱います。共通範囲の外で得た結果は、両方式の試験の合格に数えません。
 
 1. 実行前にトップ、DUT ソースと展開条件、ラベル、仮定、初期値を照合します。テスト刺激、乱数の値、未達時の固定入力を仮定に取り込みません。
 2. `kirimasim-formal` と `kirimasim-formal-native` の各実行ファイルへ `TOP DEPTH SOURCE.sv NEW_DIR` を引数配列で渡します。同一モデルの cover はまとめて探索できます。コマンド文字列の評価は行いません。各出力先を分離し、時間超過時は子プロセスも停止してログを残します。
 3. `DEPTH=N` はサンプル 0 から N−1 までを含みます。初期値がない状態は任意です。リセット条件は DUT と明示した仮定に従います。宣言初期値や同期代入の更新前のサンプルを保存します。
-4. `kirimasim-formal/1` の `backend`、`top`、`depth`、`assumptions`、全体の状態と終了値の対応を[共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/606d314e9ff8b2c6c7efff9ff8da571b50715e07/docs/spec.ja.md)に従って検査します。`properties` は順序に依存せず、種類と ID で1対1に照合します。選択対象外も含めた DUT のプロパティ一覧と突き合わせて欠落・重複を検出します。
+4. `kirimasim-formal/1` の `backend`、`top`、`depth`、`assumptions`、全体の状態と終了値の対応を[共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/606d314e9ff8b2c6c7efff9ff8da571b50715e07/docs/spec.ja.md)に従って検査します。`properties` は順序に依存せず、種類と ID で1対1に照合します。選択対象外も含めた DUT のプロパティ一覧と突き合わせて欠落・重複を検出します。ID は、generate ブロックや下の階層のものも含めて `formal.top` からの相対名（`counts[2].cp`、`u.cs`）とし、カバレッジの `simulation.instance` からの相対名と比べます。テストベンチの `bind` で入ったインスタンス（`analysis.inspect.hierarchy.bound`）の cover は、DUT 単独にはないので除きます。
 5. 全体が `INCONCLUSIVE` でも、個別の `COVERED` を捨てません。assert の `FAILED` は独立した設計上の所見として記録します。一致する cover の証拠を別に検査し、assert による失敗を到達不能の根拠に使いません。
 
 #### 計画と設計の照合（P8 M1、2026年12月14日）
@@ -219,7 +219,7 @@ U1a と U1b は単一トップ、単一 `posedge clk`、1ビットの入出力�
 | 内部の時間予算 | プロパティ単位3秒、`prove` 全体25秒で固定 | Z3 の1問あたり既定3秒。N1 では `formal.native_budget` で指定可能 | `timeout_s` は外側の打ち切りだけに使う。内部予算の値を証拠に記録し、延ばせたように表示しない |
 | 未達の理由 | 深さまで探索した未達と予算切れを区別せず `INCONCLUSIVE` | 探索を完了した未達は `NOT_REACHED`、未決着は `INCONCLUSIVE` | フォークの未達を `DISAGREEMENT` の根拠に使わない。`formal.json` ではフォーク単独の未達を `unknown` にする |
 | 対象の選択 | ファイル内の全プロパティを実行 | 同じ | 計画外のプロパティも台帳で照合し、結果は選択した点だけに反映 |
-| ラベルの位置 | トップ直下の単純なラベルだけ。下位階層にプロパティがあると実行エラー（終了値3） | 階層は対象外 | 下位階層にプロパティを持つ DUT は現行 CLI で実行できない。検証器の拒否を未達や成功に読み替えない |
+| ラベルの位置 | トップ直下の単純なラベルだけ。generate ブロックや下位階層にプロパティがあると実行エラー（終了値3。[kirimasim-formal#8](https://github.com/kurochan001/kirimasim-formal/issues/8)） | generate ブロックと下位階層のプロパティも、相対名の ID で報告する | 独自版の報告は相対名で照合する。フォークを選ぶと、そのような DUT では `BACKEND_FAILED` になる。検証器の拒否を未達や成功に読み替えない |
 | 入力の形 | 自己完結した1ファイル | 同じ | 複数ファイルの DUT は `UNSUPPORTED`。ファイルの連結や書き換えで合わせない |
 
 `formal.native_budget` があれば、独自版の探索ごとに実効予算、版、信号表、検査を終えた先頭からのサンプル数と理由を照合します。照合できない報告は `REPORT_INVALID` です。検査済みの数は証拠があれば `sample + 1`、完全な未達なら指定深さと一致しなければなりません。`query_timeout`・`total_timeout`・`unknown` で止まった点は未決着です。検査済みの範囲内で別の検証器の到達例が再生できたら `DISAGREEMENT` です。探索が打ち切られても報告済みの到達例は個別に再生します。外側の `timeout_s` でプロセスを止めたときは途中の報告を使いません。この節の予算は帰納的検査に適用しません。
@@ -315,10 +315,10 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 
 2026年12月14日の U2b は、開発の優先順位の D5 の推奨案（経路 A を先に実装し、確かめた範囲を表示して候補に含める）で実装しました。保守者が別案を選んだら直します。
 
-1. `analyze` は U1 の探索の後、DUT を証拠のディレクトリに写し、上流シェルに `analyze -sv12`、`elaborate -top`、`clock`、`reset -none`、`set_engines informal-bmc informal-ic3`、 `prove -property [get_property_list -include {type cover}]` の Tcl と `--certificate` を渡して、DUT のすべての cover を1回で証明にかけます。2以上の k-induction は証明書を出さないので使いません。
+1. `analyze` は U1 の探索の後、DUT を証拠のディレクトリに写し、上流シェルに `analyze -sv12`、`elaborate -top`、`clock`、`reset -none`、`set_engines informal-bmc informal-ic3`、 `prove -property [join [get_property_list -include {type cover}]]` の Tcl と `--certificate` を渡して、DUT のすべての cover を1回で証明にかけます。2以上の k-induction は証明書を出さないので使いません。`join` は、`[2]` を含む名前に Tcl のリストが付ける波括弧を外すためです。
 2. シェルの性質と仮定の一覧、`informal.shell/1` の報告、証明書の要約を計画とカバレッジに照らします。要約が指す Btor2 のモデルは、この実行の `work/` にあり、唯一の `bad` が `<formal.top>.<ラベル>`、制約が有効な仮定とちょうど一致しなければなりません。要約の `file` と `bit_level_model` は、そのモデルの名前から決まるファイル（`prop_N.btor2.cert.aig` か `prop_N.btor2.trace`、`prop_N.btor2.model.aig`）だけを認めます。別の cover の証明書を借りられないようにするためです。ビットレベルのモデルの入力・ラッチ・bad・制約の数も Btor2 と合わせます。違えば `ERROR`（`CERTIFICATE_MODEL_MISMATCH`、`ASSUMPTIONS_MISMATCH`、`PROOF_REPORT_INVALID`）です。
 3. 到達不能の証明書は Certifaiger、`aigsplit`、`aigtocnf`、Kissat ですべての条件が充足不能（終了値20）、到達の証明書は `aigsim` で bad に届くことを確かめます。1つでも認められなければ、その実行の結論をすべて使わず `ERROR`（`CERTIFICATE_INVALID`）、時間切れは `INCONCLUSIVE`（`CERTIFICATE_CHECK_TIMEOUT`）、証明書がなければ `INCONCLUSIVE`（`NO_CERTIFICATE`）です。
-4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。既達の cover は、計画の対象かどうかによらず、インスタンス直下のすべてを調べます。対象外の cover なら、所見（`findings` の `kind=disagreement`）に残し、同じ実行の点すべてに通知を付けて終了値3にします。
+4. 確かめた証明は、U1 が未決着（終了値4）にした点を `UNREACHABLE`（`CERTIFICATE_CHECKED`、終了値0）にします。検証器の到達例（再生できたもの、または検証器が `COVERED` と報告したもの）があれば `DISAGREEMENT`（`PROOF_AGAINST_WITNESS`）、シミュレーションで既達の点をシェルが到達不能と答えれば `DISAGREEMENT`（`PROOF_AGAINST_SIMULATION`）です。どちらも終了値3です。既達の cover は、計画の対象かどうかによらず、generate ブロックと下の階層のものも含めて DUT のすべてを調べます。対象外の cover なら、所見（`findings` の `kind=disagreement`）に残し、同じ実行の点すべてに通知を付けて終了値3にします。
 5. 仮定があるときは、`formal.required` のすべての cover と、シミュレーションで既達のすべての cover が、同じ実行で到達し、その到達の証明書を `aigsim` で確かめられなければなりません。必須の cover が1つでも到達不能なら、その実行で到達不能にした点はすべて `INCONSISTENT`（`OVERCONSTRAINED`、終了値2）、確かめられなければ `INCONCLUSIVE`（`REQUIRED_NOT_CONFIRMED`）です（既達の cover の到達不能は4の `DISAGREEMENT`）。仮定がないときに必須の cover が到達不能なら、RTL の不具合の候補として所見に残します。
 6. `environment` の仮定があるときは、それらを `assume -disable` で外した2回目の実行の結果を、点ごとに `without_environment` に記録します（証明書は検査しない参考情報）。`environment` の仮定が2つ以上あれば、1つずつ外した実行も仮定の数だけ加え、点ごとの `without_each` に、仮定ごとの状態と、外すと到達する仮定の一覧 `leans_on`（その仮定に頼った到達不能。本体の実行で到達不能になった点だけ）と、決着しなかった実行の仮定 `undecided` を記録します。1つだけなら2回目の実行がそのまま `without_each` になります。どちらも判定と候補の可否には使いません（2026年12月14日に追加）。
 
@@ -462,6 +462,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 | 版 | 日付 | 変更 |
 |---|---|---|
+| 0.2 追記 | 2026年12月24日 | generate ブロックの中のプロパティを、`counts[2].cp` のような相対名で扱う（[#2](https://github.com/kurochan001/kirimasim-unr/issues/2)）。IN-01 の `label`、`formal.assumptions`、`formal.required`、BMC-01 の報告の照合、PR-01 の Tcl と既達の cover の検査が対象。対象にできるのは `formal.top` の generate ブロックの cover だけで、下の階層のものは `SCOPE_NOT_SUPPORTED`。終了値、キー、計画の形式の版は変えていない |
 | 0.2 追記 | 2026年12月24日 | PR-02 の `UNINITIALIZED_STATE` で、目標にも仮定にも影響しない `informal_past_N`（無関係なアサーションのために InFormal が作るレジスタ）を対象から外し、`unrelated_states` に記録する（[#6](https://github.com/kurochan001/kirimasim-unr/issues/6)）。判定、終了値、キーは変えていない |
 | 0.2 追記 | 2026年12月23日 | PR-02 に、展開した DUT（`kirimasim --dump-sir=1`）を調べる検査を追加。組み合わせループ、再評価されないプロセス、実行順で決まる値、アサーションの動作文による書き込みなどがあれば、`UNREACHABLE` の点を `FOUR_STATE_GAP` で候補にしない。判定、終了値、キーは変えていない |
 | 0.2 追記 | 2026年12月23日 | 第1節で、フォークの固定版を 2e6dd92 にしている理由の誤りを訂正。スイートの基準構成 `2026.12.1` にフォークは載っていない。固定版と規則は変えていない |

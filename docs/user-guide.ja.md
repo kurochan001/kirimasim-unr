@@ -311,6 +311,15 @@ UNR は、手で直した対応表も同じように、位置、実行回数、�
 
 `source` は、カバレッジの `directives` の同じ欄を写します。例は [plan.json](example/plan.json)、手順は [FSM の再現手順](example/README.md)、多ビットの信号とリセットのある例は[例題 L1](example-l1/README.md) です。
 
+generate ブロックの中の cover は、ブロックの名前も付けて書きます。`for` の繰り返しでは、どの回の cover も同じ位置になるので、`name` と `label` の添字で区別します。
+
+```json
+{"id": "count_2", "kind": "cover-property", "name": "tb.dut.counts[2].cp", "source": [1, 6, 5], "label": "counts[2].cp"}
+```
+
+- いまのフォーク（`informal`）は、generate の中にプロパティがある DUT を終了値3で断ります（[kirimasim-formal#8](https://github.com/kurochan001/kirimasim-formal/issues/8)）。計画の `backends` を `["native"]` にすれば、探索も証明もできます。証明に使うのは、フォークに付属の上流シェルです。
+- 下の階層のモジュールの中にある cover は、`SCOPE_NOT_SUPPORTED` です。そのモジュールを `formal.top` にした計画で調べてください。
+
 ## 計画の項目
 
 形式は `kirimasim-unr.plan/1` です。知らない項目、重複した項目があれば終了値2で止まります。
@@ -332,7 +341,7 @@ UNR は、手で直した対応表も同じように、位置、実行回数、�
 | `top`、`source` | ○ | DUT のモジュール名とファイル。ファイルは `simulation.sources` のどれか |
 | `clock`、`edge`、`initial` | ○ | いまは `clk`、`posedge`、`declared_or_free` だけです |
 | `inputs` | ○ | クロック以外の入力の名前と幅（1〜65536） |
-| `assumptions` | ○ | DUT にある仮定のラベル。なければ `[]` |
+| `assumptions` | ○ | DUT にある仮定のラベル。なければ `[]`。generate の中なら `counts[2].as_hold` のように書く |
 | `depth` | ○ | 探すサンプルの数（2〜256）。深さ N はサンプル0〜N−1です |
 | `backends` | ○ | `informal`（フォーク）、`native`（独自版）、または両方 |
 | `timeout_s` | ○ | 検証器を外から止める秒数。検証器の内部の時間制限は延びません |
@@ -350,7 +359,7 @@ UNR は、手で直した対応表も同じように、位置、実行回数、�
 | `kind` | すべて | `cover-property`、`line`、`branch`、`toggle`、`expression`、`fsm` など |
 | `name` | すべて | cover は完全階層名、コードの点はインスタンスの完全階層名 |
 | `source` | すべて | `[ファイル番号, 行, 列]`。カバレッジの値を写します |
-| `label` | cover | cover のラベル |
+| `label` | cover | cover のラベル。generate の中なら `counts[2].cp` のように、`instance` から下の名前 |
 | `ordinal`、`arm` | コードの点 | 同じ位置の中の番号と、方向。カバレッジの値を写します |
 
 `arm` の書き方は種類で違います。

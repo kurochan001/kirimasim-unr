@@ -146,6 +146,24 @@ ASSIGNS = (
 )
 
 
+# always_comb blocks, a condition on what they assign, and its value for (c, x, en).
+COMBS = (
+    ("logic w; always_comb w = c == 4'd3;", "w", lambda c, x, en: c == 3),
+    ("logic w; always_comb begin w = c[0]; if (en) w = c[1]; end", "w", lambda c, x, en: c >> 1 & 1 if en else c & 1),
+    ("logic w; always_comb if (c[3]) w = x ? en : c[0]; else if (c[2]) w = c[1]; else w = c > 2;", "!w",
+     lambda c, x, en: not ((en if x else c & 1) if c >> 3 else c >> 1 & 1 if c >> 2 else c > 2)),
+    ("logic [1:0] v; always_comb case (c[1:0]) 0, 3: v = 2; 2'd1: if (x) v = 1; else v = 2; default: v = 2 - en; endcase", "v == 1",
+     lambda c, x, en: (2, x or 2, 2 - en, 2)[c % 4] == 1),
+    # What the block has assigned already is read as it is then. Another block and an assign read the result.
+    ("logic [3:0] n; logic w, v; wire a; assign a = v ^ x; always_comb begin n = c; n = n + 3; w = n[0]; if (w) begin n = 0; end end "
+     "always_comb begin v = n > 9; ; end", "a && !w", lambda c, x, en: c % 2 and ((c + 3) % 16 > 9) ^ x),
+    # Not a loop: the block computes w for the assign, and v from its result.
+    ("logic w, v, t; wire a; assign a = w ^ x; always_comb begin t = c[1]; w = t; t = a & en; v = t; end", "v", lambda c, x, en: (c >> 1 & 1 ^ x) & en),
+    ("logic [3:0] n; logic ok; assign ok = c < 12 || en; always_comb begin begin if (ok) n = c; else n = 4'd15; end end",
+     "&n", lambda c, x, en: c == 15 or not (c < 12 or en)),
+)
+
+
 def states(declaration="", kind="logic [1:0]", idle="2'd0", run="2'd1", done="2'd2", cast="", ports="input logic clk, en", before=""):
     """s goes 0, 1, 2, 0 while en is high. The defaults are as long as the names in ENUM."""
     return f"""{before}module m({ports});
@@ -589,10 +607,18 @@ class Producer(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
     def test_assigns(self):
+        self.check_wired(ASSIGNS)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_combinational_blocks(self):
+        # The simulator counts the statements of the block, but not once per clock. They have no target.
+        self.check_wired(COMBS, untargeted=2)
+
+    def check_wired(self, examples, untargeted=None):
         rng = random.Random(20261226)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for declaration, condition, value in ASSIGNS:
+            for declaration, condition, value in examples:
                 (root / "m.sv").write_text(wired(declaration, condition), encoding="utf-8")
                 rows = self.invoke(root / "m.sv")  # No row for the assignment, nor for the arms of its ?:.
                 self.assertEqual({row["line"] for row in rows}, {4, 5})
@@ -604,9 +630,61 @@ class Producer(unittest.TestCase):
                             taken += now
                             c, x = (c + en) % 16, en if now else x
                         self.assertIn(taken, range(1, len(drive)))
-                        hits = self.compare_counts(root, rows, drive)
+                        hits = self.compare_counts(root, rows, drive, untargeted)
                         self.assertEqual({p["arm"]: hits[p["id"]] for p in rows if p["line"] == 4 and p["arm"]},
                                          {"true": taken, "false": len(drive) - taken})
+
+    def test_unsupported_combinational_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for block, ok in (
+                    ("always_comb begin w = x; if (en) w = c[0]; end", True),
+                    # A path that keeps the old value makes a latch.
+                    ("always_comb begin if (en) w = c[0]; end", False), ("always_comb if (en) w = x; else if (x) w = en;", False),
+                    ("always_comb if (en) begin end else w = x;", False), ("always_comb begin end", True),
+                    ("always_comb case (x) 0: w = en; 1: ; default: w = x; endcase", False),
+                    ("always_comb case (x) 0: w = en; 1: w = x; default: ; endcase", False),
+                    ("always_comb case (x) 0: w = en; 1: w = x; default: w = x; endcase", True),
+                    # Without a default, X keeps the old value even when every known value has an item.
+                    ("always_comb case (x) 0: w = en; 1: w = x; endcase", False),
+                    ("always_comb begin w = x; case (x) 0: w = en; endcase end", True),
+                    # The block does not run again when only a signal that it assigns changes.
+                    ("always_comb begin v = w; w = en; end", False), ("always_comb begin w = en; v = w; end", True),
+                    ("always_comb begin if (w) v = en; else v = x; w = en; end", False), ("always_comb w = w & en;", False),
+                    ("always_comb begin if (en) w = x; else v = w; w = en; v = en; end", False),
+                    ("always_comb begin case (w) 0: v = en; default: v = x; endcase w = en; end", False),
+                    # A loop, also one that a checker simplifies away while the simulator keeps X.
+                    ("wire a; assign a = w; always_comb w = a ^ a ^ en;", False), ("wire a; assign a = x; always_comb w = a ^ a ^ en;", True),
+                    ("wire a, b; assign a = b ^ b ^ en; assign b = a;", False), ("wire a; assign a = a ^ a ^ en;", False), ("wire a, b; assign a = b ^ b ^ en; assign b = x;", True),
+                    ("always_comb w = v & en; always_comb v = w | en;", False), ("always_comb w = v & en; always_comb v = x | en;", True),
+                    ("wire a; assign a = w; always_comb if (a) w = en; else w = en;", False), ("wire a; assign a = w; always_comb case (a) 0: w = en; default: w = en; endcase", False),
+                    ("wire a; assign a = w; always_comb case (en) a: w = en; default: w = en; endcase", False),
+                    ("wire a; assign a = w; always_comb begin v = a; w = v ^ v ^ en; end", False), ("wire a; assign a = w; always_comb begin w = en; v = a; end", True),
+                    ("wire a; assign a = w; always_comb begin v = en; if (en) v = a; w = v; end", False), ("wire a; assign a = w; always_comb begin v = a; if (en) begin if (x) v = en; end w = v; end", False),
+                    ("wire a; assign a = w; always_comb begin if (en) begin if (a) v = x; else v = en; end else v = 0; w = v; end", False),
+                    # Another process, an input or an initial value.
+                    ("always_comb w = en; always_ff @(posedge clk) w <= x;", False), ("always_comb w = en; assign w = x;", False),
+                    ("always_comb w = en; always_comb w = x;", False), ("assign w = x; always_comb w = en;", False),
+                    ("always_comb en = x;", False), ("logic i = 1'b0; always_comb i = en;", False), ("logic i; always_comb i = en;", True),
+                    ("always_comb x = en;", False),
+                    # Another kind of statement or assignment.
+                    ("always_comb w <= en;", False), ("always_comb begin w = en; w |= x; end", False), ("always_comb w = #1 en;", False),
+                    ("always_comb begin : named w = en; end", False), ("always_comb begin logic i; i = en; w = i; end", False),
+                    ("always_comb begin v = 0; for (int i = 0; i < 2; i++) v = en; end", False), ("always_comb {w, v} = c[1:0];", False),
+                    ("always_comb begin w = en; $display(w); end", False), ("always_comb begin w = en; assert (w); end", False),
+                    ("logic [1:0] i; always_comb i[0] = en;", False), ("logic [1:0] i; always_comb i = en;", True),
+                    ("always_comb unique case (x) 0: w = en; default: w = x; endcase", False), ("always_comb priority if (x) w = en; else w = x;", False),
+                    ("always_comb casez (x) 1'b?: w = en; default: w = x; endcase", False), ("always_comb case (x) inside 0: w = en; default: w = x; endcase", False),
+                    # The clock, an effect or X from known values, wherever the block reads it.
+                    ("always_comb w = clk;", False), ("always_comb if (clk) w = en; else w = x;", False), ("always_comb case (clk) 0: w = en; default: w = x; endcase", False),
+                    ("always_comb case (en) clk: w = en; default: w = x; endcase", False), ("always_comb case (en) 1'bx: w = en; default: w = x; endcase", False),
+                    ("always_comb case (en) x: w = en; default: w = x; endcase", True),
+                    ("always_comb if (c[x]) w = en; else w = x;", False), ("always_comb if ($random) w = en; else w = x;", False), ("always_comb if (c / 2) w = en; else w = x;", False),
+                    # Other blocks: always @* does not run at time zero, always_latch is for what is refused above.
+                    ("always @(*) w = en;", False), ("always @* w = en;", False), ("always_latch if (en) w = x;", False), ("initial w = en;", False)):
+                with self.subTest(block=block):
+                    dut.write_text(wired(f"logic w, v; {block}", "c == 1"), encoding="utf-8")
+                    self.invoke(dut, ok=ok)
 
     def test_unsupported_assigns(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -710,13 +788,15 @@ class Producer(unittest.TestCase):
     def arms(rows, counts):
         return {p["arm"]: counts[p["id"]] for p in rows if p["arm"]}
 
-    def compare_counts(self, root, rows, drive):
-        counts, hits = self.measure(root, rows, drive)
+    def compare_counts(self, root, rows, drive, untargeted=None):
+        counts, hits = self.measure(root, rows, drive, untargeted)
         self.assertEqual(hits, counts)
         return hits
 
-    def measure(self, root, rows, drive):
-        """The simulator's counts of the DUT and the matches of the generated conditions, by target."""
+    def measure(self, root, rows, drive, untargeted=None):
+        """The simulator's counts of the DUT and the matches of the generated conditions, by target.
+
+        The points on the line ``untargeted`` are counted but have no target."""
         stimulus = "\n".join(f"    en = {bit}; #5 clk = 1; #5 clk = 0;" for bit in drive)
         (root / "tb.sv").write_text(f"""module tb;
   logic clk, en;
@@ -743,6 +823,8 @@ endmodule
         # The event control is entered at time zero and re-entered after
         # each edge. It is not a statement executed once per clock.
         self.assertEqual(counts.pop((3, 13, "line", 0, "")), len(drive) + 1)
+        if untargeted is not None:
+            self.assertTrue([counts.pop(key) for key in list(counts) if key[0] == untargeted])
         seen = json.loads((root / "check.json").read_bytes())["directives"]
         hits = {p["name"].removeprefix("tb.dut."): p["successes"] for p in seen}
         ids = {(r["line"], r["column"], r["kind"], r["ordinal"], r["arm"]): r["id"] for r in rows}

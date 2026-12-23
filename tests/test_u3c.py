@@ -561,6 +561,23 @@ class Real(U3cCase):
                      seen10=("hi && !lo", "s == S2"), seen11=("hi && lo", "s > S2"))
         self.check_c11(bad="s[1] & s[0]")
 
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_two_processes(self) -> None:
+        # The next state in always_comb. Its statements are measured, but have no target.
+        self.use_vectors()
+        block = "always_comb begin n = s; if (en) case (s) S0: n = S1; S1: n = S2; default: n = S0; endcase end"
+        self.rewrite(("logic hi = 1'b0;", "typedef enum logic [1:0] {S0, S1, S2, S3} state_t; state_t s = S0, n;"),
+                     ("logic lo = 1'b0;", block),
+                     ("hi <= !hi && lo;", "s <= n;"), ("      lo <= !hi && !lo;\n", "\n"),
+                     seen10=("hi && !lo", "s == S2"), seen11=("hi && lo", "s == S3 && n == S0 || n == S3"))
+        self.tree.edit(PLAN, lambda doc: doc["targets"].append(
+            {**doc["targets"][0], "id": "next_state", "kind": "line", "ordinal": 0, "arm": "",
+             "source": [0, 3, len("  ") + block.index("n = S1") + 1]}))
+        docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 4)
+        verdicts = self.verdicts(docs)
+        self.assertEqual(verdicts.pop("next_state"), ("UNSUPPORTED", "NO_FORMAL_TARGET"))
+        self.assertEqual(verdicts, EXPECTED)
+
     def use_vectors(self) -> None:
         if not os.environ.get("NATIVE_VECTORS"):
             self.tree.edit(PLAN, lambda doc: doc["formal"].update(backends=["informal"]))

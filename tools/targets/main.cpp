@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include <kirimasim/analysis/tables.h>
+#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/syntax/SyntaxTree.h>
 #include <slang/ast/TimingControl.h>
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -72,6 +74,11 @@ class Producer {
     std::set<const Symbol*> signals;
     std::set<const Symbol*> inputs;
     std::set<const Symbol*> driven;
+    using Symbols = std::set<const Symbol*>;
+    using Sources = std::map<const Symbol*, Symbols>; // The signals that each one is computed from.
+    Sources sources;
+    Symbols targets; // Of the always_comb being read.
+    Sources assigned; // On this path of it. A target without an entry has its old value.
     JsonWriter json;
     size_t count = 0;
 
@@ -145,10 +152,17 @@ class Producer {
         return std::to_string(value->getBitWidth()) + "'d" + std::to_string(value->as<uint64_t>().value());
     }
 
-    const Symbol* reference(const Expression& expr) const {
+    const Symbol* signal(const Expression& expr) const {
         require(expr.kind == ExpressionKind::NamedValue, "expected a named signal");
         const auto* symbol = &expr.as<NamedValueExpression>().symbol;
         require(signals.contains(symbol), "reference outside the top module");
+        return symbol;
+    }
+
+    const Symbol* reference(const Expression& expr) const {
+        const auto* symbol = signal(expr);
+        require(!targets.contains(symbol) || assigned.contains(symbol),
+                "always_comb reads a signal before it assigns it");
         return symbol;
     }
 
@@ -350,9 +364,9 @@ class Producer {
     }
 
     // The right side of an assignment is not written to the table, so its
-    // widths and signs do not matter. It must have no effect, no point of its
-    // own, as ?: has in a statement but not in an assign, and no X that the
-    // two-state proof would not see.
+    // widths and signs do not matter. It must have no effect, no point that
+    // needs a target, as ?: has in an always_ff, and no X that the two-state
+    // proof would not see. An always_comb is not written at all.
     void value(const Expression& input, bool statement = true) const {
         const auto& expr = input.unwrapImplicitConversions();
         using K = ExpressionKind;
@@ -405,9 +419,25 @@ class Producer {
         }
     }
 
-    void cases(const CaseStatement& branch, const string& guard, SourceLocation loc) {
+    static void ordinary(const CaseStatement& branch) {
         require(branch.condition == CaseStatementCondition::Normal && branch.check == UniquePriorityCheck::None &&
                     !branch.items.empty(), "expected an ordinary case with explicit items");
+    }
+
+    static const Expression& ordinary(const ConditionalStatement& branch) {
+        require(branch.conditions.size() == 1 && !branch.conditions[0].pattern &&
+                    branch.check == UniquePriorityCheck::None, "expected an ordinary if");
+        return *branch.conditions[0].expr;
+    }
+
+    static const Statement& plain(const BlockStatement& block) {
+        require(block.blockKind == StatementBlockKind::Sequential && !block.blockSymbol,
+                "expected an unnamed sequential block");
+        return block.body;
+    }
+
+    void cases(const CaseStatement& branch, const string& guard, SourceLocation loc) {
+        ordinary(branch);
         const auto& selector = branch.expr.unwrapImplicitConversions();
         const string name = expression(selector);
         std::set<string> values;
@@ -443,13 +473,8 @@ class Producer {
                 statement(*child, guard, parent);
             return;
         }
-        if (stmt.kind == K::Block) {
-            const auto& block = stmt.as<BlockStatement>();
-            require(block.blockKind == StatementBlockKind::Sequential && !block.blockSymbol,
-                    "expected an unnamed sequential block");
-            statement(block.body, guard, parent);
-            return;
-        }
+        if (stmt.kind == K::Block)
+            return statement(plain(stmt.as<BlockStatement>()), guard, parent);
         if (stmt.kind == K::Empty)
             return;
         auto loc = stmt.sourceRange.start();
@@ -460,7 +485,7 @@ class Producer {
             const auto& a = expr.as<AssignmentExpression>();
             require(a.isNonBlocking() && !a.timingControl && !a.isCompound(),
                     "expected an undelayed nonblocking assignment");
-            const auto* target = reference(a.left());
+            const auto* target = signal(a.left());
             require(!inputs.contains(target), "cannot assign an input");
             require(!driven.contains(target), "expected one driver of an assigned signal");
             value(a.right());
@@ -470,9 +495,7 @@ class Producer {
             return cases(stmt.as<CaseStatement>(), guard, loc);
         require(stmt.kind == K::Conditional, "expected an if, case or nonblocking assignment");
         const auto& branch = stmt.as<ConditionalStatement>();
-        require(branch.conditions.size() == 1 && !branch.conditions[0].pattern &&
-                    branch.check == UniquePriorityCheck::None, "expected an ordinary if");
-        const string decision = expression(*branch.conditions[0].expr);
+        const string decision = expression(ordinary(branch));
         const auto yes = "(" + guard + ") && (" + decision + ")";
         const auto no = "(" + guard + ") && !(" + decision + ")";
         const auto thenId = point(loc, yes, "true");
@@ -494,6 +517,107 @@ class Producer {
         statement(timed.stmt, "1'b1", "");
     }
 
+    // The one driver of a signal that is a function of others.
+    void drive(const Symbol* target) {
+        require(!inputs.contains(target), "cannot assign an input");
+        require(driven.insert(target).second && !target->as<ValueSymbol>().getInitializer(),
+                "expected one driver of an assigned signal");
+    }
+
+    // What a value depends on, through the values assigned before it on this path.
+    void read(const Expression& expr, Symbols& from) const {
+        expr.visit(makeVisitor([&](auto&, const NamedValueExpression& named) {
+            const auto earlier = assigned.find(&named.symbol);
+            if (earlier == assigned.end())
+                from.insert(&named.symbol);
+            else
+                from.insert(earlier->second.begin(), earlier->second.end());
+        }));
+    }
+
+    // Follow every path. A signal that one of them leaves unassigned is a latch.
+    void combinational(const Statement& stmt, Symbols from) {
+        using K = StatementKind;
+        if (stmt.kind == K::Empty)
+            return;
+        if (stmt.kind == K::List) {
+            for (auto* child : stmt.as<StatementList>().list)
+                combinational(*child, from);
+            return;
+        }
+        if (stmt.kind == K::Block)
+            return combinational(plain(stmt.as<BlockStatement>()), std::move(from));
+        if (stmt.kind == K::ExpressionStatement) {
+            const auto& expr = stmt.as<ExpressionStatement>().expr;
+            require(expr.kind == ExpressionKind::Assignment, "expected a blocking assignment");
+            const auto& a = expr.as<AssignmentExpression>();
+            require(a.isBlocking() && !a.timingControl && !a.isCompound(), "expected an undelayed blocking assignment");
+            value(a.right(), false);
+            read(a.right(), from);
+            assigned[signal(a.left())] = std::move(from);
+            return;
+        }
+        const auto decide = [&](const Expression& expr) {
+            value(expr, false);
+            read(expr, from);
+        };
+        std::vector<const Statement*> arms;
+        if (stmt.kind == K::Conditional) {
+            const auto& branch = stmt.as<ConditionalStatement>();
+            decide(ordinary(branch));
+            arms = {&branch.ifTrue, branch.ifFalse};
+        }
+        else {
+            require(stmt.kind == K::Case, "expected an if, case or blocking assignment");
+            const auto& branch = stmt.as<CaseStatement>();
+            ordinary(branch);
+            decide(branch.expr);
+            for (const auto& item : branch.items) {
+                for (const auto* expr : item.expressions)
+                    decide(*expr);
+                arms.push_back(item.stmt);
+            }
+            arms.push_back(branch.defaultCase); // X matches no item, whatever the items are.
+        }
+        const auto before = assigned;
+        std::optional<Sources> after; // Only what every arm has assigned.
+        for (const auto* arm : arms) {
+            assigned = before;
+            if (arm)
+                combinational(*arm, from);
+            if (after)
+                std::erase_if(*after, [&](const auto& entry) { return !assigned.contains(entry.first); });
+            else
+                after = assigned;
+            for (auto& [target, all] : *after)
+                all.insert(assigned.at(target).begin(), assigned.at(target).end());
+        }
+        assigned = std::move(*after);
+    }
+
+    // kirimasim counts these statements each time a value changes, not once
+    // per clock, so they have no target. The conditions can read the result.
+    void combinational(const ProceduralBlockSymbol& proc) {
+        const auto& body = proc.getBody();
+        body.visit(makeVisitor([&](auto&, const AssignmentExpression& a) { targets.insert(signal(a.left())); }));
+        for (const auto* target : targets)
+            drive(target);
+        combinational(body, {});
+        require(assigned.size() == targets.size(), "always_comb does not assign a signal on every path");
+        sources.merge(assigned);
+        targets.clear();
+        assigned.clear();
+    }
+
+    // A checker can simplify a loop away while the simulator keeps its first
+    // X: with a = b ^ b ^ en and b = a, it finds a == en.
+    void acyclic() {
+        while (!sources.empty())
+            require(std::erase_if(sources, [&](const auto& entry) {
+                        return std::ranges::none_of(entry.second, [&](auto* from) { return sources.contains(from); });
+                    }) != 0, "combinational loop");
+    }
+
     // kirimasim measures nothing here, but the conditions can read the target.
     void assign(const ContinuousAssignSymbol& symbol) {
         const auto [strength0, strength1] = symbol.getDriveStrength();
@@ -501,14 +625,13 @@ class Producer {
         require(!symbol.getDelay() && !strength0 && !strength1 && expr.kind == ExpressionKind::Assignment,
                 "expected an assign without delay or strength");
         const auto& a = expr.as<AssignmentExpression>();
-        const auto* target = reference(a.left());
-        require(!inputs.contains(target), "cannot assign an input");
+        const auto* target = signal(a.left());
         // Another net type, or a second driver, can give the target another value or X.
         require(target->kind == SymbolKind::Variable ||
                     target->as<NetSymbol>().netType.netKind == NetType::Wire, "expected a wire or a variable");
-        require(driven.insert(target).second && !target->as<ValueSymbol>().getInitializer(),
-                "expected one driver of an assigned signal");
+        drive(target);
         value(a.right(), false);
+        read(a.right(), sources[target]);
     }
 
     void declare(const Symbol& symbol) {
@@ -576,9 +699,15 @@ public:
         for (const auto& member : instance.body.members())
             if (member.kind == SymbolKind::ContinuousAssign)
                 assign(member.as<ContinuousAssignSymbol>());
-        for (const auto& member : instance.body.members())
-            if (member.kind == SymbolKind::ProceduralBlock)
-                process(member.as<ProceduralBlockSymbol>());
+        const auto processes = instance.body.membersOfType<ProceduralBlockSymbol>();
+        const auto isComb = [](const auto& p) { return p.procedureKind == ProceduralBlockKind::AlwaysComb; };
+        for (const auto& proc : processes)
+            if (isComb(proc))
+                combinational(proc);
+        acyclic();
+        for (const auto& proc : processes)
+            if (!isComb(proc))
+                process(proc);
         require(count, "no executable statements");
         json.endArray();
         json.endObject();

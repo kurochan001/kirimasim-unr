@@ -506,9 +506,9 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
         for point in targets:
             prop = main.properties.get(_label(point, generated)) if main.problem is None else None
             outcome = outcomes[point.target.id]
-            if prop is not None and prop.uninitialized and isinstance(outcome.get("proof"), dict):
+            if prop is not None and prop.open_states() and isinstance(outcome.get("proof"), dict):
                 outcome["proof"]["states_after_reset"] = simcheck.states_after_reset(
-                    baseline, plan.clock, prop.uninitialized, prop.widths, plan.formal_top)
+                    baseline, plan.clock, prop.open_states(), prop.widths, plan.formal_top)
     states = unreachable.required_state(main, plan.required)
     confirmed = unreachable.required_state(main, tuple(sorted(hits))) if plan.assumptions else {}
     unreachable.apply_required(outcomes, {**confirmed, **states}, plan.assumptions, hits)

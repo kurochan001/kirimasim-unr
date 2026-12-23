@@ -154,7 +154,9 @@
 | `BASELINE_NOT_RERUN` | 元のシミュレーションを再現していません | `--rerun-baseline` を付ける |
 | `PARAMETERS_UNCONFIRMED` | DUT にパラメーターがあり、上書きされていないことを確かめられません | `inspect` のある kirimasim を使う。または `parameter_overrides` に `{}` と書く |
 | `FOUR_STATE_GAP` | 2値の証明が、シミュレーションの動作を取りこぼすおそれがあります | 下の表と `message` を見て RTL を直す |
-| `UNINITIALIZED_STATE` | 初期値のない状態が X のまま残ることがあります | 初期値を宣言するか、リセットで必ず決まるようにする |
+| `UNINITIALIZED_STATE` | 初期値のない状態が X のまま残ることがあります | 初期値を宣言するか、リセットで必ず決まるようにする。`message` の状態が `informal_past_N` なら、仮定から `$past`、`\|=>`、`##` をなくす |
+
+`informal_past_N` は、アサーションや仮定の `$past`、`|=>`、`##` のために InFormal が作るレジスタです。DUT にも波形にもないので、仮定が使うものは値を確かめられません。目標にも仮定にも影響しないものは、この理由にならず、`unrelated_states` に名前だけが残ります。
 
 ## 2値のモデルとの差
 

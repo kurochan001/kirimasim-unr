@@ -45,6 +45,7 @@ SCENARIO = {
     "dut_suffix": "",        # Appended to dut.sv.
     "free_inputs": [],       # Extra model inputs that are not DUT ports (informal_x_0, fsm.s_undriven).
     "uninitialized": False,  # Leave out the init lines of hi and lo.
+    "history": {},           # informal_past_N -> "assertion" or "assumption", the property that reads it.
     "no_certs": False,       # Write no certs/ directory at all.
     "cert_bad": {},          # label -> "hi", "lo" or "hi&lo" (the default): the invariant's bad output.
     "sleep": 0,
@@ -117,7 +118,13 @@ def main() -> int:
         if not s["uninitialized"]:
             lines += ["7 init 1 4 6", "8 init 1 5 6"]
         lines += [f"{30 + k} input 1 {name}" for k, name in enumerate(s["free_inputs"])]
-        lines += [f"{10 + k} constraint 3 {name}" for k, name in enumerate(constraints)]
+        # InFormal's registers for $past: states without an initial value. Every constraint reads an assumption's.
+        node = 3
+        for k, (name, user) in enumerate(s["history"].items()):
+            lines += [f"{40 + k} state 1 {name}", f"{60 + k} next 1 {40 + k} 3", f"{80 + k} and 1 {node} {40 + k}"]
+            if user == "assumption":
+                node = 80 + k
+        lines += [f"{10 + k} constraint {node} {name}" for k, name in enumerate(constraints)]
         lines.append(f"20 bad 3 {s['bad_name'].get(label, f'{top}.{label}')}")
         (work / stem).write_text("\n".join(lines) + "\n", encoding="utf-8")
         if label in s["no_summary"] or status not in ("covered", "unreachable"):
@@ -125,10 +132,11 @@ def main() -> int:
         safe = status == "unreachable"
         inputs = 2 + len(s["free_inputs"])
         # A bit-level model in binary AIGER without AND gates: inputs clk, en and the free ones,
-        # latches hi and lo that hold, bad hi, every constraint !en (as the en=0 assumption of the tests).
+        # latches hi, lo and the history that hold, bad hi, every constraint !en (as the en=0 assumption of the tests).
         hi, lo = 2 * (inputs + 1), 2 * (inputs + 2)
-        body = f"{hi}\n{lo}\n{hi}\n" + "".join("5\n" for _ in constraints)
-        header = s["header"] or f"aig {inputs + 2} {inputs} 2 0 0 1 {len(constraints)}"
+        latches = 2 + len(s["history"])
+        body = "".join(f"{hi + 2 * k}\n" for k in range(latches)) + f"{hi}\n" + "".join("5\n" for _ in constraints)
+        header = s["header"] or f"aig {inputs + latches} {inputs} {latches} 0 0 1 {len(constraints)}"
         model_text = header + "\n" + (body if not s["header"] else "") + f"c\nlabel={label}\n"
         (certs / f"{stem}.model.aig").write_text(model_text, encoding="utf-8")
         cert = f"{stem}.cert.aig" if safe else f"{stem}.trace"

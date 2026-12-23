@@ -241,7 +241,7 @@ analyze を終えました（終了値 0）
 | `invariant` | なぜ起こらないか。`bad` は「起きてはいけない状態」の式です。例では `c[3] & c[2]` と `c[3] & c[1]` を含み、`c` が10以上にならないと読めます |
 | `simulation_check` | 証明の式が、試験の通った状態でも成り立っていたか（`CONSISTENT`） |
 | `checked_scope` | 何を確かめ、何を信頼しているか |
-| `uninitialized_states` | 初期値のない状態。リセットで必ず決まるかを確かめます |
+| `uninitialized_states` | 初期値のない状態。リセットで必ず決まるかを確かめます。`unrelated_states` にもあるものは、別のアサーションのために検証器が作ったレジスタで、証明に関係しないので見なくて構いません |
 | `without_environment`、`without_each` | 環境の仮定を外すと到達するか |
 
 仕様から見て次のどれに当たるかを決めます。

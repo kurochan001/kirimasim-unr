@@ -163,6 +163,7 @@ def states_after_reset(wave: Wave | None, clock: str, states: list[str], widths:
     a rising edge was not set by the reset, so X can travel through it where the proof cannot follow
     (X_AFTER_RESET), even if the test loads it later. So do a state not in the waveform and a state
     InFormal made itself (``informal_*``, for ``$past``): nothing shows what the simulation holds there.
+    ``states`` leaves out those that InFormal made for a property the proof does not use.
     A wave with no clock edge, or no state ever set, cannot show the reset worked: also X_AFTER_RESET.
     """
     if wave is None:

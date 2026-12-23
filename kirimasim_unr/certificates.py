@@ -80,10 +80,32 @@ class Btor2Model:
     # States without an init line: free at time 0 in the two-valued model,
     # X in kirimasim's four-valued simulation until something assigns them.
     uninitialized: tuple[str, ...] = ()
+    # Those of them that neither bad nor a constraint depends on, at any clock.
+    unrelated: tuple[str, ...] = ()
 
 
 class ModelError(Exception):
     pass
+
+
+# Operators whose later fields are not all nodes: numbers after the operand, or a value alone.
+ONE_OPERAND = ("slice", "uext", "sext")
+VALUES = ("const", "constd", "consth", "zero", "one", "ones")
+
+
+def _cone(roots: list[str], operands: dict[str, list[str]]) -> set[str] | None:
+    """The nodes that ``roots`` depend on, through the states' init and next too; None when one is not defined."""
+    seen: set[str] = set()
+    waiting = list(roots)
+    while waiting:
+        node = waiting.pop().removeprefix("-")  # Btor2 writes a negated operand as -node.
+        if node in seen:
+            continue
+        if node not in operands:
+            return None
+        seen.add(node)
+        waiting.extend(operands[node])
+    return seen
 
 
 def read_btor2(path: Path) -> Btor2Model:
@@ -94,6 +116,8 @@ def read_btor2(path: Path) -> Btor2Model:
     initialized: set[str] = set()
     bad: list[str] = []
     constraints: list[str] = []
+    operands: dict[str, list[str]] = {}
+    roots: list[str] = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         fields = line.split(";", 1)[0].split()
         if len(fields) < 2:
@@ -111,23 +135,40 @@ def read_btor2(path: Path) -> Btor2Model:
             assert width is not None
             name = fields[3] if len(fields) > 3 else ""
             (inputs if op == "input" else states).append((name, width))
+            operands.setdefault(nid, [])
             if op == "state":
                 state_ids[nid] = name
         elif op == "init":
             if len(fields) < 5:
                 raise ModelError(f"{path.name}:{number}: init の形が想定と違います")
             initialized.add(fields[3])
+            operands.setdefault(fields[3], []).append(fields[4])
+        elif op == "next":
+            if len(fields) < 5:
+                raise ModelError(f"{path.name}:{number}: next の形が想定と違います")
+            operands.setdefault(fields[3], []).append(fields[4])
         elif op in ("bad", "constraint"):
             name = fields[3] if len(fields) > 3 else ""
             (bad if op == "bad" else constraints).append(name)
+            roots.append(fields[2] if len(fields) > 2 else "")
         elif op in ("fair", "justice", "output"):
             raise ModelError(f"{path.name}:{number}: {op} は想定していません")
+        elif op in VALUES:
+            operands[nid] = []
+        else:
+            # A symbol may follow the operands; one that looks like a node only makes the cone larger.
+            nodes = [f for f in fields[3:] if f.removeprefix("-").isdigit()]
+            operands[nid] = nodes[:1] if op in ONE_OPERAND else nodes
     unknown = initialized - set(state_ids)
     if unknown:
         raise ModelError(f"{path.name}: init が状態でない節点 {sorted(unknown)} を指しています")
     uninitialized = tuple(name for nid, name in state_ids.items() if nid not in initialized)
+    cone = _cone(roots, operands)
+    # Every state counts as related when the model cannot be followed.
+    related = {name for nid, name in state_ids.items() if cone is None or nid in cone}
     return Btor2Model(sum(w for _, w in inputs), sum(w for _, w in states), tuple(bad),
-                      tuple(constraints), tuple(states), tuple(inputs), uninitialized)
+                      tuple(constraints), tuple(states), tuple(inputs), uninitialized,
+                      tuple(name for name in uninitialized if name not in related))
 
 
 @dataclass(frozen=True)

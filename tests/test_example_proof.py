@@ -372,6 +372,47 @@ class RealProof(ScanCase):
         self.assertEqual([w["code"] for w in row["withheld"]], ["UNINITIALIZED_STATE"])
         self.assertEqual(review["candidates"], [])
 
+    def test_history_of_a_property(self) -> None:
+        # Issue #6: the register InFormal makes for an assertion does not hold back a cover that has nothing to
+        # do with it. One that an assumption reads does, also where two-valued logic would cancel it out: that
+        # InFormal writes such a term into the model unsimplified is what makes the check safe.
+        assertion = "  ap_f: assert property (@(posedge clk) rst_n && en |=> flag || !flag);\n"
+        assume = "  as_p: assume property (@(posedge clk) {});\n"
+        reads = assume.format("!at_start && $past(en) |-> (en || !en)")
+        cases = {
+            "assertion": (assertion, []),
+            "assumption": (reads, ["as_p"]),
+            "cancelled": (assume.format("!at_start |-> (($past(en) ^ $past(en)) == 1'b0)"), ["as_p"]),
+            "shared": ("  ap_p: assert property (@(posedge clk) !at_start && $past(en) |-> (flag || !flag));\n" + reads,
+                       ["as_p"]),
+        }
+        for name, (extra, more) in cases.items():
+            with self.subTest(name=name):
+                code, report, review = self.xgap(f"xgap_{name}", "tb_xgap_reset", text=(
+                    "module xgap(input logic clk, rst_n, en, ld);\n  logic at_start = 1'b1;\n  logic flag;\n"
+                    "  always_ff @(posedge clk) at_start <= 1'b0;\n"
+                    "  always_ff @(posedge clk) if (!rst_n) flag <= 1'b0; else if (ld && !ld) flag <= 1'b1;\n"
+                    "  as_reset: assume property (@(posedge clk) !at_start || !rst_n);\n" + extra +
+                    "  c_run: cover property (@(posedge clk) !at_start && rst_n);\n"
+                    "  c_flag: cover property (@(posedge clk) !at_start && rst_n && flag);\nendmodule\n"),
+                    inputs=[{"name": n, "width": 1} for n in ("rst_n", "en", "ld")],
+                    assumptions=["as_reset", *more],
+                    assumption_roles={"as_reset": "reset", **{label: "environment" for label in more}},
+                    required=["c_run"], depth=4)
+                self.assertEqual((code, self.verdicts(report)), (0, {"flag": CHECKED}))
+                proof = report["results"][0]["proof"]
+                past = [n for n in proof["uninitialized_states"] if n.startswith("informal_past_")]
+                self.assertEqual(proof["uninitialized_states"], sorted(["xgap.flag", *past]))
+                self.assertTrue(past)
+                held = sorted(set(past) - set(proof["unrelated_states"]))
+                self.assertEqual(proof["states_after_reset"]["internal"], held)
+                self.assertEqual(len(held), len(more))
+                self.assertEqual([w["code"] for w in report["results"][0].get("withheld", [])],
+                                 ["UNINITIALIZED_STATE"] if more else [])
+                self.assertEqual([c["id"] for c in review["candidates"]], [] if more else ["flag"])
+                shutil.rmtree(self.tree.root / "docs" / "xgap")
+                shutil.rmtree(self.tree.root / "runs" / "xgap")
+
 
 if __name__ == "__main__":
     unittest.main()

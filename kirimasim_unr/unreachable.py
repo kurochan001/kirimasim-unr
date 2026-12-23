@@ -403,7 +403,7 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
         if gaps:
             reasons.append({"code": "FOUR_STATE_GAP",
                             "message": "。".join(gaps) + "。2値の証明が4値の動作を取りこぼすおそれがあります（仕様 PR-02）"})
-        uninitialized = prop.uninitialized if prop else []
+        uninitialized = prop.open_states() if prop else []
         if uninitialized and not reset_assumed:
             reasons.append({"code": "UNINITIALIZED_STATE",
                             "message": f"初期値のない状態 {', '.join(uninitialized)} があり、reset の役割の仮定が"
@@ -481,6 +481,8 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             "without_each": proof.get("without_each"),
             # For the review: these start as X in the four-valued simulation (spec PR-02).
             "uninitialized_states": proof.get("uninitialized_states", []),
+            # Those that InFormal made for an assertion or another cover; the proof does not depend on them.
+            "unrelated_states": proof.get("unrelated_states", []),
             # Those states at every clock of the baseline after the reset (none of them X, or no candidate).
             "states_after_reset": proof.get("states_after_reset"),
             # The invariant read back to RTL names; trusts InFormal's bit order (request F7).

@@ -110,6 +110,7 @@ U2b の経路 A（2026年12月14日）は、偽のシェルと偽の検査器で
 | P13 | 基準再実行をしていない実行、パラメーターの一致を確認できない DUT（照会できない本体で申告なし） | 証明が成立しても候補0。不足している確認を理由に記録。`kirimasim inspect` で値の一致を確かめたら、申告がなくても候補にして `parameters.source=inspect` |
 | P14 | 2値の証明が4値の動作を取りこぼす DUT。X・Z のリテラル、未接続の信号、初期値もリセットもないレジスタ（リセットの仮定がある DUT で、リセットされないレジスタを含む）を通って `case` の `default` に入る cover を、`idle` で未達にして証明にかける（[tests/fixtures/u2b](../tests/fixtures/u2b/README.md)）。組み合わせループ、感度リストの漏れ、変わらない信号を待つ `always @(*)`、2つのプロセスの実行順、アサーションの動作文、0での除算で値が変わる DUT も同じ手順で確かめる | シェルは到達不能と証明し、`+drive` の4値のシミュレーションは到達する。`UNREACHABLE` でも候補0、`FOUR_STATE_GAP` か `UNINITIALIZED_STATE` を記録。`always @(*)` が入力の変化で動く対照の DUT は候補のまま |
 | P15 | 検査器が認めた不変条件を、基準再実行の波形の状態が破る（モデルと DUT の読み方の違い、ビットへの名前の当て方の誤り） | `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）、終了値3、候補0。X で評価できない状態は `FOUR_STATE_GAP`。仮定の外に出た後の状態は照らさない |
+| P16 | `$past` や `\|=>` を使うアサーションのある DUT で、そのアサーションと無関係な cover を証明にかける。同じ DUT に、`$past` を使う仮定（値に影響しない `$past(x) ^ $past(x)` と、アサーションと同じ `$past` を含む）を足す | アサーションだけなら候補になり、InFormal のレジスタは `unrelated_states` に残る。仮定が使えば `UNINITIALIZED_STATE` で候補0。判定はどちらも `UNREACHABLE`。DUT のレジスタが X のままなら、アサーションだけでも候補0 |
 
 ## U3〜U5　測定定義を確定した後の試験
 

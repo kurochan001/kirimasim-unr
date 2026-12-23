@@ -61,7 +61,8 @@ class Oracle(unittest.TestCase):
 @unittest.skipUnless(READY, "未実施: FORMAL_TESTS、FORK、KIRIMASIM、NATIVE_VECTORS、PROOF_TOOLS を指定")
 class CommonMachines(SharedRTL):
     def exercise(self, table: int, flip: int | None, top: str, name: str, induct: str = "", *,
-                 details: bool = False) -> list[dict]:
+                 details: bool = False, late: bool = False) -> list[dict]:
+        """One machine through analyze. ``late`` adds a register that is still X one clock after the reset."""
         api = runpy.run_path(str(GENERATOR))
         machine = api["Machine"](table, flip)
         goals = api["GOALS"]
@@ -69,7 +70,12 @@ class CommonMachines(SharedRTL):
         # The last new state can occur at sample 4. A bad edge out of it
         # cannot violate ap_next until sample 5 (the sixth observation).
         depth = 6 if flip is not None else 5
-        plan = self.measure(top, api["source"](top, machine), {"rst_n": 1, "sel": 1}, goals, depth, release=True)
+        source = api["source"](top, machine)
+        if late:
+            self.assertEqual(source.count("  as_initial_reset: "), 1)
+            source = source.replace("  as_initial_reset: ", "  logic late;\n  always_ff @(posedge clk) late <= hi;\n"
+                                                            "  as_initial_reset: ")
+        plan = self.measure(top, source, {"rst_n": 1, "sel": 1}, goals, depth, release=True)
         plan["formal"]["required"] = ["cp_q0"]
         if details:
             plan["formal"]["native_budget"] = {}
@@ -102,9 +108,14 @@ class CommonMachines(SharedRTL):
                 if induct:
                     self.assertEqual(row["induction"]["status"], "ALL_UNSAT")
                     self.assertEqual(row["induction"]["origin"], induct)
-                # The assertion uses $past. InFormal's history state has no DUT counterpart in the VCD.
-                self.assertIn("UNINITIALIZED_STATE", {r["code"] for r in row["withheld"]})
-        self.assertEqual(docs["review"]["candidates"], [])
+                # The assertions use $past, for which InFormal makes registers that the DUT and its waveform do
+                # not have. The proof does not depend on them; a register of the DUT still holds the point back.
+                self.assertTrue(row["proof"]["unrelated_states"])
+                self.assertEqual(row["proof"]["states_after_reset"]["x"], [f"{top}.late"] if late else [])
+                self.assertEqual([r["code"] for r in row.get("withheld", [])], ["UNINITIALIZED_STATE"] if late else [])
+        # The candidates are the states that the breadth-first search does not reach.
+        self.assertEqual([c["id"] for c in docs["review"]["candidates"]],
+                         [] if late else [goal for q, goal in enumerate(goals) if q not in first])
         found = sorted((f["backend"], f["id"], f["sample"]) for f in docs["report"]["analysis"]["findings"])
         expected = [] if violation is None else [(b, "ap_next", violation) for b in ("informal", "native")]
         self.assertEqual(found, expected)
@@ -120,8 +131,9 @@ class CommonMachines(SharedRTL):
                          "未実施: NATIVE_INDUCTION に --induct 対応版を指定")
     def test_induction_preserves_the_four_state_gate(self):
         for origin in ("plan", "certificate"):
-            with self.subTest(origin=origin):
-                self.exercise(0, 0, "split_fsm", origin, induct=origin)
+            for flip, late in ((0, False), (15, False), (15, True)):
+                with self.subTest(origin=origin, flip=flip, late=late):
+                    self.exercise(0, flip, "split_fsm", f"{origin}-{flip}-{late}", induct=origin, late=late)
 
     @unittest.skipUnless(os.access(os.environ.get("NATIVE_K_INDUCTION", ""), os.X_OK),
                          "未実施: NATIVE_K_INDUCTION に1周期の履歴を扱える --k-induct 対応版を指定")

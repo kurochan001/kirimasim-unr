@@ -548,6 +548,63 @@ class FourStateGap(ProofCase):
         self.assertEqual((after["state"], after["reset_edge"] > 0), ("CONSISTENT", True))
         self.assertEqual([w["code"] for w in state_11["withheld"]], ["FOUR_STATE_GAP"])
 
+    def test_history_of_an_unrelated_assertion(self) -> None:
+        # InFormal makes a register for the $past or |=> of an assertion. Neither the cover nor an assumption
+        # reads it, so the proof does not depend on it (issue #6). The states of the DUT are still checked.
+        self.reset_with_uninitialized_states()
+        past = {"informal_past_0": "assertion"}
+        self.shell_scenario(uninitialized=True, history=past)
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["uninitialized_states"], ["fsm.hi", "fsm.lo", "informal_past_0"])
+        self.assertEqual(candidate["unrelated_states"], ["informal_past_0"])
+        after = candidate["states_after_reset"]
+        self.assertEqual((after["state"], after["internal"]), ("CONSISTENT", []))
+        self.shell_scenario(uninitialized=True, history=past, cert_bad={"cp_11": "lo"})
+        self.sim_scenario(baseline_flip=[{"sample": 3, "signal": "hi", "value": "x"}])
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="design"), 0, "design")
+        self.assertEqual([w["code"] for w in self.rows(docs)["state_11"]["withheld"]], ["UNINITIALIZED_STATE"])
+        self.assertEqual(self.rows(docs)["state_11"]["proof"]["states_after_reset"]["x"], ["fsm.hi"])
+
+    def test_history_without_a_reset_assumption(self) -> None:
+        self.shell_scenario(history={"informal_past_0": "assertion"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual((candidate["id"], candidate["unrelated_states"]), ("state_11", ["informal_past_0"]))
+        self.assertIsNone(candidate["states_after_reset"])
+
+    def test_history_alone_with_a_reset_assumption(self) -> None:
+        # Every state of the DUT has an initial value: nothing is left to look for after the reset.
+        self.reset_with_uninitialized_states()
+        self.shell_scenario(history={"informal_past_0": "assertion"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        candidate = docs["review"]["candidates"][0]
+        self.assertEqual(candidate["uninitialized_states"], ["informal_past_0"])
+        self.assertIsNone(candidate["states_after_reset"])
+
+    def test_history_of_an_assumption(self) -> None:
+        self.reset_with_uninitialized_states()
+        self.shell_scenario(history={"informal_past_0": "assertion", "informal_past_1": "assumption"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+        self.assertEqual([w["code"] for w in state_11["withheld"]], ["UNINITIALIZED_STATE"])
+        self.assertIn("informal_past_1", state_11["withheld"][0]["message"])
+        self.assertNotIn("informal_past_0", state_11["withheld"][0]["message"])
+        self.assertEqual(state_11["proof"]["states_after_reset"]["internal"], ["informal_past_1"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_only_the_registers_of_informal_are_left_out(self) -> None:
+        # In the fake's model the cover reads neither hi nor lo, nor a state with another name.
+        self.shell_scenario(uninitialized=True, history={"informal_other_0": "assertion",
+                                                         "fsm.informal_past_0": "assertion"})
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        state_11 = self.rows(docs)["state_11"]
+        self.assertEqual(state_11["proof"]["unrelated_states"], [])
+        for name in ("fsm.hi", "fsm.lo", "informal_other_0", "fsm.informal_past_0"):
+            self.assertIn(name, state_11["withheld"][0]["message"])
+        self.assertEqual(docs["review"]["candidates"], [])
+
     def test_uninitialized_state_not_checked(self) -> None:
         # The check cannot run (a baseline waveform UNR cannot read): no candidate either (fail closed).
         self.reset_with_uninitialized_states()

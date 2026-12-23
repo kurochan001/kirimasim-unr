@@ -48,6 +48,8 @@ MARK = "UNR-"
 NONE = "NONE"  # A decided property without a certificate.
 CERT_JSON = re.compile(r"prop_[0-9]+\.btor2\.cert\.json")
 BTOR2 = re.compile(r"prop_[0-9]+\.btor2")
+# A register InFormal makes for $past, |=> and ## of a property. The DUT has no such register.
+HISTORY = re.compile(r"informal_past_[0-9]+")
 PLAIN_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -68,9 +70,15 @@ class ShellProperty:
     model: str | None = None          # prop_N.btor2, the name of the model in work/.
     free_inputs: list[str] = field(default_factory=list)     # Model inputs that are not DUT ports.
     uninitialized: list[str] = field(default_factory=list)   # Model states without an initial value.
+    # Those of them that InFormal made for a property that is neither this cover nor an assumption.
+    unrelated: list[str] = field(default_factory=list)
     widths: dict[str, int] = field(default_factory=dict)      # Width of each model state, by Btor2 name.
     invariant: dict[str, Any] | None = None  # The checked invariant over RTL names, for the review only.
     certificate: invariant.Certificate | None = field(default=None, repr=False)  # Read back, not recorded.
+
+    def open_states(self) -> list[str]:
+        """The states without an initial value that may matter to the proof (spec PR-02)."""
+        return [name for name in self.uninitialized if name not in self.unrelated]
 
     def record(self) -> dict[str, Any]:
         out: dict[str, Any] = {"status": self.status}
@@ -83,6 +91,7 @@ class ShellProperty:
         if self.model is not None:
             out["free_inputs"] = list(self.free_inputs)
             out["uninitialized_states"] = list(self.uninitialized)
+            out["unrelated_states"] = list(self.unrelated)
         if self.invariant is not None:
             out["invariant"] = self.invariant
         if self.detail:
@@ -317,6 +326,8 @@ def _read_certificates(result: ProofRun, top: str, enabled: list[str], ports: se
         prop.model = model_name
         prop.free_inputs = sorted(name for name, _ in model.inputs if name not in ports)
         prop.uninitialized = sorted(model.uninitialized)
+        # Only InFormal's own registers: a register of the DUT holds the point back even outside the cone.
+        prop.unrelated = sorted(name for name in model.unrelated if HISTORY.fullmatch(name))
         prop.widths = dict(model.states)
         prop.engine = prop.engine or (summary.get("engine") if type(summary.get("engine")) is str else None)
         prop.evidence_kind = summary.get("evidence") if type(summary.get("evidence")) is str else None

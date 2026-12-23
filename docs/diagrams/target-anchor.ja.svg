@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 666" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">目標と測定点を結び付ける「錨」</title>
+  <desc id="description">カウンターの例で、代入文 c &lt;= 4&#x27;d1（16行26列）の点を証明するときの錨です。外側から、if (!rst_n) の偽の側、if (en) の真の側、if (c == 4&#x27;d9) の偽の側、if (c &gt; 4&#x27;d9) の真の側をたどって代入文に着きます。それぞれの文に、文を実行する条件を表す目標 unr_t_ と、構造の監視 unr_x_ があります。監視は、向きの網羅と排他、囲む向きの条件との一致を調べ、5つとも到達不能を証明します。さらに、2つ以上の実行で全部の目標の回数が一致すること、どの目標も実行での到達・再生・証明のどれかで裏付けられること、いちばん外の文の条件が 1&#x27;b1 であることを確かめます。すべてそろうと、目標の証明を元の測定点の判定に使います。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="664" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">目標と測定点を結び付ける「錨」</text>
+  <text x="36" y="76" class="note"><tspan class="code">c &lt;= 4&#x27;d1;</tspan> の点（<tspan class="code">guard_line</tspan>）を <tspan class="code">UNREACHABLE</tspan> にするまでに確かめること。条件は読みやすく書き直しています。</text>
+  <text x="36" y="126" class="region">行の点（文）</text>
+  <text x="300" y="126" class="region">目標：文を実行する条件</text>
+  <text x="560" y="126" class="region">構造の監視</text>
+  <rect x="36" y="148" width="236" height="50" rx="10" class="box"/>
+  <text x="50" y="170" class="q"><tspan class="code">if (!rst_n)</tspan></text>
+  <text x="50" y="189" class="small">行:列 13:5</text>
+  <rect x="300" y="148" width="232" height="50" rx="10" class="miss"/>
+  <text x="314" y="170" class="q"><tspan class="code">1&#x27;b1</tspan></text>
+  <text x="314" y="189" class="small"><tspan class="code">unr_t_s13_5</tspan></text>
+  <rect x="560" y="148" width="384" height="50" rx="10" class="ok"/>
+  <text x="574" y="170" class="q"><tspan class="code">unr_x_s13_5</tspan>　到達不能を証明</text>
+  <text x="574" y="189" class="small">向きの網羅と排他</text>
+  <path d="M 272 173 H 298" class="bracket"/>
+  <path d="M 154 198 V 224" class="link"/>
+  <text x="166" y="216" class="small">偽の側</text>
+  <rect x="36" y="226" width="236" height="50" rx="10" class="box"/>
+  <text x="50" y="248" class="q"><tspan class="code">if (en)</tspan></text>
+  <text x="50" y="267" class="small">行:列 14:10</text>
+  <rect x="300" y="226" width="232" height="50" rx="10" class="miss"/>
+  <text x="314" y="248" class="q"><tspan class="code">rst_n</tspan></text>
+  <text x="314" y="267" class="small"><tspan class="code">unr_t_s14_10</tspan></text>
+  <rect x="560" y="226" width="384" height="50" rx="10" class="ok"/>
+  <text x="574" y="248" class="q"><tspan class="code">unr_x_s14_10</tspan>　到達不能を証明</text>
+  <text x="574" y="267" class="small">向きの網羅と排他、囲む向きと同じ条件</text>
+  <path d="M 272 251 H 298" class="bracket"/>
+  <path d="M 154 276 V 302" class="link"/>
+  <text x="166" y="294" class="small">真の側</text>
+  <rect x="36" y="304" width="236" height="50" rx="10" class="box"/>
+  <text x="50" y="326" class="q"><tspan class="code">if (c == 4&#x27;d9)</tspan></text>
+  <text x="50" y="345" class="small">行:列 15:7</text>
+  <rect x="300" y="304" width="232" height="50" rx="10" class="miss"/>
+  <text x="314" y="326" class="q"><tspan class="code">rst_n &amp;&amp; en</tspan></text>
+  <text x="314" y="345" class="small"><tspan class="code">unr_t_s15_7</tspan></text>
+  <rect x="560" y="304" width="384" height="50" rx="10" class="ok"/>
+  <text x="574" y="326" class="q"><tspan class="code">unr_x_s15_7</tspan>　到達不能を証明</text>
+  <text x="574" y="345" class="small">向きの網羅と排他、囲む向きと同じ条件</text>
+  <path d="M 272 329 H 298" class="bracket"/>
+  <path d="M 154 354 V 380" class="link"/>
+  <text x="166" y="372" class="small">偽の側</text>
+  <rect x="36" y="382" width="236" height="50" rx="10" class="box"/>
+  <text x="50" y="404" class="q"><tspan class="code">if (c &gt; 4&#x27;d9)</tspan></text>
+  <text x="50" y="423" class="small">行:列 16:12</text>
+  <rect x="300" y="382" width="232" height="50" rx="10" class="miss"/>
+  <text x="314" y="404" class="q"><tspan class="code">… &amp;&amp; c != 9</tspan></text>
+  <text x="314" y="423" class="small"><tspan class="code">unr_t_s16_12</tspan></text>
+  <rect x="560" y="382" width="384" height="50" rx="10" class="ok"/>
+  <text x="574" y="404" class="q"><tspan class="code">unr_x_s16_12</tspan>　到達不能を証明</text>
+  <text x="574" y="423" class="small">向きの網羅と排他、囲む向きと同じ条件</text>
+  <path d="M 272 407 H 298" class="bracket"/>
+  <path d="M 154 432 V 458" class="link"/>
+  <text x="166" y="450" class="small">真の側</text>
+  <rect x="36" y="460" width="236" height="50" rx="10" class="st-unreach-solid"/>
+  <text x="50" y="482" class="q"><tspan class="code">c &lt;= 4&#x27;d1;</tspan></text>
+  <text x="50" y="501" class="small">行:列 16:26</text>
+  <rect x="300" y="460" width="232" height="50" rx="10" class="review"/>
+  <text x="314" y="482" class="q"><tspan class="code">… &amp;&amp; c &gt; 9</tspan></text>
+  <text x="314" y="501" class="small"><tspan class="code">unr_t_s16_26</tspan></text>
+  <rect x="560" y="460" width="384" height="50" rx="10" class="ok"/>
+  <text x="574" y="482" class="q"><tspan class="code">unr_x_s16_26</tspan>　到達不能を証明</text>
+  <text x="574" y="501" class="small">条件が囲む向きと同じ</text>
+  <path d="M 272 485 H 298" class="bracket"/>
+  <text x="36" y="554" class="region">錨の条件：上の監視のほかに、次の3つも確かめる</text>
+  <rect x="36" y="570" width="290" height="72" rx="12" class="plain"/>
+  <text x="181.0" y="602.0" class="q" text-anchor="middle">回数が一致する</text>
+  <text x="181.0" y="623.0" class="detail" text-anchor="middle">2つ以上の実行で、全部の目標を比べる</text>
+  <rect x="345" y="570" width="290" height="72" rx="12" class="plain"/>
+  <text x="490.0" y="602.0" class="q" text-anchor="middle">どの目標も裏付けがある</text>
+  <text x="490.0" y="623.0" class="detail" text-anchor="middle">実行での到達、再生、証明のどれか</text>
+  <rect x="654" y="570" width="290" height="72" rx="12" class="plain"/>
+  <text x="799.0" y="602.0" class="q" text-anchor="middle">いちばん外の文の条件が 1'b1</text>
+  <text x="799.0" y="623.0" class="detail" text-anchor="middle">立ち上がりごとに実行する文</text>
+</svg>

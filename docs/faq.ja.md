@@ -1,6 +1,6 @@
 # kirimasim-unr の FAQ
 
-2026年12月22日 · [UNR とは何か](what-is-unr.ja.md) · [用語集](glossary.ja.md) · [Z3 の解説](z3.ja.md) · [要求・動作仕様](spec.ja.md)
+2026年12月23日 · [UNR とは何か](what-is-unr.ja.md) · [使い方の手引き](user-guide.ja.md) · [理由コード一覧](reasons.ja.md) · [用語集](glossary.ja.md) · [Z3 の解説](z3.ja.md) · [要求・動作仕様](spec.ja.md)
 
 よく出る疑問への答えです。答えの根拠は[要求・動作仕様](spec.ja.md)で、この FAQ と食い違うときは仕様が正です。言葉の意味は[用語集](glossary.ja.md)にあります。
 
@@ -22,19 +22,50 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 
 ### いま使えるのは何ですか？
 
-U0 の `scan`、U1a〜U1c の `analyze`、U2b の証明（経路 A）、行・分岐・トグルの分類と、手書きの対応表による行・分岐・トグルの探索・証明（U3a〜U3c、U4a）です（2026年12月14日時点）。`scan` は kirimasim の結果ファイルとカバレッジを読み、計画に書いた点を既達・未達などに分けます。検証器は起動しません。`analyze` は同じ照合をしてから、未達の名前付き `cover property` の到達例をフォーク（kirimasim-formal）と独自版（kirimasim-formal-native）で探し、元の DUT のまま kirimasim で再生して確かめます。確かめた点は `REACHABLE`、見つからない点は `INCONCLUSIVE` です。2つの検証器の答えが食い違えば `DISAGREEMENT` です。計画に `proof` の節があれば、見つからない点の証明も試し、上流シェルの証明書を独立の検査器で確かめた点だけを到達不能（`UNREACHABLE`）にして、レビュー候補を出します。
+2026年12月23日の時点では、次のことができます。自分の設計で動かす手順は[使い方の手引き](user-guide.ja.md)にあります。
+
+| すること | 対象 |
+|---|---|
+| 既達と未達に分ける（`scan`） | 名前付き `cover property`、行、分岐、トグル、式、FSM |
+| 到達例を探し、元の DUT で再生する（`analyze`） | 名前付き `cover property`。対応表があれば、行、分岐、レジスタのトグル |
+| 到達不能を証明し、証明書を独立の検査器で確かめる（`analyze` と計画の `proof`） | 同じ |
+| 独自版の帰納的検査を加える（`proof.routes` の `induction`） | 1ビットの信号だけの設計 |
+| 行と分岐の対応表を作る（`unr-targets`） | トップの `always_ff` の中の文 |
+| 回帰に渡す `formal.json` を書く（`--regress-out`） | `analyze` の結果 |
+
+`scan` は検証器を起動しません。`analyze` は、確かめた点を `REACHABLE` か `UNREACHABLE` に、決まらない点を `INCONCLUSIVE` にします。式と FSM の探索・証明、機能カバレッジの bin と cross は、これからの作業です。
 
 ### 何を用意すれば動きますか？
 
-Python 3.12 以降だけです。標準ライブラリ以外の依存はありません。`./check.sh` は、リポジトリに入っている固定の入力で試験を実行するので、シミュレータも検証器も要りません。自分のシミュレーション結果を `scan` するには、kirimasim 0.6.1 で `--result` と `--coverage` を付けて実行した出力が必要です。`analyze` には、さらに kirimasim 0.6.1 の実行ファイル（再生に使います）と、計画の `formal.backends` で選んだ検証器（フォークの `kirimasim-formal` と `informal`、独自版の `kirimasim-formal-native`）が要ります。証明（U2b）には、さらに証明書の検査器が要ります（下の「証明に何が要りますか？」）。`./check.sh` の `analyze` の試験は、`tests/fakes` の偽の検証器、偽のシミュレータ、偽の検査器で動くので、どれも要りません。
+試験を動かすだけなら、Python 3.12 以降で足ります。標準ライブラリ以外の依存はありません。`./check.sh` は、リポジトリの固定入力と、`tests/fakes` の偽の検証器・シミュレータ・検査器を使います。
+
+自分の結果を調べるときは、することに応じて次のものを足します。
+
+| すること | 要るもの |
+|---|---|
+| `scan` | kirimasim を `--result` と `--coverage` を付けて実行した出力。いまの確認に使っている版は 0.7.1 です |
+| `analyze` の探索と再生 | kirimasim の実行ファイルと、計画の `formal.backends` で選んだ検証器（フォークの `kirimasim-formal` と `informal`、独自版の `kirimasim-formal-native`） |
+| 行と分岐の探索 | 上に加えて、対応表。`unr-targets` で作れます |
+| 到達不能の証明 | 上に加えて、フォークと証明書の検査器（下の「証明に何が要りますか？」） |
+
+指定の仕方は[使い方の手引き](user-guide.ja.md#用意するもの)にあります。
 
 ### どんなカバレッジに対応していますか？
 
 U0 は、DUT に書いた名前付きの `cover property` だけを対象にします。`cover sequence`、covergroup の bin と cross、未計測の点は `UNSUPPORTED` として件数だけを残します。U1 で検証器に渡せるのは、さらに範囲の狭い回路です。トップが1つで、`posedge clk` のクロックが1つの同期回路で、1サンプルで条件が決まる cover です。多ビットの信号と初回リセットの仮定はフォークと多ビット対応の独自版で扱えます（[例題 L1](example-l1/README.md)）。
 
-コードカバレッジは、U3 の入口として、kirimasim の `--code-coverage=line,branch` が出す行と分岐を `scan` で読めます（2026年12月14日）。計画には、点の種類、インスタンスの完全階層名、位置、番号（`ordinal`）、方向（`arm`。`if` なら `true` か `false`）を書きます（[plan-code.json](example/plan-code.json)）。`--code-coverage=line,branch,toggle` を付けた本体（main 93613a0b 以降）のトグルも、U4 の入口として同じように読めます。`arm` は `rise@3`（ビット3の0から1）のように書きます。行と分岐は[試作ツール](../tools/targets/README.md)でも対応表を作れます。計画に対応表（`code_targets`）がなければ、`analyze` は未達の行・分岐・トグルを `UNSUPPORTED`（`NO_FORMAL_TARGET`）にします。行と分岐は、手で書いた対応表があれば、目標を検証器で探し、到達例を元の DUT で再生して `REACHABLE` にできます（U3b）。計画に `proof` もあれば、目標の到達不能を証明して検査し、対応表の回数を2つ以上の実行で比べていれば `UNREACHABLE` にして候補を出せます（U3c、[U3 の基準回路](example-u3/README.md)）。トグルも、クロックで更新するレジスタなら同じ形の対応表で探索・再生・証明できます（U4a、`plan-toggle.json`）。入力、`assign` のネット、時刻スロットの途中で戻るパルスは、本体が時刻スロットの終わりで数える変化をクロックの立ち上がりの観測で再現できないので `UNSUPPORTED` です。[行と分岐の目標生成・再生・証明](development-priorities.ja.md#コードカバレッジの解析手順)を優先し、式・条件、FSM の順に広げます。
+コードカバレッジは、kirimasim の `--code-coverage` が出す行、分岐、トグル、式、FSM を `scan` で読めます。計画には、点の種類、インスタンスの完全階層名、位置、番号（`ordinal`）、方向（`arm`）を書きます（[plan-code.json](example/plan-code.json)）。`arm` は、`if` なら `true` か `false`、トグルなら `rise@3`（ビット3の0から1）のように書きます。
 
-P12 K1 のソース表、式の各項の結果（短絡による未評価も含む）、FSM の状態と遷移も `scan` で読めます。これらを出力するのは本体 0.7.1 以降で、[小回路](example-u4/README.md#071-の実出力との照合)の実出力が期待した回数と一致することを確かめました（2026年12月22日）。式・FSM の探索・証明は今後の作業です。
+`analyze` で到達例の探索と到達不能の証明ができるのは、行、分岐、トグルです。どれも、点を通る条件を書いた対応表（計画の `code_targets`）が要ります。対応表がなければ `UNSUPPORTED`（`NO_FORMAL_TARGET`）です。
+
+| 種類 | 対応表の作り方 | 対象 |
+|---|---|---|
+| 行、分岐 | [`unr-targets`](../tools/targets/README.md) か手書き | トップの `always_ff` の中 |
+| トグル | 手書き | クロックで更新するレジスタ |
+
+仕組みと対応範囲の詳細は[行・分岐・トグルの調べ方](code-coverage.ja.md)にあります。
+
+式の各項の結果（短絡による未評価も含む）、FSM の状態と遷移、ソース表（`sources`）を出力するのは本体 0.7.1 以降で、[小回路](example-u4/README.md#071-の実出力との照合)の実出力が期待した回数と一致することを確かめました（2026年12月22日）。式・FSM の探索・証明は今後の作業です。
 
 ## 判定について
 
@@ -87,7 +118,7 @@ U2 で2つの確認をします（U2b で実装済み）。1つは、仮定を�
 
 そのうえで点を `HIT`、`MISS`、`NO_ATTEMPT`、`UNSUPPORTED`、`MAPPING_ERROR` に分け、出力先に `points.json`、`report.json`、`review-candidates.json`、`manifest.json` を書きます。
 
-![scan が調べる順序。まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめ、どれかに不備があれば終了値2で出力先を作りません。次に計画の点を1つずつ上から順に調べます。bin や cross の点は UNSUPPORTED。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）。コードの点（U3・U4 の入口。line、branch、toggle）は、この流れの代わりに種類・インスタンス・行・列・番号で照合し、見つからないか方向（arm）が違えば MAPPING_ERROR、未計測の点は UNSUPPORTED、count が1以上なら HIT、0なら MISS。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。](diagrams/scan-order.ja.svg)
+![scan が調べる順序。まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめ、どれかに不備があれば終了値2で出力先を作りません。次に計画の点を1つずつ上から順に調べます。bin や cross の点は UNSUPPORTED。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）。コードの点（line、branch、toggle、expression、fsm）は、この流れの代わりに種類・インスタンス・行・列・番号で照合し、見つからないか方向（arm）が違えば MAPPING_ERROR、未計測の点は UNSUPPORTED、count が1以上なら HIT、0なら MISS。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。](diagrams/scan-order.ja.svg)
 
 ### 終了値が4になりました。失敗ですか？
 
@@ -123,7 +154,17 @@ U0 はその変更に気付けません。kirimasim の結果ファイルには�
 
 ### どんな kirimasim の実行を受け付けますか？
 
-kirimasim 0.6.1 の結果ファイルとカバレッジです。実行時の引数は、`--state=4`（省略可）、`--top`、`--coverage`、`--result`、ソースファイル、`+` で始まる刺激の引数に加えて、`--seed=<10進の数>` と `--fail-on-error` を受け付けます。それ以外のオプション（`-D`、`-I`、`--code-coverage` など）を含む実行は、設計やファイルの集合を変えている可能性があるので、終了値2で断ります。
+0.6.1 以降の kirimasim が出力した結果ファイルとカバレッジを読みます。いまの確認に使っている版は 0.7.1 です。受け付ける引数は次のとおりです。
+
+| 引数 | 備考 |
+|---|---|
+| `--top`、`--coverage`、`--result`、ソースファイル | 必須 |
+| `--state=4` | 省略可 |
+| `+` で始まる引数 | テストの刺激 |
+| `--seed=<10進の数>`、`--fail-on-error` | |
+| `--code-coverage`、`--coverage-scope`、`--coverage-root` | コードカバレッジを調べるとき |
+
+それ以外のオプション（`-D`、`-I` など）を含む実行は、設計やファイルの集合を変えている可能性があるので、終了値2で断ります。
 
 ## analyze の使い方
 
@@ -220,4 +261,4 @@ UNR 自身は使いません。Z3 を使うのは、UNR が U1b から呼び出�
 
 ### kirimasim-formal と kirimasim-formal-native は何が違いますか？
 
-kirimasim-formal は、形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で有界の探索をし、到達例を VCD で出します。kirimasim-formal-native は、C++ の slang と Z3 による独自の検証器で、1ビットの同期回路を探索し、到達例を JSON で出します。UNR は U1a で kirimasim-formal から使い始め、U1b で kirimasim-formal-native を加えて2つを比べるようになりました。どちらも、いまの共通の CLI は有界の探索だけです。U2b の証明には、kirimasim-formal に同梱の上流シェル（`informal shell`）を使います。
+kirimasim-formal は、形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で有界の探索をし、到達例を VCD で出します。kirimasim-formal-native は、C++ の slang と Z3 による独自の検証器で、1ビットと多ビットの同期回路を探索し、到達例を JSON で出します。帰納的検査は1ビットの信号だけの回路に限ります。UNR は U1a で kirimasim-formal から使い始め、U1b で kirimasim-formal-native を加えて2つを比べるようになりました。どちらも、いまの共通の CLI は有界の探索だけです。U2b の証明には、kirimasim-formal に同梱の上流シェル（`informal shell`）を使います。

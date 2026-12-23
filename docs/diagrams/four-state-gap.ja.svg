@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 594" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">証明とシミュレーションで動作が違う例</title>
+  <desc id="description">感度リストに b がない always @(en) a = en &amp; b と、b = seen、seen は最初の立ち上がりで1になる回路です。証明のモデルは a = en &amp; b をいつも成り立つ式として読むので、a はサンプル1から1になり、cover の条件 seen &amp;&amp; en &amp;&amp; !a は一度も成り立たず、到達不能と証明できます。シミュレーションは en が変わったときだけ a を計算するので、en が1のままだと a は0のまま残り、cover はサンプル1、2、3で成り立ちます。UNR はこの点を UNREACHABLE としますが、FOUR_STATE_GAP で候補にしません。感度リストを直して流し直します。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="592" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">証明とシミュレーションで動作が違う例</text>
+  <text x="36" y="76" class="note">入力 <tspan class="code">en</tspan> を1のままにした4クロック。<tspan class="code">always @(en)</tspan> の感度リストに <tspan class="code">b</tspan> が抜けています。</text>
+  <rect x="36" y="100" width="908" height="92" rx="12" class="group"/>
+  <text x="56" y="126" class="q"><tspan class="code">always @(en) a = en &amp; b;</tspan></text>
+  <text x="360" y="126" class="detail">b が感度リストにない</text>
+  <text x="56" y="150" class="q"><tspan class="code">assign b = seen;</tspan></text>
+  <text x="360" y="150" class="detail">seen は最初の立ち上がりで 1 になる</text>
+  <text x="56" y="174" class="q"><tspan class="code">cp_stale: cover property (@(posedge clk) seen &amp;&amp; en &amp;&amp; !a);</tspan></text>
+  <rect x="36" y="212" width="444" height="268" rx="12" class="miss"/>
+  <text x="56" y="240" class="label">証明のモデル</text>
+  <text x="56" y="262" class="detail"><tspan class="code">a = en &amp; b</tspan> をいつも成り立つ式として読む</text>
+  <text x="226" y="290" class="small" text-anchor="middle">0</text>
+  <text x="288" y="290" class="small" text-anchor="middle">1</text>
+  <text x="350" y="290" class="small" text-anchor="middle">2</text>
+  <text x="412" y="290" class="small" text-anchor="middle">3</text>
+  <text x="56" y="290" class="small">サンプル</text>
+  <text x="56" y="316" class="q"><tspan class="code">en</tspan></text>
+  <text x="226" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="288" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="350" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="412" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="56" y="347" class="q"><tspan class="code">b</tspan></text>
+  <text x="226" y="347" class="q code" text-anchor="middle">0</text>
+  <text x="288" y="347" class="q code" text-anchor="middle">1</text>
+  <text x="350" y="347" class="q code" text-anchor="middle">1</text>
+  <text x="412" y="347" class="q code" text-anchor="middle">1</text>
+  <text x="56" y="378" class="q"><tspan class="code">a</tspan></text>
+  <text x="226" y="378" class="q code" text-anchor="middle">0</text>
+  <rect x="266" y="359" width="44" height="26" rx="6" class="review"/>
+  <text x="288" y="378" class="q code" text-anchor="middle">1</text>
+  <rect x="328" y="359" width="44" height="26" rx="6" class="review"/>
+  <text x="350" y="378" class="q code" text-anchor="middle">1</text>
+  <rect x="390" y="359" width="44" height="26" rx="6" class="review"/>
+  <text x="412" y="378" class="q code" text-anchor="middle">1</text>
+  <text x="56" y="409" class="q"><tspan class="code">cp_stale</tspan></text>
+  <text x="226" y="409" class="q" text-anchor="middle">—</text>
+  <text x="288" y="409" class="q" text-anchor="middle">—</text>
+  <text x="350" y="409" class="q" text-anchor="middle">—</text>
+  <text x="412" y="409" class="q" text-anchor="middle">—</text>
+  <text x="56" y="462" class="q">一度も成り立たない：到達不能と証明できる</text>
+  <rect x="500" y="212" width="444" height="268" rx="12" class="sim"/>
+  <text x="520" y="240" class="label">シミュレーション</text>
+  <text x="520" y="262" class="detail"><tspan class="code">en</tspan> が変わったときだけ <tspan class="code">a</tspan> を計算する</text>
+  <text x="690" y="290" class="small" text-anchor="middle">0</text>
+  <text x="752" y="290" class="small" text-anchor="middle">1</text>
+  <text x="814" y="290" class="small" text-anchor="middle">2</text>
+  <text x="876" y="290" class="small" text-anchor="middle">3</text>
+  <text x="520" y="290" class="small">サンプル</text>
+  <text x="520" y="316" class="q"><tspan class="code">en</tspan></text>
+  <text x="690" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="752" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="814" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="876" y="316" class="q code" text-anchor="middle">1</text>
+  <text x="520" y="347" class="q"><tspan class="code">b</tspan></text>
+  <text x="690" y="347" class="q code" text-anchor="middle">0</text>
+  <text x="752" y="347" class="q code" text-anchor="middle">1</text>
+  <text x="814" y="347" class="q code" text-anchor="middle">1</text>
+  <text x="876" y="347" class="q code" text-anchor="middle">1</text>
+  <text x="520" y="378" class="q"><tspan class="code">a</tspan></text>
+  <text x="690" y="378" class="q code" text-anchor="middle">0</text>
+  <rect x="730" y="359" width="44" height="26" rx="6" class="undecided"/>
+  <text x="752" y="378" class="q code" text-anchor="middle">0</text>
+  <rect x="792" y="359" width="44" height="26" rx="6" class="undecided"/>
+  <text x="814" y="378" class="q code" text-anchor="middle">0</text>
+  <rect x="854" y="359" width="44" height="26" rx="6" class="undecided"/>
+  <text x="876" y="378" class="q code" text-anchor="middle">0</text>
+  <text x="520" y="409" class="q"><tspan class="code">cp_stale</tspan></text>
+  <text x="690" y="409" class="q" text-anchor="middle">—</text>
+  <rect x="730" y="390" width="44" height="26" rx="6" class="undecided"/>
+  <text x="752" y="409" class="q" text-anchor="middle">成立</text>
+  <rect x="792" y="390" width="44" height="26" rx="6" class="undecided"/>
+  <text x="814" y="409" class="q" text-anchor="middle">成立</text>
+  <rect x="854" y="390" width="44" height="26" rx="6" class="undecided"/>
+  <text x="876" y="409" class="q" text-anchor="middle">成立</text>
+  <text x="520" y="462" class="q">3回成り立つ：実際には到達する</text>
+  <path d="M 258 480 V 512" class="link"/>
+  <path d="M 722 480 V 512" class="link"/>
+  <rect x="36" y="514" width="908" height="58" rx="12" class="undecided"/>
+  <text x="490" y="549" class="q" text-anchor="middle">UNR の答え：<tspan class="code">UNREACHABLE</tspan> だが <tspan class="code">FOUR_STATE_GAP</tspan> で候補にしない。感度リストを直して流し直す</text>
+</svg>

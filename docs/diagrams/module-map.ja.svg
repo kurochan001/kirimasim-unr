@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 724" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">モジュールと処理の順序</title>
+  <desc id="description">kirimasim_unr のモジュールを処理の順に6段に並べた図です。1段目の plan、coverage、keys、scan は入力を読んで照合します。2段目の screen、rtl、design、targets は設計と対応表を調べ、kirimasim の inspect と監視を加えた再実行を使います。3段目の baseline、backends、replay、vcd は、kirimasim-formal と native で到達例を探し、kirimasim で再生します。4段目の proof、certificates、induction、predicate は、informal shell の証明を Certifaiger と Kissat で検査します。5段目の simcheck、invariant、modelgap、unreachable は、取りこぼしを調べて判定と候補を決め、kirimasim が展開した設計を使います。6段目の report、regress、jsonutil、procs は、結果の書き出しと共通の処理です。cli が引数を読み、scan か analyze を呼びます。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="722" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">モジュールと処理の順序</text>
+  <text x="36" y="76" class="note">左の枠が UNR です。シミュレーションと証明は、右の外部プログラムに任せます。</text>
+  <rect x="24" y="100" width="596" height="572" rx="14" class="scope"/>
+  <text x="44" y="128" class="region">入力を読んで照合する</text>
+  <rect x="44" y="136" width="132" height="50" rx="8" class="box"/>
+  <text x="110" y="157" class="q" text-anchor="middle"><tspan class="code">plan</tspan></text>
+  <text x="110" y="176" class="small" text-anchor="middle">計画</text>
+  <rect x="184" y="136" width="132" height="50" rx="8" class="box"/>
+  <text x="250" y="157" class="q" text-anchor="middle"><tspan class="code">coverage</tspan></text>
+  <text x="250" y="176" class="small" text-anchor="middle">結果とカバレッジ</text>
+  <rect x="324" y="136" width="132" height="50" rx="8" class="box"/>
+  <text x="390" y="157" class="q" text-anchor="middle"><tspan class="code">keys</tspan></text>
+  <text x="390" y="176" class="small" text-anchor="middle">キー</text>
+  <rect x="464" y="136" width="132" height="50" rx="8" class="box"/>
+  <text x="530" y="157" class="q" text-anchor="middle"><tspan class="code">scan</tspan></text>
+  <text x="530" y="176" class="small" text-anchor="middle">照合と分類</text>
+  <text x="44" y="220" class="region">設計と対応表を調べる</text>
+  <rect x="44" y="228" width="132" height="50" rx="8" class="box"/>
+  <text x="110" y="249" class="q" text-anchor="middle"><tspan class="code">screen</tspan></text>
+  <text x="110" y="268" class="small" text-anchor="middle">形の検査</text>
+  <rect x="184" y="228" width="132" height="50" rx="8" class="box"/>
+  <text x="250" y="249" class="q" text-anchor="middle"><tspan class="code">rtl</tspan></text>
+  <text x="250" y="268" class="small" text-anchor="middle">文字列の読み取り</text>
+  <rect x="324" y="228" width="132" height="50" rx="8" class="box"/>
+  <text x="390" y="249" class="q" text-anchor="middle"><tspan class="code">design</tspan></text>
+  <text x="390" y="268" class="small" text-anchor="middle">計画との照合</text>
+  <rect x="464" y="228" width="132" height="50" rx="8" class="box"/>
+  <text x="530" y="249" class="q" text-anchor="middle"><tspan class="code">targets</tspan></text>
+  <text x="530" y="268" class="small" text-anchor="middle">対応表と監視</text>
+  <rect x="672" y="228" width="272" height="50" rx="10" class="sim"/>
+  <text x="808" y="249" class="small" text-anchor="middle" style="font-weight:650">kirimasim</text>
+  <text x="808" y="268" class="small" text-anchor="middle">inspect、監視を加えた再実行</text>
+  <path d="M 604 253 H 668" class="link" style="marker-start: url(#arrow)"/>
+  <text x="44" y="312" class="region">到達例を探して再生する</text>
+  <rect x="44" y="320" width="132" height="50" rx="8" class="box"/>
+  <text x="110" y="341" class="q" text-anchor="middle"><tspan class="code">baseline</tspan></text>
+  <text x="110" y="360" class="small" text-anchor="middle">基準再実行</text>
+  <rect x="184" y="320" width="132" height="50" rx="8" class="box"/>
+  <text x="250" y="341" class="q" text-anchor="middle"><tspan class="code">backends</tspan></text>
+  <text x="250" y="360" class="small" text-anchor="middle">検証器の起動</text>
+  <rect x="324" y="320" width="132" height="50" rx="8" class="box"/>
+  <text x="390" y="341" class="q" text-anchor="middle"><tspan class="code">replay</tspan></text>
+  <text x="390" y="360" class="small" text-anchor="middle">再生と照合</text>
+  <rect x="464" y="320" width="132" height="50" rx="8" class="box"/>
+  <text x="530" y="341" class="q" text-anchor="middle"><tspan class="code">vcd</tspan></text>
+  <text x="530" y="360" class="small" text-anchor="middle">波形の読み取り</text>
+  <rect x="672" y="320" width="272" height="50" rx="10" class="sim"/>
+  <text x="808" y="341" class="small" text-anchor="middle" style="font-weight:650">kirimasim-formal、native、kirimasim</text>
+  <text x="808" y="360" class="small" text-anchor="middle">探索と再生</text>
+  <path d="M 604 345 H 668" class="link" style="marker-start: url(#arrow)"/>
+  <text x="44" y="404" class="region">到達不能を証明する</text>
+  <rect x="44" y="412" width="132" height="50" rx="8" class="box"/>
+  <text x="110" y="433" class="q" text-anchor="middle"><tspan class="code">proof</tspan></text>
+  <text x="110" y="452" class="small" text-anchor="middle">証明の実行</text>
+  <rect x="184" y="412" width="132" height="50" rx="8" class="box"/>
+  <text x="250" y="433" class="q" text-anchor="middle"><tspan class="code">certificates</tspan></text>
+  <text x="250" y="452" class="small" text-anchor="middle">証明書の検査</text>
+  <rect x="324" y="412" width="132" height="50" rx="8" class="box"/>
+  <text x="390" y="433" class="q" text-anchor="middle"><tspan class="code">induction</tspan></text>
+  <text x="390" y="452" class="small" text-anchor="middle">帰納的検査</text>
+  <rect x="464" y="412" width="132" height="50" rx="8" class="box"/>
+  <text x="530" y="433" class="q" text-anchor="middle"><tspan class="code">predicate</tspan></text>
+  <text x="530" y="452" class="small" text-anchor="middle">式の取り込み</text>
+  <rect x="672" y="412" width="272" height="50" rx="10" class="sim"/>
+  <text x="808" y="433" class="small" text-anchor="middle" style="font-weight:650">informal shell、Certifaiger、Kissat</text>
+  <text x="808" y="452" class="small" text-anchor="middle">証明と、別のツールでの検査</text>
+  <path d="M 604 437 H 668" class="link" style="marker-start: url(#arrow)"/>
+  <text x="44" y="496" class="region">取りこぼしを調べる</text>
+  <rect x="44" y="504" width="132" height="50" rx="8" class="box"/>
+  <text x="110" y="525" class="q" text-anchor="middle"><tspan class="code">simcheck</tspan></text>
+  <text x="110" y="544" class="small" text-anchor="middle">波形との照合</text>
+  <rect x="184" y="504" width="132" height="50" rx="8" class="box"/>
+  <text x="250" y="525" class="q" text-anchor="middle"><tspan class="code">invariant</tspan></text>
+  <text x="250" y="544" class="small" text-anchor="middle">式の表示</text>
+  <rect x="324" y="504" width="132" height="50" rx="8" class="box"/>
+  <text x="390" y="525" class="q" text-anchor="middle"><tspan class="code">modelgap</tspan></text>
+  <text x="390" y="544" class="small" text-anchor="middle">2値との差</text>
+  <rect x="464" y="504" width="132" height="50" rx="8" class="unr"/>
+  <text x="530" y="525" class="q" text-anchor="middle"><tspan class="code">unreachable</tspan></text>
+  <text x="530" y="544" class="small" text-anchor="middle">判定と候補</text>
+  <rect x="672" y="504" width="272" height="50" rx="10" class="sim"/>
+  <text x="808" y="525" class="small" text-anchor="middle" style="font-weight:650">kirimasim</text>
+  <text x="808" y="544" class="small" text-anchor="middle">--dump-sir=1 で展開した設計</text>
+  <path d="M 604 529 H 668" class="link" style="marker-start: url(#arrow)"/>
+  <text x="44" y="588" class="region">結果を書く・共通の処理</text>
+  <rect x="44" y="596" width="132" height="50" rx="8" class="box"/>
+  <text x="110" y="617" class="q" text-anchor="middle"><tspan class="code">report</tspan></text>
+  <text x="110" y="636" class="small" text-anchor="middle">4つの JSON</text>
+  <rect x="184" y="596" width="132" height="50" rx="8" class="box"/>
+  <text x="250" y="617" class="q" text-anchor="middle"><tspan class="code">regress</tspan></text>
+  <text x="250" y="636" class="small" text-anchor="middle">formal.json</text>
+  <rect x="324" y="596" width="132" height="50" rx="8" class="box"/>
+  <text x="390" y="617" class="q" text-anchor="middle"><tspan class="code">jsonutil</tspan></text>
+  <text x="390" y="636" class="small" text-anchor="middle">JSON の読み書き</text>
+  <rect x="464" y="596" width="132" height="50" rx="8" class="box"/>
+  <text x="530" y="617" class="q" text-anchor="middle"><tspan class="code">procs</tspan></text>
+  <text x="530" y="636" class="small" text-anchor="middle">子プロセス</text>
+  <text x="808" y="122" class="region" text-anchor="middle">UNR の外のプログラム</text>
+  <text x="36" y="700" class="note"><tspan class="code">cli</tspan> が引数を読み、<tspan class="code">scan</tspan> か <tspan class="code">analyze</tspan> を呼びます。<tspan class="code">analyze</tspan> は上の段から順に進め、最後に <tspan class="code">manifest.json</tspan> を書きます。</text>
+</svg>

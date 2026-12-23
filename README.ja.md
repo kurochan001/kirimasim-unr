@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [カバレッジ別の対応状況](#カバレッジ別の対応状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
+[開発の状況](#開発の状況) · [カバレッジ別の対応状況](#カバレッジ別の対応状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [使い方の手引き](docs/user-guide.ja.md) · [理由コード一覧](docs/reasons.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
 
 [![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
 [![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
@@ -15,7 +15,7 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 
 未達の点ごとに、到達する入力列、到達不能の証明、または判断できない理由を示します。証明とレビューを分け、根拠が足りない点をカバレッジの分母から落としません。到達不能と判定した点もレビュー候補として出すだけで、除外を自動では適用しません。[シミュレータ本体の kirimasim](https://github.com/kurochan001/kirimasim) · [要求・動作仕様](docs/spec.ja.md)
 
-カバレッジや形式検証にまだ詳しくない人は、[UNR とは何か](docs/what-is-unr.ja.md)から読んでください。言葉の意味は[用語集](docs/glossary.ja.md)に、よくある疑問への答えは [FAQ](docs/faq.ja.md) にあります。
+カバレッジや形式検証にまだ詳しくない人は、[UNR とは何か](docs/what-is-unr.ja.md)から読んでください。自分の設計を調べるときは[使い方の手引き](docs/user-guide.ja.md)に沿って進めます。結果の理由の意味は[理由コード一覧](docs/reasons.ja.md)、言葉の意味は[用語集](docs/glossary.ja.md)に、よくある疑問への答えは [FAQ](docs/faq.ja.md) にあります。
 
 ## 開発の状況
 
@@ -61,7 +61,7 @@ cd kirimasim-unr
 ./check.sh                       # 単体試験（S01〜S15）と例題の scan
 ```
 
-`scan` は kirimasim が出力した結果ファイルとカバレッジファイルを読みます。例題を scan するには、先に [FSM の再現手順](docs/example/README.md)の手順1を kirimasim 0.6.1 で実行して `runs/example` を作り、次を実行します。
+`scan` は kirimasim が出力した結果ファイルとカバレッジファイルを読みます。例題を scan するには、先に [FSM の再現手順](docs/example/README.md)の手順1を kirimasim で実行して `runs/example` を作り、次を実行します。
 
 ```bash
 python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
@@ -91,7 +91,7 @@ python3 -m venv .venv
 
 `count` が1以上なら `HIT`、0なら `MISS`、未計測なら `UNSUPPORTED`（`UNMEASURED`）です。`--code-coverage` を付けると `design` が変わるため、計測なしの実行とは計画を分けます。
 
-`runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
+`runs/example` がないとき、`scan` はないファイルを示して終了2で止まります。`check.sh` はその場合 [tests/fixtures](tests/fixtures/README.md) の固定入力を使います。環境変数 `KIRIMASIM` に kirimasim の実行ファイル（いまの確認に使っている版は 0.7.1）を指定すると、手順1の実行と確認記録との照合も行います。詳しくは [tests/README.md](tests/README.md) にあります。
 
 [式と FSM の小回路](docs/example-u4/README.md) では、短絡とマスク、状態への到達と直接遷移を区別します。式と FSM の専用カウンターの期待値は波形から確認し、名前付き cover で到達例の再生と到達不能の証明を試します。
 
@@ -103,7 +103,7 @@ python3 -m venv .venv
 
 | 用意するもの | 使う場面 | 指定のしかた |
 | --- | --- | --- |
-| kirimasim 0.6.1 | 到達例の再生と基準再実行 | `--kirimasim` か環境変数 `KIRIMASIM` |
+| kirimasim（0.6.1 以降。いまの確認に使っている版は 0.7.1） | 到達例の再生と基準再実行 | `--kirimasim` か環境変数 `KIRIMASIM` |
 | フォークの `kirimasim-formal` と `informal`（同じディレクトリ） | `informal` を選んだとき | `--informal` か環境変数 `FORK` |
 | 独自版の `kirimasim-formal-native` | `native` を選んだとき | `--native` か環境変数 `NATIVE` |
 
@@ -134,7 +134,7 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 
 | 終了値 | `analyze` での意味 |
 | --- | --- |
-| 0 | 選んだ点がすべて既達か `REACHABLE` で、どの検証器にも問題がない |
+| 0 | 選んだ点がすべて既達か `REACHABLE` か `UNREACHABLE` で、どの検証器にも問題がない |
 | 2 | 計画・入力・対応付けの誤り（`formal.inputs` の書き漏らしを含む）、検証器の実行ファイルがない、仮定の矛盾（`INCONSISTENT`）、基準再実行の不一致、出力先が既にある |
 | 3 | 検証器の失敗や壊れた報告、到達例の構造検査・再生・到達時点の確認の失敗（`ERROR`）、2つの検証器の不一致（`DISAGREEMENT`） |
 | 4 | `INCONCLUSIVE`、`UNSUPPORTED`、試行0回、時間切れの点や検証器が残る |
@@ -146,7 +146,7 @@ python3 -m kirimasim_unr analyze docs/example/plan.json --out runs/analyze-01
 python3 -m kirimasim_unr analyze docs/example/plan.json --out "$ATTEMPT_OUT/unr" --regress-out "$ATTEMPT_OUT"
 ```
 
-判定と理由の一覧、仕様の範囲内で実装が決めたことは [HANDOFF.md](HANDOFF.md#u1-の実装記録2026年12月14日) にあります。検証器なしで動く試験の説明は [tests/README.md](tests/README.md) にあります。
+判定と理由の一覧は[理由コード一覧](docs/reasons.ja.md)、仕様の範囲内で実装が決めたことは [HANDOFF.md](HANDOFF.md#u1-の実装記録2026年12月14日) にあります。検証器なしで動く試験の説明は [tests/README.md](tests/README.md) にあります。
 
 ## U2b の証明を動かす
 
@@ -172,7 +172,7 @@ python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/ind
 
 例題 L0 では `state_11`（`cp_11`）が `UNREACHABLE` になり、レビュー候補が1件出ます（終了値0）。[例題 L1](docs/example-l1/README.md) では、教材が到達不能とした `default` の2項目と `gu-guard`、機能モードの契約の下の `gu-test` が `UNREACHABLE` になり、教材の強すぎる仮定の負例は `OVERCONSTRAINED` になります。
 
-レビュー候補（`review-candidates.json`）は、基準再実行（`--rerun-baseline`）をした、エラーや食い違いのない実行からだけ出します。2値の証明が4値のシミュレーションの動作を取りこぼすおそれがある点（モデルに X・Z のリテラルや未接続の信号がある、リセットの仮定なしに初期値のない状態がある、DUT に組み合わせループや再評価されないプロセスがある、など）も候補にしません。証明の不変条件は RTL の名前で候補に表示し（`invariant`）、基準再実行と到達例の再生の波形の、クロックごとの状態にも照らします（`simulation_check`）。破れたら InFormal のモデルと kirimasim の読み方が違うので `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）にします。候補には根拠のファイルのハッシュ、仮定と適用範囲、回帰の除外の行の下書きが付きますが、除外するかどうかは人がレビューで決めます。UNR は除外を適用しません。判定と理由の一覧は [HANDOFF.md](HANDOFF.md#u2b-の実装記録2026年12月14日) にあります。
+レビュー候補（`review-candidates.json`）は、基準再実行（`--rerun-baseline`）をした、エラーや食い違いのない実行からだけ出します。2値の証明が4値のシミュレーションの動作を取りこぼすおそれがある点（モデルに X・Z のリテラルや未接続の信号がある、リセットの仮定なしに初期値のない状態がある、DUT に組み合わせループや再評価されないプロセスがある、など）も候補にしません。証明の不変条件は RTL の名前で候補に表示し（`invariant`）、基準再実行と到達例の再生の波形の、クロックごとの状態にも照らします（`simulation_check`）。破れたら InFormal のモデルと kirimasim の読み方が違うので `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）にします。候補には根拠のファイルのハッシュ、仮定と適用範囲、回帰の除外の行の下書きが付きますが、除外するかどうかは人がレビューで決めます。UNR は除外を適用しません。候補にしない理由は[理由コード一覧](docs/reasons.ja.md#候補にしない理由)にあります。
 
 ## 何を判断するか
 
@@ -218,6 +218,10 @@ python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/ind
 | 読む資料 | 内容 |
 | --- | --- |
 | [UNR とは何か（はじめての人向け）](docs/what-is-unr.ja.md) | 未達の理由、UNR が出す3つの答え、Covered / Uncovered / UNR / undetermined との対応、全体の流れ、UNR がしないこと、いまできること |
+| [使い方の手引き](docs/user-guide.ja.md) | 自分の設計で未達の点を調べる手順。カウンターの例、計画の項目、条件を変えたときの答え、レビューの見方 |
+| [理由コード一覧](docs/reasons.ja.md) | `report.json` の理由ごとの意味、判定、終了値、次にすること |
+| [行・分岐・トグルの調べ方](docs/code-coverage.ja.md) | 対応表と監視、到達不能の証明を点の判定に使う条件、証明が見落とす動作、対応範囲 |
+| [内部構造](docs/architecture.ja.md) | モジュール、処理の順序、再生の時刻、証拠のファイル、信頼する範囲 |
 | [用語集](docs/glossary.ja.md) | カバレッジ、形式検証、UNR の入出力、scan の分類、判定、終了値、関連するツールの言葉 |
 | [FAQ](docs/faq.ja.md) | 判定の考え方、scan の終了値と警告の読み方、除外と運用についての疑問 |
 | [Z3 の解説](docs/z3.ja.md) | SMT ソルバー Z3 の答え（`sat`、`unsat`、`unknown`）、シリーズの中で Z3 を使う場所、BMC と証明での使われ方、UNR が答えをそのまま信じない理由 |

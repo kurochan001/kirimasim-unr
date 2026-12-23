@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 506" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">再生で到達時点を確かめる</title>
+  <desc id="description">例題の cp_10（状態 10）の到達例を、元の設計で再生する様子です。en は時刻 0、10、20 に1を与え、clk は時刻 5、15、25 に立ち上がります。立ち上がり直前の状態は、サンプル0が 00、サンプル1が 01、サンプル2が 10 です。立ち上がり2回で止めた再生では successes が 0、3回で止めた再生では 1 になります。0回から1回に増えたので、cp_10 はサンプル2で初めて成り立ったと分かります。立ち上がり直前の値も、全サンプルで到達例と比べます。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="504" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">再生で到達時点を確かめる</text>
+  <text x="36" y="76" class="note">例題の <tspan class="code">cp_10</tspan>（状態 <tspan class="code">10</tspan>）。到達例は「<tspan class="code">en=1</tspan> を続けると、サンプル2で届く」です。</text>
+  <path d="M 290 124 V 284" fill="none" stroke="#3f7cc4" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <text x="290" y="116" class="q accent" text-anchor="middle">サンプル0</text>
+  <path d="M 490 124 V 284" fill="none" stroke="#3f7cc4" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <text x="490" y="116" class="q accent" text-anchor="middle">サンプル1</text>
+  <path d="M 690 124 V 284" fill="none" stroke="#3f7cc4" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <text x="690" y="116" class="q accent" text-anchor="middle">サンプル2</text>
+  <text x="36" y="162" class="label code">clk</text>
+  <path d="M 190 168 H 290 V 142 H 390 V 168 H 490 V 142 H 590 V 168 H 690 V 142 H 790 V 168 H 830" fill="none" stroke="#476274" stroke-width="2.5"/>
+  <text x="36" y="212" class="label code">en</text>
+  <path d="M 190 192 H 830" fill="none" stroke="#476274" stroke-width="2.5"/>
+  <rect x="196" y="197" width="246" height="22" fill="#fff"/>
+  <text x="198" y="213" class="small">1 のまま。時刻 0、10、20 に与える</text>
+  <text x="36" y="268" class="label"><tspan class="code">{hi,lo}</tspan></text>
+  <rect x="191" y="244" width="98" height="34" rx="6" class="st"/>
+  <text x="240.0" y="267" class="label code" text-anchor="middle">00</text>
+  <rect x="291" y="244" width="198" height="34" rx="6" class="st"/>
+  <text x="390.0" y="267" class="label code" text-anchor="middle">01</text>
+  <rect x="491" y="244" width="198" height="34" rx="6" class="st-hot"/>
+  <text x="590.0" y="267" class="label code" text-anchor="middle">10</text>
+  <rect x="691" y="244" width="138" height="34" rx="6" class="st"/>
+  <text x="760.0" y="267" class="label code" text-anchor="middle">00</text>
+  <text x="36" y="306" class="small">時刻（ns）</text>
+  <text x="190" y="306" class="small code" text-anchor="middle">0</text>
+  <text x="290" y="306" class="small code" text-anchor="middle">5</text>
+  <text x="390" y="306" class="small code" text-anchor="middle">10</text>
+  <text x="490" y="306" class="small code" text-anchor="middle">15</text>
+  <text x="590" y="306" class="small code" text-anchor="middle">20</text>
+  <text x="690" y="306" class="small code" text-anchor="middle">25</text>
+  <text x="790" y="306" class="small code" text-anchor="middle">30</text>
+  <rect x="190" y="334" width="400" height="50" rx="10" class="box"/>
+  <text x="206" y="364" class="q">再生1　立ち上がり2回で止める</text>
+  <rect x="806" y="334" width="138" height="50" rx="10" class="undecided"/>
+  <text x="875" y="364" class="q" text-anchor="middle"><tspan class="code">successes</tspan> 0</text>
+  <rect x="190" y="398" width="600" height="50" rx="10" class="box"/>
+  <text x="206" y="428" class="q">再生2　立ち上がり3回で止める</text>
+  <rect x="806" y="398" width="138" height="50" rx="10" class="ok"/>
+  <text x="875" y="428" class="q" text-anchor="middle"><tspan class="code">successes</tspan> 1</text>
+  <text x="36" y="482" class="note">0回から1回に増えたので、<tspan class="code">cp_10</tspan> はサンプル2で初めて成り立ちます。立ち上がり直前の値も、全サンプルで到達例と比べます。</text>
+</svg>

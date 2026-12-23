@@ -15,7 +15,7 @@ kirimasim-unr is a proposed tool that sorts the coverage points a simulation did
 
 For each point that was not hit, it will give an input sequence that reaches the point, a proof that no input sequence can, or the reason it cannot decide. Proofs and reviews are kept separate, and a point without enough evidence stays in the coverage denominator. A point found unreachable only becomes a review candidate; the tool never applies an exclusion by itself. [kirimasim simulator](https://github.com/kurochan001/kirimasim) · [Specification (Japanese)](docs/spec.ja.md)
 
-If coverage or formal verification is new to you, start with [What UNR is (Japanese)](docs/what-is-unr.ja.md). The [glossary (Japanese)](docs/glossary.ja.md) explains the terms, and the [FAQ (Japanese)](docs/faq.ja.md) answers common questions.
+If coverage or formal verification is new to you, start with [What UNR is (Japanese)](docs/what-is-unr.ja.md). To examine your own design, follow the [user guide (Japanese)](docs/user-guide.ja.md); the [list of reason codes (Japanese)](docs/reasons.ja.md) says what each result means and what to do next. The [glossary (Japanese)](docs/glossary.ja.md) explains the terms, and the [FAQ (Japanese)](docs/faq.ja.md) answers common questions.
 
 ## Development status
 
@@ -61,7 +61,7 @@ cd kirimasim-unr
 ./check.sh                       # unit tests (S01–S15) and a scan of the example
 ```
 
-`scan` reads the result file and coverage file that kirimasim wrote. To scan the example, first run step 1 of the [FSM walkthrough](docs/example/README.md) with kirimasim 0.6.1 so that `runs/example` exists, then:
+`scan` reads the result file and coverage file that kirimasim wrote. To scan the example, first run step 1 of the [FSM walkthrough](docs/example/README.md) with kirimasim so that `runs/example` exists, then:
 
 ```bash
 python3 -m kirimasim_unr scan docs/example/plan.json --out runs/scan-01
@@ -91,7 +91,7 @@ If the result includes `files.coverage_sha256`, UNR checks the exact bytes of th
 
 A positive `count` gives `HIT` and zero gives `MISS`. An unmeasured point is `UNSUPPORTED` (`UNMEASURED`). The `--code-coverage` option changes `design`, so keep separate plans for runs with and without it.
 
-Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim 0.6.1 executable also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
+Without `runs/example`, `scan` stops with exit code 2 and names the missing file, and `check.sh` uses the fixed inputs in [tests/fixtures](tests/fixtures/README.md) instead. Setting `KIRIMASIM` to a kirimasim executable (0.7.1 is the version checked now) also runs step 1 and checks it against the run record; see [tests/README.md](tests/README.md).
 
 The [expression and FSM example (Japanese)](docs/example-u4/README.md) separates skipped and masked operands and distinguishes reaching two states from taking a direct transition. Waveforms provide reference counts. Named covers exercise witness replay and proof checking.
 
@@ -103,7 +103,7 @@ The plan's `formal.backends` selects the checkers: `informal` is the added CLI o
 
 | What | Needed for | How to name it |
 | --- | --- | --- |
-| kirimasim 0.6.1 | Replaying witnesses and the baseline re-run | `--kirimasim` or `KIRIMASIM` |
+| kirimasim (0.6.1 or later; 0.7.1 is the version checked now) | Replaying witnesses and the baseline re-run | `--kirimasim` or `KIRIMASIM` |
 | The fork's `kirimasim-formal` and `informal`, in the same directory | `informal` | `--informal` or `FORK` |
 | `kirimasim-formal-native` | `native` | `--native` or `NATIVE` |
 
@@ -122,7 +122,7 @@ Native bounded witnesses can include individual memory words such as `mem[0]` in
 
 With a native build supporting `--antecedents`, set `"native_antecedents": true` under `formal` to check whether assertion triggers can occur. `report.json` lists them under `analysis.backends.native.antecedents`. `sample` is the trigger and `completion_sample` is the last observation of the consequent. An earlier term can already fail when the full sequence extends beyond the bound. The diagnostic pass shares the time budget. A trigger missed within the bound supplies no proof and has no effect on review candidates.
 
-Before any checker starts, `inspect` of the replay kirimasim (P8 M1, 7576f3bf and later) checks that `simulation.instance` is an instance of `formal.top`, that `formal.clock` and `formal.inputs` match the DUT's input ports by name and width, If not, the command exits with code 2 and writes nothing. It also checks that every instance inside the DUT, and every parameter value, is the same as when the DUT is elaborated alone; if not (a testbench `defparam`, for example), the unhit points are `UNSUPPORTED`. The queries are kept in `evidence/inspect/`. With a kirimasim that has no `inspect`, the check is skipped.
+Before any checker starts, `inspect` of the replay kirimasim (P8 M1, 7576f3bf and later) checks that `simulation.instance` is an instance of `formal.top`, that `formal.clock` and `formal.inputs` match the DUT's input ports by name and width. If not, the command exits with code 2 and writes nothing. It also checks that every instance inside the DUT, and every parameter value, is the same as when the DUT is elaborated alone; if not (a testbench `defparam`, for example), the unhit points are `UNSUPPORTED`. The queries are kept in `evidence/inspect/`. With a kirimasim that has no `inspect`, the check is skipped.
 
 With `--rerun-baseline`, the original simulation runs again with its recorded arguments and seed, and the analysis starts only if the design and the coverage match; otherwise the command exits with code 2 and writes nothing. For the example at depth 3, `state_10` is `REACHABLE` at sample 2 with both witnesses, and `state_11` is `INCONCLUSIVE` (the native checker searched to depth 3 without a hit; the fork is undecided), so the exit code is 4.
 
@@ -134,7 +134,7 @@ Besides the four JSON files of `scan`, the output directory keeps the evidence u
 
 | Exit code | Meaning for `analyze` |
 | --- | --- |
-| 0 | Every selected point is hit or `REACHABLE`, and no checker had a problem |
+| 0 | Every selected point is hit, `REACHABLE` or `UNREACHABLE`, and no checker had a problem |
 | 2 | Plan, input or mapping error (including an input missing from `formal.inputs`), a missing checker executable, contradicting assumptions (`INCONSISTENT`), a baseline mismatch, or the output directory already exists |
 | 3 | Checker failure or broken report, a witness that fails the structural check, the replay or the reach-time check (`ERROR`), or the checkers disagree (`DISAGREEMENT`) |
 | 4 | `INCONCLUSIVE`, `UNSUPPORTED`, no attempts, or a timed-out point or checker remains |
@@ -146,7 +146,7 @@ With `--regress-out DIR`, the output also gets a `formal.json` (`kirimasim-regre
 python3 -m kirimasim_unr analyze docs/example/plan.json --out "$ATTEMPT_OUT/unr" --regress-out "$ATTEMPT_OUT"
 ```
 
-The verdicts and reasons, and the choices the implementation made within the specification, are in [HANDOFF.md (Japanese)](HANDOFF.md#u1-の実装記録2026年12月14日). [tests/README.md (Japanese)](tests/README.md) describes the tests that run without a checker.
+The verdicts and reasons are in the [list of reason codes (Japanese)](docs/reasons.ja.md), and the choices the implementation made within the specification in [HANDOFF.md (Japanese)](HANDOFF.md#u1-の実装記録2026年12月14日). [tests/README.md (Japanese)](tests/README.md) describes the tests that run without a checker.
 
 ## Running U2b proofs
 
@@ -172,7 +172,7 @@ In `formal`, the plan gives each assumption a role (`assumption_roles`: `reset` 
 
 In example L0, `state_11` (`cp_11`) becomes `UNREACHABLE` with one review candidate (exit 0). In [example L1 (Japanese)](docs/example-l1/README.md), the two `default` items and `gu-guard` that the handbook calls unreachable, and `gu-test` under the functional-mode contract, become `UNREACHABLE`; the handbook's overconstraining assumption gives `OVERCONSTRAINED`.
 
-Review candidates (`review-candidates.json`) come only from runs with the baseline rerun (`--rerun-baseline`) and without errors or disagreements. Points where the two-valued proof may miss what the four-valued simulation does (an X or Z literal or an undriven signal in the model, or states without an initial value and no reset assumption) are not candidates either. Each candidate shows the proof's invariant over RTL names (`invariant`), and UNR checks that invariant at every clock of the baseline rerun and of the witness replays (`simulation_check`); a state that breaks it means InFormal's model and kirimasim read the DUT differently, and the point becomes `DISAGREEMENT` (`INVARIANT_AGAINST_SIMULATION`). Each carries the hashes of its evidence, the assumptions and scope, and a draft of the regression exclusion row; a person decides in review whether to exclude. UNR applies no exclusion. The verdicts and reasons are listed in [HANDOFF.md (Japanese)](HANDOFF.md#u2b-の実装記録2026年12月14日).
+Review candidates (`review-candidates.json`) come only from runs with the baseline rerun (`--rerun-baseline`) and without errors or disagreements. Points where the two-valued proof may miss what the four-valued simulation does (an X or Z literal or an undriven signal in the model, states without an initial value and no reset assumption, or a combinational loop or a process that is not re-evaluated in the DUT, for example) are not candidates either. Each candidate shows the proof's invariant over RTL names (`invariant`), and UNR checks that invariant at every clock of the baseline rerun and of the witness replays (`simulation_check`); a state that breaks it means InFormal's model and kirimasim read the DUT differently, and the point becomes `DISAGREEMENT` (`INVARIANT_AGAINST_SIMULATION`). Each carries the hashes of its evidence, the assumptions and scope, and a draft of the regression exclusion row; a person decides in review whether to exclude. UNR applies no exclusion. The reasons for withholding a candidate are in the [list of reason codes (Japanese)](docs/reasons.ja.md#候補にしない理由).
 
 ## What it decides
 
@@ -218,6 +218,10 @@ The design documents are in Japanese for now.
 | Document | Contents |
 | --- | --- |
 | [What UNR is, for beginners](docs/what-is-unr.ja.md) | Why points are missed, the three answers UNR gives, how they map to Covered / Uncovered / UNR / undetermined, the overall flow, what UNR does not do, what works today |
+| [User guide](docs/user-guide.ja.md) | How to examine the missed points of your own design: a counter as the example, the plan fields, how the answer changes with the conditions, reviewing candidates |
+| [Reason codes](docs/reasons.ja.md) | The meaning, verdict, exit code and next step of every reason in `report.json` |
+| [Lines, branches and toggles](docs/code-coverage.ja.md) | Target tables and monitors, when a target's proof counts for its point, behaviour a proof misses, supported range |
+| [Internals](docs/architecture.ja.md) | Modules, order of work, replay timing, evidence files, what is trusted |
 | [Glossary](docs/glossary.ja.md) | Terms of coverage, formal verification, UNR's inputs and outputs, scan classes, verdicts, exit codes and related tools |
 | [FAQ](docs/faq.ja.md) | How verdicts are decided, how to read scan's exit codes and warnings, exclusions and day-to-day use |
 | [Z3 explained](docs/z3.ja.md) | The answers of the SMT solver Z3 (`sat`, `unsat`, `unknown`), where the series uses it, how it serves bounded checks and proofs, and why UNR does not take its answers as given |

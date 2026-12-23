@@ -322,6 +322,8 @@ REGRESS=/path/to/kirimasim-regress ./check.sh
 FORK=/path/to/kirimasim-formal NATIVE=/path/to/kirimasim-formal-native KIRIMASIM=/path/to/kirimasim ./check.sh
 ```
 
+`test_example_counter.py` は、[使い方の手引き](../docs/user-guide.ja.md)の例を確かめます。計画と対応表が DUT に合うことは、ツールなしで調べます。`FORK`、`NATIVE`、`KIRIMASIM`、`PROOF_TOOLS` をすべて指定すると、手引きの結果と「条件を変えたときの答え」の表も確かめます。DUT を変えたら、対応表を作り直してください。
+
 ## 実際の kirimasim で確かめる試験
 
 `test_example_kirimasim.py` は、環境変数 `KIRIMASIM` に kirimasim 0.6.1 の実行ファイルを指定したときだけ実行します。例題の手順1を一時ディレクトリで実行し、[確認記録](../docs/example/README.md#確認記録)と照合してから、実出力で S01・S02 を確かめます。指定がないときは「未実施」として skip します。2026年12月13日に kirimasim 0.6.1 の 1210d784、64047b27、7576f3bf で3件とも合格しました。

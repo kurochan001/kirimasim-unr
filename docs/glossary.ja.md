@@ -28,7 +28,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | カバレッジ | 検証で確かめたい状況を列挙し、それがシミュレーションで起きたかを数えて、検証の進み具合を測るものです |
 | カバレッジ点（測定点） | 数える対象の1つ1つです。UNR の文書では単に「点」とも呼びます |
 | 機能カバレッジ | 検証担当者が仕様をもとに書くカバレッジです。`cover property` や covergroup で書きます |
-| コードカバレッジ | RTL のコードから機械的に作るカバレッジです。文、分岐、トグル、式、FSM の状態と遷移などがあります。kirimasim 本体では P12 で、2026年12月14日の main には行・分岐・トグル（`--code-coverage`）が入っています。UNR の `scan` は行・分岐・トグルを既達と未達に分類します。未達の点は、手書きの対応表があれば探索・証明できます（行・分岐は U3a〜U3c、レジスタのトグルは U4a）。目標を作る生成器は開発予定です |
+| コードカバレッジ | RTL のコードから機械的に作るカバレッジです。文、分岐、トグル、式、FSM の状態と遷移などがあります。kirimasim 0.7.1 は、行・分岐・トグル・式・FSM を `--code-coverage` で数えます。UNR の `scan` はどれも既達と未達に分類します。行・分岐・トグルの未達は、対応表があれば探索・証明できます（[調べ方](code-coverage.ja.md)） |
 | 行・分岐の点（`line`、`branch`） | kirimasim の `--code-coverage` が数えるコードの点です。`line` は手続き文に入った回数、`branch` は `if` の `true`・`false` や `case` の項目が選ばれた回数（`count`）です。点は種類、インスタンスの完全階層名、位置（`source`）、番号（`ordinal`。同じ種類・インスタンス・位置の中の通し番号）で決まり、`arm` が分岐の方向を表します。宣言の初期化やループの判定のように数えない点は、理由付きで `unmeasured` に並びます |
 | `cover property` | 条件が成り立ったかを数える SystemVerilog の文です。UNR はラベル（名前）を付けたものを扱います。例：`cp_10: cover property (@(posedge clk) hi && !lo);` |
 | `cover sequence` | 複数のサンプルにまたがる並び（系列）が現れたかを数える文です。U0 は対応していません |
@@ -60,7 +60,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | IC3／PDR、k 帰納法 | 帰納的不変条件を自動で探し、深さに限りのない証明をする手法です。例題の参考実験では、上流の InFormal の IC3 が `cp_11` を `unreachable` と答えました |
 | 証明書 | 検証器が証明と一緒に出す、別のツールで検査できる記録です。上流の InFormal のシェルは、到達不能の cover には AIGER 形式の証明回路（不変条件）を、到達した cover にはトレースを出します。UNR は U2b でこれを使います |
 | Certifaiger、AIGER ツール、Kissat | 証明書を InFormal とは独立に検査するツールです。Certifaiger が証明回路から条件の回路を作り、AIGER ツールの `aigsplit`・`aigtocnf` で論理式（CNF）にし、SAT ソルバー Kissat がすべて満たせない（`unsat`）ことを確かめます。トレースは AIGER ツールの `aigsim` で確かめます。版はフォークの third-party.md の固定版です |
-| 経路 A、経路 B | 到達不能の証明を確かめる2つの方法です（[仕様の PR-01](spec.ja.md#pr-01証明の採用条件)）。経路 A は上流シェルの証明書を独立の検査器で確かめる方法で、U2b で実装しました。確かめる対象は InFormal が作ったビットレベルのモデルなので、SystemVerilog の展開は InFormal を信頼します。経路 B は独自版の帰納的検査で、SV の展開も共有しません（独自版の要求 N2 を待つ） |
+| 経路 A、経路 B | 到達不能の証明を確かめる2つの方法です（[仕様の PR-01](spec.ja.md#pr-01証明の採用条件)）。経路 A は上流シェルの証明書を独立の検査器で確かめる方法で、U2b で実装しました。確かめる対象は InFormal が作ったビットレベルのモデルなので、SystemVerilog の展開は InFormal を信頼します。経路 B は独自版の帰納的検査で、SV の展開も共有しません。1ビットの信号だけの設計で使えます（`proof.routes` の `induction`） |
 | 独立検査 | 証明を出したツールとは別の仕組みで、その証明が正しいかを確かめることです。UNR は独立検査を通った証明だけを使い、どこまで確かめたかを候補の `checked_scope` に書きます |
 | ソルバー | 論理式を満たす値があるかを調べるプログラムです。SAT ソルバー（CaDiCaL、Kissat など）や SMT ソルバー（Z3 など）があります |
 | Z3 | SMT ソルバーです。条件を満たす値の組があれば `sat` とその一例（モデル）を、なければ `unsat` を、結論を出せなければ `unknown` を返します。このシリーズでは kirimasim-formal-native の BMC と、kirimasim 本体の制約付きランダム化が使います。UNR 自身は直接使いません。詳しくは [Z3 の解説](z3.ja.md)にあります |
@@ -90,6 +90,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | 必須の動作 | 計画の `formal.required` に並べる、仮定の下でも必ず到達しなければならない cover です。仮定を使う証明では、仮定の役割によらず1つ以上が必要です。1つでも到達不能になれば、仮定が強すぎるとして `OVERCONSTRAINED` にします。教材の `goals` と同じものです |
 | 不変条件の照らし合わせ | 検査器が認めた不変条件を、基準再実行と到達例の再生の波形の、クロックごとの状態に照らす UNR の検査です。破れたら InFormal のモデルと kirimasim の読み方が違うので `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）にします。試験が通った状態しか見ないので、到達不能の根拠にはなりません |
 | 4値と2値の差 | kirimasim のシミュレーションは 0、1、X、Z の4値、証明のモデルは 0 と 1 の2値です。X・Z のリテラル、未接続の信号、初期値のない状態は、2値のモデルでは任意の値になり、`case` の `default` のような X でだけ通る経路を取りこぼします。組み合わせループや感度リストの漏れのように、シミュレーションの実行の仕方で値が変わる書き方もあります。UNR はこのおそれがある到達不能の点を候補にしません（`FOUR_STATE_GAP`、`UNINITIALIZED_STATE`） |
+| 生成器（`unr-targets`） | 行と分岐の対応表を、DUT のソースから作るツールです。測定点の位置と番号の規則が kirimasim と同じでなければならないので、2026年12月23日に kirimasim の付属ツールにしました。0.7.1 では、このリポジトリの [tools/targets](../tools/targets/README.md) をビルドして使います |
 | 生成目標と対応表 | 行や分岐の点には `cover property` がないので、点を実行する条件を式にした「目標」を作り、DUT の写しに `cover property`（`unr_t_<目標>`）として加えて検証器に探させます（U3b）。どの点にどの目標を使うかを書いたものが対応表（計画の `code_targets`、`kirimasim-unr.targets/1`）です。UNR は対応表を信頼せず、測定との対応、監視を加えた再実行での回数、分岐文の向きの網羅と排他（`unr_x_<文>`）を確かめ、通らない目標の点を `MAPPING_ERROR` にします。到達例は監視のない元の DUT で再生し、その点の `count` が初めて増える時点を確かめます。証明（U3c）では、目標の到達不能に加えて、点の文から `always_ff` の直下の文までの構造の監視（網羅・排他と、文の条件と囲む向きの条件の一致）の到達不能も証明し、対応表の回数を2つ以上の実行（`code_target_runs`）で比べたときだけ、点を `UNREACHABLE` にします。この条件を UNR は「錨」と呼び、欠ければ `MAPPING_NOT_PROVEN` です。例は[U3 の基準回路](example-u3/README.md)にあります |
 | `point_key`、`model_key`、`run_key` | 点、形式検証のモデル、実行の条件をそれぞれ表すハッシュ（SHA-256）です。別の設計や条件で得た判定を、誤って使い回さないために使います |
 | `proof_key` | 上流シェルの証明の1回の実行を表すハッシュです。`analyze` はその証拠（Tcl、報告、証明書、検査の記録）を `evidence/<proof_key>/` に置きます |
@@ -99,7 +100,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | `NOT_REACHED` | 独自版が、決めた深さまでのすべてのサンプルを調べて到達例がなかったと報告する状態です。UNR は `INCONCLUSIVE`（理由 `NOT_REACHED_WITHIN_DEPTH`）にします。深さの先で届くかもしれないので、到達不能とは言いません。フォークにはこの状態がなく、見つからなければ `INCONCLUSIVE` です |
 | 通知（notices） | 到達例で `REACHABLE` と決まった点で、もう一方の検証器が時間切れになったり壊れた出力を返したりしたことの記録です。判定は変えず、`report.json` の点の `notices` に残して終了値を上げます |
 | `manifest.json` | 出力先に最後に書くファイルです。入力と生成物のハッシュ、実行条件、終了値を記録します。これがない出力先は未完成です |
-| 段階（U0〜U5） | UNR の開発段階です。U0 で読み、U1 で到達例を探して再生し、U2 で証明を検査してレビュー候補を出し（U2b の経路 A は実装済み）、U3〜U5 でコードカバレッジなどに広げます（U3・U4 の読み取りと、U3a〜U3c の対応表による行・分岐の探索・再生・証明は実装済み）。詳しくは[仕様の第2節](spec.ja.md#2-開発段階)にあります |
+| 段階（U0〜U5） | UNR の開発段階です。U0 で読み、U1 で到達例を探して再生し、U2 で証明を検査してレビュー候補を出し（U2b の経路 A は実装済み）、U3〜U5 でコードカバレッジなどに広げます（行・分岐とレジスタのトグルの探索・再生・証明、式・FSM の分類は実装済み）。詳しくは[仕様の第2節](spec.ja.md#2-開発段階)にあります |
 | 例題（L0〜L3） | 段階ごとに使う回路です。L0 は2ビットの FSM、L1 は教材 `local-coverage-unreachable` の回路です。詳しくは[開発の優先順位](development-priorities.ja.md#例題のはしご)にあります |
 
 ## scan の分類
@@ -109,7 +110,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 | 分類 | 条件 | 意味 |
 |---|---|---|
 | `HIT` | `successes` が1以上（行・分岐の点は `count` が1以上） | 既達です |
-| `MISS` | `attempts` が1以上で `successes` が0（行・分岐の点は `count` が0） | 未達です。`analyze` が検証器で調べる対象になります（行・分岐の点は、探索の目標を作れるようになるまで `UNSUPPORTED`） |
+| `MISS` | `attempts` が1以上で `successes` が0（行・分岐の点は `count` が0） | 未達です。`analyze` が検証器で調べる対象になります（行・分岐・トグルの点は対応表が要ります。式・FSM の点は `UNSUPPORTED`） |
 | `NO_ATTEMPT` | `attempts` が0 | 一度も調べられていません。クロック、無効化、実行時間、計測の設定を確かめる必要があります。未達には数えず、除外もできません |
 | `UNSUPPORTED` | U0 が扱わない種類 | `cover sequence`、bin、cross、未計測の点です。種類ごとに件数を残します |
 | `MAPPING_ERROR` | 1対1に照合できない | 点が見つからない、種類や行・列が違う、同じ名前の行が複数ある、などです。その点の解析を止めます |
@@ -148,7 +149,7 @@ UNR の文書に出てくる言葉を、はじめての人向けに短く説明�
 |---|---|
 | [kirimasim](https://github.com/kurochan001/kirimasim) | SystemVerilog シミュレータ本体です。UNR は結果ファイルとカバレッジを読み、到達例の再生に使います |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | 形式検証ツール InFormal のフォークです。Rust 製の追加 CLI が svlang と CaDiCaL で BMC を行い、到達例を VCD で出力します |
-| [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) | C++ の slang と Z3 による独自の検証器です。1ビットの同期回路の BMC を行い、到達例を JSON で出力します |
+| [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native) | C++ の slang と Z3 による独自の検証器です。1ビットと多ビットの同期回路の BMC と、1ビットの回路の帰納的検査を行います。到達例は JSON で出力します |
 | [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | 2つの検証器の共通仕様と試験です |
 | [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) | 検証計画に沿って回帰テストを実行するツールです。承認した除外はこちらの計画に書きます |
 | [kirima-meta](https://github.com/kurochan001/kirima-meta) | シリーズのリポジトリの版をまとめて管理します。kirimasim-unr も管理対象です |

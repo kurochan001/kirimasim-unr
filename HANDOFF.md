@@ -173,6 +173,23 @@ D6 の置き場所を本体（kirimasim）の付属ツールに決め、同じ�
 
 **残した点**　本体の Linux と GCC でのビルドは、本体の CI の結果待ちです。配布用のワークフローは、GitHub 上ではまだ動かしていません。次のリリースの前に、`upload` を付けない手動実行で確かめてください。`unr-targets` を含む本体のリリースが出たら、`tools/targets` を消し、固定版の一覧を更新します。
 
+### 利用者向けの文書
+
+文書を4つと図を6つ加え、古くなった説明を直しました。`kirimasim_unr/`、仕様、計画と結果の形式は変えていません。
+
+| 文書 | 内容 | 図 |
+|---|---|---|
+| [使い方の手引き](docs/user-guide.ja.md) | 自分の設計で未達の点を調べる手順、計画の項目、条件を変えたときの答え | `user-guide-steps` |
+| [理由コード一覧](docs/reasons.ja.md) | 理由ごとの意味、判定、終了値、次にすること | `candidate-gate` |
+| [行・分岐・トグルの調べ方](docs/code-coverage.ja.md) | 対応表、監視、錨、証明が見落とす動作 | `target-anchor`、`four-state-gap` |
+| [内部構造](docs/architecture.ja.md) | モジュール、処理の順序、再生の時刻、証拠のファイル、信頼する範囲 | `module-map`、`replay-timing` |
+
+1. **例題**　手引きの例は、0から9まで数える[カウンター](docs/example-counter)です。9で戻る側（テスト不足）が `REACHABLE`、9を超えた側（防御用の分岐）が `UNREACHABLE` になります。`tests/test_example_counter.py` が、手引きの結果と、計画を1か所ずつ変えたときの表を実際のツールで確かめます。
+2. **直した説明**　FAQ、UNR とは何か、用語集、Z3 の解説、README は、経路 B、U2c、生成器を未着手とし、`--code-coverage` の実行を受け付けないと書いていました。`unr-flow` と `scan-order` の図も、式・FSM の分類に合わせました。
+3. **生成器の制限**　`unr-targets` は、`assume`、`assert`、`cover property` を含む DUT を終了値2で断ります。そのため、リセットの仮定が要る設計では、足す前の DUT で対応表を作り、`source_sha256` を手で直す必要があります（[手順](docs/user-guide.ja.md#リセットで初期化する設計)）。本体の側でこれらを読み飛ばせるようにすれば、この手間はなくなります。
+
+**試験**　0.7.1、フォーク `8cc1215`、独自版 `350488c` で568件すべてが合格しました（3件追加、スキップ0件、Python 3.12.14、macOS）。外部ツールなしの Python 3.14.7 では438件が合格、130件がスキップです。手引きの手順1〜5のコマンドは、文書から抜き出してそのまま実行し、載せた出力と同じになることを確かめました。Linux では試していません。
+
 ## 12月22日の試験
 
 `c29566a` を、同じ日に公開された kirimasim 0.7.1 で試験しました。0.7.1 は `sources`（K1）、式（`code-3`）、FSM（`code-4`）のカバレッジを出力する最初の版です。この試験では `kirimasim_unr/` のコードを変えていません。続けて、式・FSM の照合の自動化、フォークと独自版の新しい版との組み合わせ、仕様の固定版の更新をしました（[下の節](#式fsm-の自動試験と新しい検証器)）。
@@ -299,11 +316,12 @@ D6 の[試作ツール](tools/targets/README.md)が、1ビット同士の `if (e
 
 ## 現在地
 
-- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3・U4 の入口（行・分岐・トグルの読み取りと分類）、`kirimasim inspect` による計画と設計の照合、U1d の回帰向けの `formal.json`、U3a〜U3c（手書きの対応表による行・分岐の探索、再生、証明）、U4a（同じくレジスタのトグル）を実装した Python パッケージ `kirimasim_unr` です。経路 B、コードの点の目標の生成器、式・条件と FSM の探索と証明（U4b〜）、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
+- 収録物は仕様、受け入れ試験案、手動で動かせる RTL・テストベンチ・検証計画・Tcl、例題 L1 と、U0 の `scan`、U1a〜U1c の `analyze`、U2b の経路 A、U3・U4 の入口（行・分岐・トグルの読み取りと分類）、`kirimasim inspect` による計画と設計の照合、U1d の回帰向けの `formal.json`、U3a〜U3c（手書きの対応表による行・分岐の探索、再生、証明）、U4a（同じくレジスタのトグル）を実装した Python パッケージ `kirimasim_unr` です。その後、1ビットの帰納的検査（経路 B、U2c）、式・FSM の分類、行と分岐の対応表の生成器（`tools/targets`。以後は本体の `unr-targets`）、2値のモデルにない動作の検査が加わりました。式・条件と FSM の探索と証明（U4b〜）、CI、実際の除外処理はまだありません。UNR は除外を自動で適用しません。
 - 2026年12月13日に計画をレビューし、仕様を 0.2 にしました。変更の理由と確認した範囲は[レビューの記録](docs/notes/plan-review-2026-12-13.ja.md)にあります。計画の例には `formal.inputs` が加わっています。
 - [固定版の一覧](docs/spec.ja.md) は検証時の記録です。ローカルの各 HEAD や実行ファイルが自動で切り替わることはありません。版が異なるときは出力差を確認してから更新してください。
 - 現行の kirimasim 0.6.1 には名前付き `cover property` の `directives` があります。既存の `points` は機能カバレッジの bin です。2026年12月14日の main（93613a0b）には P12 M1〜M3 の `--code-coverage=line,branch,toggle` があり、カバレッジに `code` の欄が加わります（U3・U4 の入口で対応）。P8 M1 の `kirimasim inspect` は 7576f3bf 以降にあり、`analyze` が使います（ない本体では照合を飛ばします）。
 - kirima-meta の管理対象です（[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6)）。スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) には 45876d9 が記録されています。
+- 利用者向けに[使い方の手引き](docs/user-guide.ja.md)、[理由コード一覧](docs/reasons.ja.md)、[行・分岐・トグルの調べ方](docs/code-coverage.ja.md)、コードを読む人向けに[内部構造](docs/architecture.ja.md)があります。何を変えたらどれを直すかは[内部構造の表](docs/architecture.ja.md#変えるときに合わせて直すもの)にあります。
 - はじめての人向けに、[UNR とは何か](docs/what-is-unr.ja.md)、[用語集](docs/glossary.ja.md)、[FAQ](docs/faq.ja.md)、[Z3 の解説](docs/z3.ja.md) があります。説明の図は `docs/diagrams/` の SVG（`fsm-example`、`unr-flow`、`scan-order`、`bmc-unrolling`、`induction`、`certificate-check`、`coverage-states`）で、`fsm-example` は [FSM の再現手順](docs/example/README.md) でも使っています。仕様や `scan` の判定順を変えたときは、この4つの記述と図も合わせて直してください。
 - 共通の2つの CLI は有界探索です。非有界の証明は、フォークに同梱の上流シェル（`informal shell --certificate`）を UNR が直接呼んで得ています（U2b）。
 

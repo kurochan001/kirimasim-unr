@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 690" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">UNREACHABLE がレビュー候補になる条件</title>
+  <desc id="description">証明書を確かめた UNREACHABLE の点について、6つの条件を調べます。必須の動作の点ではないこと（違えば REQUIRED_BEHAVIOUR）、同じ実行にエラーや食い違いがないこと（RUN_HAS_PROBLEMS）、元のシミュレーションを再現したこと（BASELINE_NOT_RERUN）、パラメーターの値を確かめたこと（PARAMETERS_UNCONFIRMED）、4値の動作を取りこぼさないこと（FOUR_STATE_GAP）、状態の初期値が決まっていること（UNINITIALIZED_STATE）です。全部を満たせばレビュー候補として review-candidates.json に PENDING で出します。1つでも欠ければ候補にせず、判定は UNREACHABLE のまま、withheld に理由を全部残します。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="688" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">UNREACHABLE がレビュー候補になる条件</text>
+  <text x="36" y="76" class="note">6つの条件はすべて調べ、欠けたものを全部記録します。</text>
+  <rect x="36" y="100" width="410" height="54" rx="12" class="review"/>
+  <text x="241.0" y="133.0" class="label" text-anchor="middle"><tspan class="code">UNREACHABLE</tspan>（証明書を確かめた）</text>
+  <path d="M 241 154 V 182" class="link"/>
+  <rect x="36" y="184" width="410" height="48" rx="10" class="box"/>
+  <text x="56" y="214" class="q">必須の動作の点ではない</text>
+  <path d="M 446 208 H 516" class="link bad"/>
+  <text x="481" y="200" class="small" text-anchor="middle">いいえ</text>
+  <rect x="518" y="184" width="426" height="48" rx="10" class="undecided"/>
+  <text x="534" y="204" class="q"><tspan class="code">REQUIRED_BEHAVIOUR</tspan></text>
+  <text x="534" y="223" class="small">除外せず、不具合の候補として調べる</text>
+  <path d="M 241 232 V 252" class="link"/>
+  <rect x="36" y="254" width="410" height="48" rx="10" class="box"/>
+  <text x="56" y="284" class="q">同じ実行にエラーや食い違いがない</text>
+  <path d="M 446 278 H 516" class="link bad"/>
+  <text x="481" y="270" class="small" text-anchor="middle">いいえ</text>
+  <rect x="518" y="254" width="426" height="48" rx="10" class="undecided"/>
+  <text x="534" y="274" class="q"><tspan class="code">RUN_HAS_PROBLEMS</tspan></text>
+  <text x="534" y="293" class="small">その点の理由を先に解決する</text>
+  <path d="M 241 302 V 322" class="link"/>
+  <rect x="36" y="324" width="410" height="48" rx="10" class="box"/>
+  <text x="56" y="354" class="q">元のシミュレーションを再現した</text>
+  <path d="M 446 348 H 516" class="link bad"/>
+  <text x="481" y="340" class="small" text-anchor="middle">いいえ</text>
+  <rect x="518" y="324" width="426" height="48" rx="10" class="undecided"/>
+  <text x="534" y="344" class="q"><tspan class="code">BASELINE_NOT_RERUN</tspan></text>
+  <text x="534" y="363" class="small">--rerun-baseline を付けて流し直す</text>
+  <path d="M 241 372 V 392" class="link"/>
+  <rect x="36" y="394" width="410" height="48" rx="10" class="box"/>
+  <text x="56" y="424" class="q">パラメーターの値を確かめた</text>
+  <path d="M 446 418 H 516" class="link bad"/>
+  <text x="481" y="410" class="small" text-anchor="middle">いいえ</text>
+  <rect x="518" y="394" width="426" height="48" rx="10" class="undecided"/>
+  <text x="534" y="414" class="q"><tspan class="code">PARAMETERS_UNCONFIRMED</tspan></text>
+  <text x="534" y="433" class="small">inspect のある kirimasim を使うか、申告する</text>
+  <path d="M 241 442 V 462" class="link"/>
+  <rect x="36" y="464" width="410" height="48" rx="10" class="box"/>
+  <text x="56" y="494" class="q">4値の動作を取りこぼさない</text>
+  <path d="M 446 488 H 516" class="link bad"/>
+  <text x="481" y="480" class="small" text-anchor="middle">いいえ</text>
+  <rect x="518" y="464" width="426" height="48" rx="10" class="undecided"/>
+  <text x="534" y="484" class="q"><tspan class="code">FOUR_STATE_GAP</tspan></text>
+  <text x="534" y="503" class="small">理由の文にある信号や行を直す</text>
+  <path d="M 241 512 V 532" class="link"/>
+  <rect x="36" y="534" width="410" height="48" rx="10" class="box"/>
+  <text x="56" y="564" class="q">状態の初期値が決まっている</text>
+  <path d="M 446 558 H 516" class="link bad"/>
+  <text x="481" y="550" class="small" text-anchor="middle">いいえ</text>
+  <rect x="518" y="534" width="426" height="48" rx="10" class="undecided"/>
+  <text x="534" y="554" class="q"><tspan class="code">UNINITIALIZED_STATE</tspan></text>
+  <text x="534" y="573" class="small">初期値か、リセットの仮定を加える</text>
+  <path d="M 241 582 V 602" class="link"/>
+  <rect x="36" y="604" width="410" height="62" rx="12" class="ok"/>
+  <text x="241.0" y="631.0" class="label" text-anchor="middle">レビュー候補</text>
+  <text x="241.0" y="652.0" class="detail" text-anchor="middle"><tspan class="code">review-candidates.json</tspan> に <tspan class="code">PENDING</tspan> で出す</text>
+  <rect x="518" y="604" width="426" height="62" rx="12" class="plain"/>
+  <text x="731.0" y="631.0" class="label" text-anchor="middle">候補にしない</text>
+  <text x="731.0" y="652.0" class="detail" text-anchor="middle">判定は <tspan class="code">UNREACHABLE</tspan> のまま。<tspan class="code">withheld</tspan> に理由を全部残す</text>
+</svg>

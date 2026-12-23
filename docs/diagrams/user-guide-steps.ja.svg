@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 494" role="img" aria-labelledby="title description" xml:lang="ja">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">自分の設計を調べる手順</title>
+  <desc id="description">手順は7つです。1でカバレッジ付きのシミュレーションを2つ以上実行し、2で unr-targets を使って行と分岐の対応表を作り、3で計画 plan.json を書きます。4の scan で既達と未達を確かめ、5の analyze で到達例の再生と証明書の検査をし、6で report.json の判定と理由を読みます。REACHABLE の点は到達例を参考にテストを足します。UNREACHABLE の点は、7として候補を人がレビューします。それ以外の点は、理由に沿って計画や設計を直し、計画からやり直します。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#3f7cc4"/>
+    </marker>
+    <marker id="arrow-faint" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#8a9ba5"/>
+    </marker>
+    <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#c0504d"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: system-ui, -apple-system, 'Hiragino Sans', 'Noto Sans JP', sans-serif; fill: #152a37; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .heading { font-size: 24px; font-weight: 700; }
+    .note { font-size: 15px; fill: #3d5361; }
+    .label { font-size: 17px; font-weight: 650; }
+    .q { font-size: 16px; font-weight: 600; }
+    .detail { font-size: 14px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 14px; font-weight: 600; }
+    .state { font-size: 22px; font-weight: 700; }
+    .badge { font-size: 16px; font-weight: 700; }
+    .region { font-size: 16px; font-weight: 700; fill: #006052; }
+    .muted { fill: #6b7f8a; }
+    .accent { fill: #2f6aad; }
+    .purple { fill: #7d4589; }
+    .red { fill: #a8342f; }
+    .on-dark { fill: #fff; }
+    .link { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .link.hot { stroke: #3f7cc4; stroke-width: 3.5; marker-end: url(#arrow-hot); }
+    .link.faint { stroke: #8a9ba5; stroke-dasharray: 3 5; marker-end: url(#arrow-faint); }
+    .link.bad { stroke: #c0504d; stroke-dasharray: 6 5; marker-end: url(#arrow-bad); }
+    .bracket { fill: none; stroke: #8a9ba5; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 7 5; }
+    .scope { fill: #f6fbfa; stroke: #208174; stroke-width: 2px; }
+    .group { fill: #f9fbfc; stroke: #b2c2ca; stroke-width: 1.5px; }
+    .box { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .sim { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .unr { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 2.5px; }
+    .ok { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5px; }
+    .miss { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .review { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5px; }
+    .undecided { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5px; }
+    .error { fill: #fbeceb; stroke: #c0504d; stroke-width: 1.5px; }
+    .plain { fill: #fff; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .st { fill: #f4f7f8; stroke: #476274; stroke-width: 2px; }
+    .st-hot { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 3px; }
+    .st-unreach { fill: #fff; stroke: #9a5ba5; stroke-width: 2.5px; stroke-dasharray: 6 4; }
+    .st-unreach-solid { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 2.5px; }
+    .badge-unsat { fill: #f4f7f8; stroke: #8aa0ad; stroke-width: 1.5px; }
+    .badge-sat { fill: #3f7cc4; stroke: #3f7cc4; stroke-width: 1.5px; }
+    .num { fill: #476274; }
+  </style>
+  <rect x="1" y="1" width="978" height="492" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <text x="36" y="46" class="heading">自分の設計を調べる手順</text>
+  <text x="36" y="76" class="note"><tspan class="code">cover property</tspan> だけを調べるなら、2の対応表は要りません。</text>
+  <rect x="36" y="104" width="284" height="92" rx="12" class="sim"/>
+  <text x="178.0" y="136.0" class="label" text-anchor="middle">1　シミュレーション</text>
+  <text x="178.0" y="157.0" class="detail" text-anchor="middle">回数の違う2つ以上の実行を用意する</text>
+  <text x="178.0" y="177.0" class="detail" text-anchor="middle"><tspan class="code">kirimasim --code-coverage</tspan></text>
+  <rect x="348" y="104" width="284" height="92" rx="12" class="box"/>
+  <text x="490.0" y="136.0" class="label" text-anchor="middle">2　対応表を作る</text>
+  <text x="490.0" y="157.0" class="detail" text-anchor="middle">行と分岐を調べるときに使う</text>
+  <text x="490.0" y="177.0" class="detail" text-anchor="middle"><tspan class="code">unr-targets TOP clk DUT.sv</tspan></text>
+  <rect x="660" y="104" width="284" height="92" rx="12" class="unr"/>
+  <text x="802.0" y="136.0" class="label" text-anchor="middle">3　計画を書く</text>
+  <text x="802.0" y="157.0" class="detail" text-anchor="middle">点、入力、深さ、証明の条件</text>
+  <text x="802.0" y="177.0" class="detail" text-anchor="middle"><tspan class="code">plan.json</tspan></text>
+  <path d="M 320 150 H 346" class="link"/>
+  <path d="M 632 150 H 658" class="link"/>
+  <path d="M 802.0 196 V 222 H 178.0 V 246" class="link"/>
+  <rect x="36" y="248" width="284" height="92" rx="12" class="box"/>
+  <text x="178.0" y="280.0" class="label" text-anchor="middle">4　分類する</text>
+  <text x="178.0" y="301.0" class="detail" text-anchor="middle">既達と未達を確かめる</text>
+  <text x="178.0" y="321.0" class="detail" text-anchor="middle"><tspan class="code">kirimasim_unr scan</tspan></text>
+  <rect x="348" y="248" width="284" height="92" rx="12" class="box"/>
+  <text x="490.0" y="280.0" class="label" text-anchor="middle">5　探して証明する</text>
+  <text x="490.0" y="301.0" class="detail" text-anchor="middle">到達例の再生と証明書の検査</text>
+  <text x="490.0" y="321.0" class="detail" text-anchor="middle"><tspan class="code">kirimasim_unr analyze</tspan></text>
+  <rect x="660" y="248" width="284" height="92" rx="12" class="unr"/>
+  <text x="802.0" y="280.0" class="label" text-anchor="middle">6　結果を読む</text>
+  <text x="802.0" y="301.0" class="detail" text-anchor="middle">点ごとの判定と理由</text>
+  <text x="802.0" y="321.0" class="detail" text-anchor="middle"><tspan class="code">report.json</tspan></text>
+  <path d="M 320 294 H 346" class="link"/>
+  <path d="M 632 294 H 658" class="link"/>
+  <path d="M 802.0 340 V 366 H 178.0 V 392" class="link"/>
+  <path d="M 802.0 340 V 366 H 490.0 V 392" class="link"/>
+  <path d="M 802.0 340 V 392" class="link"/>
+  <rect x="36" y="394" width="284" height="76" rx="12" class="ok"/>
+  <text x="178.0" y="428.0" class="label" text-anchor="middle"><tspan class="code">REACHABLE</tspan></text>
+  <text x="178.0" y="449.0" class="detail" text-anchor="middle">到達例を参考に、テストを足す</text>
+  <rect x="348" y="394" width="284" height="76" rx="12" class="review"/>
+  <text x="490.0" y="428.0" class="label" text-anchor="middle"><tspan class="code">UNREACHABLE</tspan></text>
+  <text x="490.0" y="449.0" class="detail" text-anchor="middle">7　候補を人がレビューする</text>
+  <rect x="660" y="394" width="284" height="76" rx="12" class="undecided"/>
+  <text x="802.0" y="428.0" class="label" text-anchor="middle">それ以外</text>
+  <text x="802.0" y="449.0" class="detail" text-anchor="middle">理由に沿って計画や設計を直す</text>
+  <path d="M 944 432 H 956 V 150 H 946" class="link faint"/>
+</svg>

@@ -170,8 +170,9 @@ D6 の置き場所を本体（kirimasim）の付属ツールに決め、同じ�
 3. **本体の検査**　macOS で `tools/local_ci.py` の全項目が合格しました。`dev`、`release`、`asan`、`ubsan` の試験は、それぞれ約26,300件すべてが合格です。
 4. **UNR との組み合わせ**　`cc321c7` の kirimasim と `unr-targets` で、生成器、探索・再生・証明、2値のモデルにない動作の検査の73件が合格しました（macOS、フォーク `8cc1215`、独自版 `350488c`）。
 5. **このリポジトリの変更**　本体にも同じ名前のビルド対象があるので、`tools/targets` に新しい本体を指定すると、案内を出して止まります。`test_target_producer.py` は、対応表の版と照合するソースを `UNR_TARGETS_SOURCE` で指定できます（[手順](tests/README.md#対応表の生成器)）。
+6. **本体の CI**　`unr-targets` を含む `69fdd86` の[実行](https://github.com/kurochan001/kirimasim/actions/runs/51287001615)で、Linux の10ジョブがすべて成功しました。`cli/unr_targets` は、そのうち7ジョブ（Clang 23 の `dev`・`release`、GCC 13、Clang 18・19、GCC の `asan`・`ubsan`）で合格しています。macOS の `asan` でも合格しましたが、ジョブは `tools/sir_determinism` が300秒の制限で時間切れになり、失敗で終わりました。`unr-targets` を加える前の2回の実行でも起きた、本体で追跡中の時間切れです。macOS のほかの4ジョブは、実行機が割り当てられず取り消されました。
 
-**残した点**　本体の Linux と GCC でのビルドは、本体の CI の結果待ちです。配布用のワークフローは、GitHub 上ではまだ動かしていません。次のリリースの前に、`upload` を付けない手動実行で確かめてください。`unr-targets` を含む本体のリリースが出たら、`tools/targets` を消し、固定版の一覧を更新します。
+**残した点**　配布用のワークフローは、GitHub 上ではまだ動かしていません。次のリリースの前に、`upload` を付けない手動実行で確かめてください。`unr-targets` を含む本体のリリースが出たら、`tools/targets` を消し、固定版の一覧を更新します。
 
 ### 利用者向けの文書
 

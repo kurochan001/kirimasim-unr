@@ -13,6 +13,8 @@ from kirimasim_unr import targets
 from support import REPO, sha256_file
 
 GENERATOR = os.environ.get("UNR_TARGETS")
+# The source that UNR_TARGETS was built from: src/targets/producer.cpp for the one of kirimasim.
+SOURCE = Path(os.environ.get("UNR_TARGETS_SOURCE") or REPO / "tools/targets/main.cpp")
 
 
 def design(body):
@@ -226,7 +228,7 @@ class Producer(unittest.TestCase):
         data = json.loads(run.stdout)
         self.assertEqual(data["source_sha256"], sha256_file(dut))
         self.assertEqual((data["top"], data["clock"]), (top, clock))
-        self.assertIn(sha256_file(REPO / "tools/targets/main.cpp"), data["generator"]["version"])
+        self.assertIn(sha256_file(SOURCE), data["generator"]["version"])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "table.json"
             path.write_bytes(run.stdout)

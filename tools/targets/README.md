@@ -2,11 +2,11 @@
 
 `unr-targets TOP CLOCK DUT.sv` は、[kirimasim](https://github.com/kurochan001/kirimasim/tree/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157) と同じ slang で DUT を展開し、実行条件を [`kirimasim-unr.targets/1`](../../docs/spec.ja.md#u3a目標と測定点の対応) として標準出力に書きます。計画の `code_targets` にこのファイルを指定すると、手書きの対応表と同じ検査を受けます。測定の対象を選ぶのは計画の `targets` です。
 
-生成器は本体の付属ツールにすると決めました（[D6](../../docs/development-priorities.ja.md)、2026年12月23日）。本体に入るまでは、このディレクトリで開発します。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。UNR の通常のインストールに C++ は不要です。
+**このツールは、2026年12月23日に本体へ移しました**（[D6](../../docs/development-priorities.ja.md)、本体の [`f612ba6`](https://github.com/kurochan001/kirimasim/commit/f612ba6e)）。それ以降の本体では、本体をビルドすると `build/<preset>/src/driver/unr-targets` ができます。そちらを使ってください。機能の追加も本体で行います。このディレクトリは、本体 0.7.1 以前と組み合わせるために、`unr-targets` を含む本体のリリースが出るまで残します。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。UNR の通常のインストールに C++ は不要です。
 
 ## ビルド
 
-CMake 3.28 以降と C++23 コンパイラを使います。リポジトリのルートで実行します。`KIRIMASIM_SOURCE_DIR` には測定に使う本体と同じ版のチェックアウトを指定します。初回の構成時には本体の依存ソースを取得します。Ubuntu 24.04 では、`zlib1g-dev` と `libbz2-dev` も必要です。
+CMake 3.28 以降と C++23 コンパイラを使います。リポジトリのルートで実行します。`KIRIMASIM_SOURCE_DIR` には測定に使う本体と同じ版のチェックアウトを指定します。`unr-targets` を含む本体を指定すると、構成の段階で止まります。初回の構成時には本体の依存ソースを取得します。Ubuntu 24.04 では、`zlib1g-dev` と `libbz2-dev` も必要です。
 
 ```bash
 cmake -S tools/targets -B runs/build-targets -DCMAKE_BUILD_TYPE=Release \

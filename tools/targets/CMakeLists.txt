@@ -5,6 +5,9 @@ set(KIRIMASIM_SOURCE_DIR "" CACHE PATH "kirimasim checkout with the same slang p
 if(NOT EXISTS "${KIRIMASIM_SOURCE_DIR}/src/analysis/CMakeLists.txt")
     message(FATAL_ERROR "Set KIRIMASIM_SOURCE_DIR to the kirimasim source tree")
 endif()
+if(EXISTS "${KIRIMASIM_SOURCE_DIR}/src/targets/CMakeLists.txt")
+    message(FATAL_ERROR "This kirimasim has its own unr-targets: build it there and use that one")
+endif()
 
 # Build the optional producer with the simulator's own dependencies.
 set(KIRIMASIM_WITH_Z3 OFF CACHE BOOL "")

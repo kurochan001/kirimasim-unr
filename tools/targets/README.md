@@ -2,7 +2,7 @@
 
 `unr-targets TOP CLOCK DUT.sv` は、[kirimasim](https://github.com/kurochan001/kirimasim/tree/e7a1e0c8ec14e071816d09c5d89eeeda22cd0157) と同じ slang で DUT を展開し、実行条件を [`kirimasim-unr.targets/1`](../../docs/spec.ja.md#u3a目標と測定点の対応) として標準出力に書きます。計画の `code_targets` にこのファイルを指定すると、手書きの対応表と同じ検査を受けます。測定の対象を選ぶのは計画の `targets` です。
 
-D6 の配置案のうちシミュレータ付属ツールの構成を、このディレクトリで試しています。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。本体や独自版への組み込みはしていません。UNR の通常のインストールに C++ は不要です。
+生成器は本体の付属ツールにすると決めました（[D6](../../docs/development-priorities.ja.md)、2026年12月23日）。本体に入るまでは、このディレクトリで開発します。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。UNR の通常のインストールに C++ は不要です。
 
 ## ビルド
 

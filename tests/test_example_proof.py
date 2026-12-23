@@ -267,14 +267,20 @@ class RealProof(ScanCase):
         self.assertEqual(review["candidates"], [])
 
 
-    def xgap(self, dut: str, tb: str = "tb_xgap", **formal: Any) -> tuple[int, dict, dict]:
-        """A DUT of tests/fixtures/u2b whose cover the two-valued proof misses (spec PR-02), with the idle test."""
+    def xgap(self, dut: str, tb: str = "tb_xgap", text: str | None = None,
+             **formal: Any) -> tuple[int, dict, dict]:
+        """A DUT of tests/fixtures/u2b whose cover the two-valued proof misses (spec PR-02), with the idle test.
+
+        ``text`` is the DUT when it is not one of those files.
+        """
         shutil.copytree(REPO / "tests" / "fixtures" / "u2b", self.tree.root / "docs" / "xgap")
+        if text is not None:
+            (self.tree.root / "docs" / "xgap" / f"{dut}.sv").write_text(text, encoding="utf-8")
         (self.tree.root / "runs" / "xgap").mkdir(parents=True)
         self.simulate(f"runs/xgap/{dut}.json", f"runs/xgap/{dut}-result.json", f"docs/xgap/{dut}.sv",
                       f"docs/xgap/{tb}.sv")
-        text = (self.tree.root / "docs" / "xgap" / f"{dut}.sv").read_text(encoding="utf-8").splitlines()
-        line = next(n for n, row in enumerate(text, 1) if "c_flag:" in row)
+        rows = (self.tree.root / "docs" / "xgap" / f"{dut}.sv").read_text(encoding="utf-8").splitlines()
+        line = next(n for n, row in enumerate(rows, 1) if "c_flag:" in row)
         plan = {
             "schema": "kirimasim-unr.plan/1",
             "simulation": {"result": f"../../runs/xgap/{dut}-result.json", "coverage": f"../../runs/xgap/{dut}.json",
@@ -304,6 +310,43 @@ class RealProof(ScanCase):
                 self.assertEqual(row["proof"][field], names)
                 self.assertEqual([w["code"] for w in row["withheld"]], [code])
                 self.assertEqual(review["candidates"], [])
+                shutil.rmtree(self.tree.root / "docs" / "xgap")
+                shutil.rmtree(self.tree.root / "runs" / "xgap")
+
+    def test_model_gap(self) -> None:
+        # Known values only, and still the simulator does what the equations exclude (2026-12-23). The idle test
+        # misses c_flag, the shell proves it unreachable, and kirimasim reaches it with +drive.
+        reached = {
+            "loop": ("wire q, b; assign q = en & (b ^ b ^ en); assign b = q;", "q == en", "LOOP"),
+            "stale": ("logic q, s = 1'b0; always_ff @(posedge clk) s <= en; always @(en) q = s;", "q == s", "STALE"),
+            "never": ("logic q, s = 1'b0; always_ff @(posedge clk) s <= s; always @(*) q = s;", "q || !q || !en",
+                      "NEVER_RUN"),
+            "order": ("logic a = 1'b0, q = 1'b0, s = 1'b0; always @(posedge clk) q <= a; "
+                      "always @(posedge clk) a = en; always_ff @(posedge clk) s <= a;", "q == s", "ORDER"),
+            "action": ("logic q = 1'b0; p: cover property (@(posedge clk) en) q = 1'b1;", "!q", "ACTION"),
+            "div": ("wire [1:0] q; assign q = 2'd2 / {1'b0, ~en};", "q >= 2'd0", "MAKES_X"),
+        }
+        kept = {"star": ("logic q, s = 1'b0; always_ff @(posedge clk) s <= en; always @(*) q = s & en;",
+                         "q == (s & en)", None)}
+        for name, (body, always, kind) in {**reached, **kept}.items():
+            with self.subTest(name=name):
+                dut = f"xgap_{name}"
+                code, report, review = self.xgap(dut, "tb_xgap_time0", text=(
+                    f"module xgap(input logic clk, en);\n  logic flag = 1'b0;\n  {body}\n"
+                    f"  always_ff @(posedge clk) if ({always}) flag <= flag; else flag <= 1'b1;\n"
+                    "  c_flag: cover property (@(posedge clk) flag);\nendmodule\n"))
+                self.assertEqual(code, 0)
+                self.assertEqual(self.verdicts(report), {"flag": CHECKED})
+                self.simulate("runs/xgap/drive.json", "runs/xgap/drive-result.json", f"docs/xgap/{dut}.sv",
+                              "docs/xgap/tb_xgap_time0.sv", "+drive")
+                drive = json.loads((self.tree.root / "runs/xgap/drive.json").read_text(encoding="utf-8"))
+                flag = next(d for d in drive["directives"] if d["name"] == "tb.dut.c_flag")
+                self.assertEqual(flag["successes"] > 0, kind is not None)
+                self.assertEqual([gap["kind"] for gap in report["analysis"]["elaboration"]["gaps"]][:1],
+                                 [kind] if kind else [])
+                self.assertEqual([w["code"] for w in report["results"][0].get("withheld", [])],
+                                 ["FOUR_STATE_GAP"] if kind else [])
+                self.assertEqual(len(review["candidates"]), 0 if kind else 1)
                 shutil.rmtree(self.tree.root / "docs" / "xgap")
                 shutil.rmtree(self.tree.root / "runs" / "xgap")
 

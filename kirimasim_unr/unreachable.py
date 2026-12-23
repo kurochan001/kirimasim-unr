@@ -29,8 +29,9 @@ parameter in the DUT, or the plan declares that the simulation instance
 overrides none), and when nothing shows that the two-valued proof may miss
 the four-valued simulation (spec PR-02): no free input in the point's model
 that is not a DUT port (an X or Z literal, an undriven signal), no state
-without an initial value unless an assumption has the role reset, and no
-replay of another point that found a four-valued difference.
+without an initial value unless an assumption has the role reset, no
+replay of another point that found a four-valued difference, and nothing in
+the elaborated DUT that the simulator evaluates differently (modelgap).
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import induction
+from . import induction, modelgap
 from .certificates import TIMEOUT, VALID
 from .coverage import PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
@@ -76,6 +77,7 @@ TOGGLE_SCOPE = (
 PARAMETER = re.compile(r"\bparameter\b|#\s*\(")
 # Where analyze keeps the two kirimasim inspect queries (kirimasim_unr.design).
 INSPECT_EVIDENCE = "evidence/inspect/"
+SHOWN_GAPS = 3  # Findings of modelgap in one message; the report has them all.
 BLOCKING = ("ERROR", "DISAGREEMENT", "INCONSISTENT", "MAPPING_ERROR")
 FOUR_STATE = ("FOUR_STATE_DIFFERENCE", "WITNESS_NEEDS_INITIAL_STATE")
 EXIT_ORDER = (EXIT_FAILURE, EXIT_INPUT, EXIT_UNDECIDED, EXIT_OK)
@@ -348,10 +350,12 @@ def apply_simulation(outcomes: dict[str, dict[str, Any]], results: dict[str, dic
 def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
              overrides: dict[str, int] | None, required_ids: set[str], run: ProofRun,
              labels: dict[str, str], reset_assumed: bool, parameters_confirmed: bool = False,
-             code_gaps: dict[str, str] | None = None) -> None:
+             code_gaps: dict[str, str] | None = None, model_gaps: tuple[modelgap.Gap, ...] = ()) -> None:
     """Mark each UNREACHABLE point with ``candidate`` and the missing checks (spec PR-02, P07, P13).
 
     ``code_gaps``: code points whose generated target may hide a four-valued case (U3c).
+    ``model_gaps``: what modelgap found in the elaborated DUT. They hold for every point: which of them
+    reach a point is not decided here.
 
     ``parameters_confirmed``: kirimasim inspect found the simulated instance's parameters equal to
     the DUT's own (requirement K2), so no declaration is needed.
@@ -387,6 +391,9 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
             gaps.append(f"点 {', '.join(four_state)} の再生で、4値のシミュレーションが2値の到達例と食い違いました")
         if code_gaps and point_id in code_gaps:
             gaps.append(code_gaps[point_id])
+        gaps += [gap.message for gap in model_gaps[:SHOWN_GAPS]]
+        if len(model_gaps) > SHOWN_GAPS:
+            gaps.append(f"ほかに {len(model_gaps) - SHOWN_GAPS} 件あります（report.json の analysis.elaboration.gaps）")
         simulated = (outcome.get("proof") or {}).get("simulation") or {}
         if simulated.get("state") == UNDETERMINED:
             frames = [f"{w['wave']} のクロック {', '.join(map(str, w['undetermined']))}"
@@ -448,6 +455,7 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
             paths += [confirmation["evidence"] + name for name in induction.FILES]
         if parameters_confirmed:
             paths += [f"{INSPECT_EVIDENCE}{name}.json" for name in ("simulation", "dut")]
+        paths += [modelgap.EVIDENCE + name for name in modelgap.FILES]
         evidence = [{"path": path, "sha256": sha256_hex((out_path / path).read_bytes())} for path in paths]
         # A code point is more than its instance: its place, ordinal and direction (U3c).
         point = {"source": row["source"]["coverage"], "ordinal": row["ordinal"], "arm": row["arm"]} \

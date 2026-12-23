@@ -172,7 +172,7 @@ python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/ind
 
 例題 L0 では `state_11`（`cp_11`）が `UNREACHABLE` になり、レビュー候補が1件出ます（終了値0）。[例題 L1](docs/example-l1/README.md) では、教材が到達不能とした `default` の2項目と `gu-guard`、機能モードの契約の下の `gu-test` が `UNREACHABLE` になり、教材の強すぎる仮定の負例は `OVERCONSTRAINED` になります。
 
-レビュー候補（`review-candidates.json`）は、基準再実行（`--rerun-baseline`）をした、エラーや食い違いのない実行からだけ出します。2値の証明が4値のシミュレーションの動作を取りこぼすおそれがある点（モデルに X・Z のリテラルや未接続の信号がある、リセットの仮定なしに初期値のない状態がある）も候補にしません。証明の不変条件は RTL の名前で候補に表示し（`invariant`）、基準再実行と到達例の再生の波形の、クロックごとの状態にも照らします（`simulation_check`）。破れたら InFormal のモデルと kirimasim の読み方が違うので `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）にします。候補には根拠のファイルのハッシュ、仮定と適用範囲、回帰の除外の行の下書きが付きますが、除外するかどうかは人がレビューで決めます。UNR は除外を適用しません。判定と理由の一覧は [HANDOFF.md](HANDOFF.md#u2b-の実装記録2026年12月14日) にあります。
+レビュー候補（`review-candidates.json`）は、基準再実行（`--rerun-baseline`）をした、エラーや食い違いのない実行からだけ出します。2値の証明が4値のシミュレーションの動作を取りこぼすおそれがある点（モデルに X・Z のリテラルや未接続の信号がある、リセットの仮定なしに初期値のない状態がある、DUT に組み合わせループや再評価されないプロセスがある、など）も候補にしません。証明の不変条件は RTL の名前で候補に表示し（`invariant`）、基準再実行と到達例の再生の波形の、クロックごとの状態にも照らします（`simulation_check`）。破れたら InFormal のモデルと kirimasim の読み方が違うので `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）にします。候補には根拠のファイルのハッシュ、仮定と適用範囲、回帰の除外の行の下書きが付きますが、除外するかどうかは人がレビューで決めます。UNR は除外を適用しません。判定と理由の一覧は [HANDOFF.md](HANDOFF.md#u2b-の実装記録2026年12月14日) にあります。
 
 ## 何を判断するか
 

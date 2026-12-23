@@ -30,8 +30,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backends, baseline, certificates, design, induction, proof, regress, replay, screen, simcheck
-from . import unreachable
+from . import __version__, backends, baseline, certificates, design, induction, modelgap, proof, regress, replay
+from . import screen, simcheck, unreachable
 from . import targets as tables
 from .backends import Backend, BackendRun, Problem
 from .coverage import (HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, InputFile, PointResult, check_code_selection,
@@ -381,8 +381,17 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         # A generated condition may hide an X item of the DUT: no model input shows it (spec PR-02).
         code_gaps = {i: f"DUT に4値の書き方（{', '.join(constructs)}）があり、生成した目標の2値の条件が"
                         "X・Z の場合を取りこぼしていないことを確かめられません" for i in (generated.goals if constructs else {})}
+        model_gaps: tuple[modelgap.Gap, ...] = ()
+        if any(outcome["verdict"] == "UNREACHABLE" for outcome in outcomes.values()):
+            # The elaborated DUT, for what the equations of the proof do not show (spec PR-02).
+            assert simulator is not None
+            directory = out.path / modelgap.EVIDENCE
+            directory.mkdir(parents=True)
+            elaboration = modelgap.check(simulator, plan.formal_top, prep.dut.data, directory)
+            analysis["elaboration"] = dict(elaboration.record, evidence=modelgap.EVIDENCE)
+            model_gaps = elaboration.gaps
         unreachable.withhold(outcomes, rerun is not None, dut_text, plan.parameter_overrides, required_ids, main,
-                             labels, "reset" in plan.assumption_roles.values(), confirmed, code_gaps)
+                             labels, "reset" in plan.assumption_roles.values(), confirmed, code_gaps, model_gaps)
         review = unreachable.candidates(outcomes, rows, out.path,
                                         unreachable.scope(plan.assumptions, plan.assumption_roles),
                                         plan.parameter_overrides, confirmed,

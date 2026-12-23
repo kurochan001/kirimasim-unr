@@ -69,6 +69,8 @@ SCENARIO = {
     "inspect_ports": None,   # inspect of the simulated instance: these ports instead
     "inspect_parameters": {},  # "simulation" or "dut" -> the parameters of that query
     "inspect_children": {},  # "simulation" or "dut" -> instances below the queried one (path relative to it)
+    "sir": "sir 1 design{slots=[];constants=[];subroutines=[];processes=[];}\n",  # the answer to --dump-sir=1
+    "sir_exit": 0,           # --dump-sir=1: a non-zero exit, as a kirimasim without the option
     "code_count_by_edges": {},  # replay of the base circuit: "edges" -> {"kind:line:column:ordinal": count}
     "code_duplicate": None,  # replay of the base circuit: "kind:line:column:ordinal" written twice
     "code_arm": {},          # replay of the base circuit: "kind:line:column:ordinal" -> another arm
@@ -442,8 +444,10 @@ def inspect(argv: list[str], data: dict) -> int:
 def main() -> int:
     argv = sys.argv[1:]
     log = os.environ.get("FAKE_KIRIMASIM_LOG")
-    if log and argv[:1] == ["inspect"]:
-        log += "-inspect"  # Queries apart from the simulations, which the tests count.
+    dump = "--dump-sir=1" in argv
+    if log and (argv[:1] == ["inspect"] or dump):
+        # Queries apart from the simulations, which the tests count.
+        log += "-elaboration" if dump else "-inspect"
     if log:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
@@ -452,6 +456,9 @@ def main() -> int:
         time.sleep(data["sleep"])
     if argv[:1] == ["inspect"]:
         return inspect(argv, data)
+    if dump:
+        sys.stdout.write(data["sir"])
+        return data["sir_exit"]
     options, sources, plusargs = parse(argv)
     if options.get("top") in REPLAY_TOPS:
         return replay(argv, options, sources, data)

@@ -12,7 +12,7 @@ import json
 import unittest
 from typing import Any
 
-from support import PLAN, AnalyzeCase, sha256_file
+from support import PLAN, REPO, AnalyzeCase, sha256_file
 
 PROOF = {"routes": ["certificate"], "timeout_s": 5}
 CHECKED = ("UNREACHABLE", "CERTIFICATE_CHECKED")
@@ -449,6 +449,43 @@ class FourStateGap(ProofCase):
         self.assertEqual(state_11["proof"]["free_inputs"], ["informal_x_0"])
         self.assertEqual([w["code"] for w in state_11["withheld"]], ["FOUR_STATE_GAP"])
         self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_gap_in_the_elaborated_design(self) -> None:
+        # modelgap reads the design as kirimasim elaborates it; tests/test_modelgap.py has the cases.
+        text = (REPO / "tests" / "fixtures" / "modelgap" / "loop.sir").read_text(encoding="utf-8")
+        for name, scenario, status, kind, words in (
+                ("loop", {"sir": text}, "CHECKED", "LOOP", "組み合わせループ（d.a、d.b）"),
+                ("old", {"sir": "", "sir_exit": 2}, "UNAVAILABLE", "UNAVAILABLE", "終了値 2"),
+                ("other", {"sir": "sir 2 design{}\n"}, "UNAVAILABLE", "UNAVAILABLE", "sir 1 の形式ではありません")):
+            with self.subTest(name=name):
+                self.sim_scenario(**scenario)
+                docs = self.assert_proved(self.analyze("--rerun-baseline", out=name), 0, name)
+                self.assertEqual(self.verdicts(docs)["state_11"], CHECKED)
+                self.assertEqual(self.verdicts(docs)["state_10"], ("REACHABLE", "WITNESS_REPLAYED"))
+                record = docs["report"]["analysis"]["elaboration"]
+                self.assertEqual((record["status"], [gap["kind"] for gap in record["gaps"]]), (status, [kind]))
+                withheld = self.rows(docs)["state_11"]["withheld"]
+                self.assertEqual([w["code"] for w in withheld], ["FOUR_STATE_GAP"])
+                self.assertIn(words, withheld[0]["message"])
+                self.assertEqual(docs["review"]["candidates"], [])
+
+    def test_many_gaps_are_counted(self) -> None:
+        text = (REPO / "tests" / "fixtures" / "modelgap" / "div.sir").read_text(encoding="utf-8")
+        start = text.index("processes=[") + len("processes=[")
+        process = text[start:text.index("];numScopes")]
+        self.sim_scenario(sir=text.replace(process, ",".join(
+            process.replace('name="d.assign0"', f'name="d.assign{i}"') for i in range(5))))
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        self.assertEqual(len(docs["report"]["analysis"]["elaboration"]["gaps"]), 5)
+        self.assertIn("ほかに 2 件あります", self.rows(docs)["state_11"]["withheld"][0]["message"])
+
+    def test_the_elaborated_design_is_evidence(self) -> None:
+        docs = self.assert_proved(self.analyze("--rerun-baseline"), 0)
+        self.assertEqual(docs["report"]["analysis"]["elaboration"]["gaps"], [])
+        cited = [e["path"] for e in docs["review"]["candidates"][0]["evidence"]]
+        for name in ("dut.sv", "design.sir"):
+            self.assertIn(f"evidence/elaboration/{name}", cited)
+            self.assertIn(f"evidence/elaboration/{name}", [o["path"] for o in docs["manifest"]["outputs"]])
 
     def test_four_state_difference_in_another_replay(self) -> None:
         self.sim_scenario(flip=[{"sample": 1, "signal": "hi", "value": "x"}])

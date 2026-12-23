@@ -169,7 +169,7 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 | `ModelIdentity`（7件） | P10 | 別の cover・DUT にない名前の `bad`、別の制約、数の合わないビットレベルのモデル、別の実行のモデル、実行中の DUT の書き換え、仮定の一覧の違いは `ERROR` |
 | `ShellFailures`（4件） | — | シェルの終了値、報告の欠落、一覧の欠落、時間切れ |
 | `Soundness`（7件）、`SoundnessBothCheckers` | — | 2026年12月14日の独立レビューの指摘。別の cover の証明書やビットレベルのモデルを借りた要約は `CERTIFICATE_MODEL_MISMATCH`。`reset` の仮定でも `formal.required` がなければ終了2。対象外の既達の cover を到達不能と答えた実行は、所見と全点への通知で終了3、候補0。`ERROR` の通知がある実行と、`#(int W = 1)` のパラメーターは候補にしない。`certs/` のない実行、決着していない cover の要約は異常終了しない |
-| `FourStateGap`（7件） | P14 | モデルの自由な入力（`informal_x_0`）と、他の点の再生の `FOUR_STATE_DIFFERENCE` は `FOUR_STATE_GAP`。初期値のない状態は、`reset` の仮定がなければ `UNINITIALIZED_STATE`、あれば候補の `uninitialized_states`。`reset` の仮定があっても、基準再実行でリセットが効いた後に X なら（後で値が入っても）、また波形が読めなければ `UNINITIALIZED_STATE`（`states_after_reset`）。リセット前だけの X はこの規則では止めない。仮定があるときの既達の cover の未確認は `REQUIRED_NOT_CONFIRMED` |
+| `FourStateGap`（10件） | P14 | モデルの自由な入力（`informal_x_0`）と、他の点の再生の `FOUR_STATE_DIFFERENCE` は `FOUR_STATE_GAP`。初期値のない状態は、`reset` の仮定がなければ `UNINITIALIZED_STATE`、あれば候補の `uninitialized_states`。`reset` の仮定があっても、基準再実行でリセットが効いた後に X なら（後で値が入っても）、また波形が読めなければ `UNINITIALIZED_STATE`（`states_after_reset`）。リセット前だけの X はこの規則では止めない。仮定があるときの既達の cover の未確認は `REQUIRED_NOT_CONFIRMED`。展開した DUT に組み合わせループがあるか、展開の出力が得られなければ `FOUR_STATE_GAP`。理由の文は3件までで、残りは件数を書く。候補の根拠に `evidence/elaboration/` を含む |
 | `InvariantAgainstSimulation`（5件） | P15 | 証明書の不変条件 `hi & lo` を基準再実行と再生の波形に照らす。どこでも破れなければ `CONSISTENT`（基準再実行は `--wave-scope=tb.dut` で波形を書く）。基準の波形で `hi` と `lo` を1にすると `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`）、X にすると `FOUR_STATE_GAP`。仮定 `!en` の外に出たクロックから後は照らさない。基準再実行がなければ再生の波形だけ |
 | `PlanChecks`（8件） | — | 役割の欠落、経路 `induction`、cover でない必須の動作、空でない `parameter_overrides`、`proof` の未知の欄、検査器の欠落は終了2で何も書かない。`proof` のない計画では証明しない |
 
@@ -177,7 +177,13 @@ B01〜B16 は `test_u1_acceptance.py` にあります。クラス名の先頭が
 
 偽のシェルは、実際の L0 と同じ形の AIGER も書きます。ビットレベルのモデルは入力 `clk`・`en`（と自由な入力）、保持するだけのラッチ `hi`・`lo`、制約 `!en` で、到達不能の証明書は `hi & lo` を bad に持ちます（`cert_bad` で `hi` か `lo` だけにできます）。偽の検査器は、ファイルの末尾のコメントの `label=<cover>` で答えを決めます。偽の kirimasim は、基準再実行で `--wave` を受けると、例題の4クロックの波形を書きます（`baseline_flip` で値を変えられます）。`test_invariant.py` は、手で書いた AIGER と VCD で、不変条件の表示（AND・OR・否定、多ビットの状態、証明書だけのラッチ、2進形式、壊れたファイル、大きな回路の切り詰め）と、波形への照らし合わせ（立ち上がりの数え方、上位ビットから並ぶ値、X、昇順の範囲・欠けた名前・幅の違い、仮定の外、波形やクロックがない場合）を確かめます。
 
-`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。テストベンチで `WIDTH` を与える I05 も、実際の `kirimasim inspect` で確かめます。機能モードに2つ目の環境の仮定 `b != 15` を足した例で、`gu-test` が `as_functional_mode` だけに頼り、`gu-guard` はどちらにも頼らないこと（`without_each`）も確かめます。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf と main の 93613a0b、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で9件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
+`test_modelgap.py` は、展開した DUT を調べる `kirimasim_unr/modelgap.py` の試験です。短い DUT ごとに、見つけるはずの種類（`LOOP`、`STALE` など）か、何も見つけないことを表 `CASES` に書いています。`KIRIMASIM` を指定するとすべてを実際に展開して調べます。指定しないときは、`fixtures/modelgap/` に記録した9つの展開結果だけを使います。記録は、次のコマンドで作り直せます。
+
+```bash
+PYTHONPATH="$PWD/tests:$PWD" python3 tests/test_modelgap.py --record
+```
+
+`test_example_proof.py` は、`FORK`、`KIRIMASIM`、`PROOF_TOOLS` を指定したときだけ、例題 L0 と L1 と [4値と2値の差の DUT](fixtures/u2b/README.md) を実際の上流シェルと固定版の検査器で確かめます（P02、P03、P14、L04、L05）。`test_model_gap` は、組み合わせループなど6種の違いを1つずつ入れた DUT を証明にかけ、`+drive` で到達する点が候補にならないことと、違いのない DUT では候補のままであることを確かめます。テストベンチで `WIDTH` を与える I05 も、実際の `kirimasim inspect` で確かめます。機能モードに2つ目の環境の仮定 `b != 15` を足した例で、`gu-test` が `as_functional_mode` だけに頼り、`gu-guard` はどちらにも頼らないこと（`without_each`）も確かめます。2026年12月14日に、フォーク 2e6dd928、kirimasim 0.6.1 の 7576f3bf と main の 93613a0b、検査器（AIGER 039ec1a、Certifaiger b540f0c、Kissat 8af8e56）で9件とも合格しました。L0 の候補の `invariant` は `lo & hi`、L1 の `gu-guard` は IC3 が見つけた `held` の上限です。
 
 ```bash
 tools/build-proof-tools.sh /path/to/proof-tools   # 検査器がまだなければ
@@ -298,7 +304,7 @@ REGRESS=/path/to/kirimasim-regress ./check.sh
 |---|---|
 | [fakes/fake_fork.py](fakes/fake_fork.py) | 例題について実際のフォークと同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（到達例は[例題の3サンプルから作るテスト用 VCD](fixtures/u1/README.md)）、`cp_11` は `INCONCLUSIVE`、終了4です。環境変数 `FAKE_FORK` の JSON で、報告・到達例・終了値などを1か所ずつ壊せます |
 | [fakes/fake_native.py](fakes/fake_native.py) | 例題について実際の独自版と同じ答えを返します。深さ3以上で `cp_10` がサンプル2で `COVERED`（`trace` の `en` は 1、1、0）、`cp_11` は `NOT_REACHED`、終了4です。深さ2では2点とも `NOT_REACHED` です。範囲外の入力は、実物と同じく出力先を作らずに終了2にできます。`FAKE_NATIVE` の JSON で報告などを壊せます |
-| [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`inspect` では、ソースの ANSI のポート宣言から `kirimasim.introspect/1` を書きます。`FAKE_KIRIMASIM` の JSON で成功数や警告、照会の答えなどを変えられます |
+| [fakes/fake_kirimasim.py](fakes/fake_kirimasim.py) | 再生では、生成されたテストベンチを読み、例題の FSM を手書きした4値のモデルで動かして、kirimasim の形式の結果・カバレッジ・波形を書きます。宣言初期値のない DUT は X から始まり、`1'bx` の代入も X にします。基準再実行では L0 の固定入力を写し、ソースが例題と違えば `design` を変えます。`inspect` では、ソースの ANSI のポート宣言から `kirimasim.introspect/1` を書きます。`--dump-sir=1` には中身のない設計を答え、`sir` と `sir_exit` で変えられます。`FAKE_KIRIMASIM` の JSON で成功数や警告、照会の答えなどを変えられます |
 
 どちらも起動のたびに引数を記録するので、試験は起動の回数と引数も確かめます。
 

@@ -329,7 +329,22 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 - シミュレーション時の設計、インスタンス、パラメーター、リセット、仮定、目標、観測時点の対応を確認します。フォーマルの2値モデルが対象の4値動作を取りこぼす場合、除外候補を出しません。過去のファイルと RTL の同一性が不明なら、記録付きで再実行します。
 - 証明が正しくても仕様上は到達すべき分岐なら RTL の不具合候補です。到達不能の理由を設計仕様、構成固定、環境制約、防御用の経路、RTL 不具合、検証条件不備、要調査に分類してレビューします。2値の証明は、故障や X の伝搬でだけ通る経路を対象にしません。防御用の経路は、除外の前に故障注入で確かめる必要がないかを判断します。
 - `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（同じ実行のどこかに `ERROR`・`DISAGREEMENT`・`INCONSISTENT`・`MAPPING_ERROR` の判定か、終了値を上げた通知がある `RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、DUT に `parameter` の語か `#(` があって、上書きなしの申告も `kirimasim inspect` による値の一致もない `PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`、下の `FOUR_STATE_GAP` と `UNINITIALIZED_STATE`）、判定は `UNREACHABLE` のまま残します。
-- U2b は、2値の証明が4値の動作を取りこぼすおそれを次の3つで機械的に見ます。点のモデル（Btor2）に DUT のポート（`formal.clock` と `formal.inputs`）でない自由な入力があるとき（InFormal は X・Z のリテラルを `informal_x_N`、未接続の信号を `<名前>_undriven` という自由な入力に置き換えます）と、同じ実行の他の点の再生が `FOUR_STATE_DIFFERENCE` か `WITNESS_NEEDS_INITIAL_STATE` を見つけたときは `FOUR_STATE_GAP`。モデルに初期値（`init`）のない状態があり、`reset` の役割の仮定がないときは `UNINITIALIZED_STATE`。初期値のない状態の一覧は、候補の `uninitialized_states` にも書き、レビューで確かめます。どれも、`idle` では未達で `+drive` では4値のシミュレーションが到達する cover を、シェルが到達不能と証明する例（`tests/fixtures/u2b`）で確かめました。`reset` の役割の仮定があるときは、初期値のない状態を基準再実行の波形で、クロックの各立ち上がりの直前に読みます。どれかの状態が初めて X でなくなった立ち上がり（リセットが効いた時点）から試験の終わりまでに、X・Z の状態があれば、リセットがその状態を決めていないので `UNINITIALIZED_STATE` とします。試験が後でその状態に値を入れても同じです（その前に X が伝わりうるため）。波形にない状態、InFormal が作った状態（`$past` の `informal_past_N` など）、どの状態も決まらない試験、波形が読めないかクロックの立ち上がりがない場合も、確かめられないので `UNINITIALIZED_STATE` です。結果は点の `proof.states_after_reset` と候補の `states_after_reset` に記録します（2026年12月14日に追加。`tests/fixtures/u2b/xgap_reset.sv`）。
+- U2b は、2値の証明が4値の動作を取りこぼすおそれを、まず証明のモデルと再生で機械的に見ます。点のモデル（Btor2）に DUT のポート（`formal.clock` と `formal.inputs`）でない自由な入力があるとき（InFormal は X・Z のリテラルを `informal_x_N`、未接続の信号を `<名前>_undriven` という自由な入力に置き換えます）と、同じ実行の他の点の再生が `FOUR_STATE_DIFFERENCE` か `WITNESS_NEEDS_INITIAL_STATE` を見つけたときは `FOUR_STATE_GAP`。モデルに初期値（`init`）のない状態があり、`reset` の役割の仮定がないときは `UNINITIALIZED_STATE`。初期値のない状態の一覧は、候補の `uninitialized_states` にも書き、レビューで確かめます。どれも、`idle` では未達で `+drive` では4値のシミュレーションが到達する cover を、シェルが到達不能と証明する例（`tests/fixtures/u2b`）で確かめました。`reset` の役割の仮定があるときは、初期値のない状態を基準再実行の波形で、クロックの各立ち上がりの直前に読みます。どれかの状態が初めて X でなくなった立ち上がり（リセットが効いた時点）から試験の終わりまでに、X・Z の状態があれば、リセットがその状態を決めていないので `UNINITIALIZED_STATE` とします。試験が後でその状態に値を入れても同じです（その前に X が伝わりうるため）。波形にない状態、InFormal が作った状態（`$past` の `informal_past_N` など）、どの状態も決まらない試験、波形が読めないかクロックの立ち上がりがない場合も、確かめられないので `UNINITIALIZED_STATE` です。結果は点の `proof.states_after_reset` と候補の `states_after_reset` に記録します（2026年12月14日に追加。`tests/fixtures/u2b/xgap_reset.sv`）。
+- 2値のモデルは、RTL をクロックごとの等式として読みます。シミュレーションはプロセスを順に実行するので、X のリテラルも未接続の信号もない RTL でも値が違うことがあります。`UNREACHABLE` の点が1つでもあれば、`analyze` は再生用の kirimasim に DUT だけを `--dump-sir=1` で展開させ、その出力を次の表に照らします。1つでも見つかれば、その実行の `UNREACHABLE` の点をすべて `FOUR_STATE_GAP` で候補にしません。判定は変えません。見つけたものがどの点に影響するかは調べません（2026年12月23日に追加）。
+
+  | 種類（`kind`） | 見つけるもの | 例 |
+  |---|---|---|
+  | `LOOP` | 組み合わせループ。論理式では消えるものも含む | `assign a = b ^ b ^ en; assign b = a;` |
+  | `STALE` | 読んでいる信号が変わっても再評価されないプロセス | `always @(en) q = s;`、代入より先に読む `always_comb` |
+  | `NEVER_RUN` | 待っている信号が変わらず、一度も実行されないことがある `always @(…)`。互いの出力を待つ場合も含む | `always @(*) q = 1'b0;` |
+  | `ORDER` | クロックで動くプロセスがブロッキング代入で書き、別のクロックのプロセスが読む信号 | `always @(posedge clk) a = en;` と `always @(posedge clk) q <= a;` |
+  | `INITIAL` | ほかの信号の値で決まる初期値 | `logic b = a;` |
+  | `ACTION` | アサーションの動作文が書く信号。InFormal のモデルに入らない | `cover property (…) q = 1'b1;` |
+  | `MAKES_X` | 既知の値から X を作りうる `/`、`%`、`**` | 除数が0になりうる除算 |
+  | `UNREADABLE` | この検査が読めない書き方を含むプロセス | 複数の駆動元、遅延、`$random` |
+  | `UNAVAILABLE` | 展開の出力が得られない、または読めない | `--dump-sir` のない本体 |
+
+  読めないものを「問題なし」とは扱いません。結果は `report.json` の `analysis.elaboration`（`status`、`query`、`gaps`、`evidence`）に、展開した DUT とその出力は `evidence/elaboration/` に残し、候補の根拠に加えます。`LOOP`、`STALE`、`NEVER_RUN`、`ORDER`、`ACTION`、`MAKES_X` は、`idle` では未達で `+drive` では到達する cover を、シェルが到達不能と証明する例で確かめました（`test_example_proof.py` の `test_model_gap`）。
 - U2b は、検査器が認めた不変条件を、シミュレーションがたどった状態に照らします。基準再実行（`--rerun-baseline`）に `--wave` と `--wave-scope=<simulation.instance>` を足して DUT の波形を取り、その波形と、到達例の再生の波形の、クロックの各立ち上がりの直前の値で、モデルの制約と証明書の bad を3値（0、1、X）で評価します。名前は Btor2 の名前と InFormal のビット展開の順序で当て、波形にない名前・幅の違う名前・昇順の範囲は X にします。制約がすべて1のまま bad が1になれば、4値のシミュレーションが証明の到達不能な状態を通ったので、InFormal のモデルと kirimasim の DUT の読み方か、ビットへの名前の当て方が違います。その点は `DISAGREEMENT`（`INVARIANT_AGAINST_SIMULATION`、終了値3）です。bad か制約が X なら `FOUR_STATE_GAP` で候補を出しません。制約が0になったクロックから後は、仮定の外なので照らしません。結果は点の `proof.simulation` と候補の `simulation_check` に残します。照らせるのは試験が実際に通った状態だけで、到達不能を示す根拠にはなりません（`idle` だけの試験は、X でだけ通る経路を通りません）。2026年12月14日に、L0・L1 の到達不能の点はすべての波形で破れず、ビットの順序をわざと逆にすると L1 の `gu_guard` は5つのクロックで破れました。
 - U2b の候補の `invariant` は、確かめた不変条件の証明書の bad（不変条件の否定）と制約を、RTL の名前で書いたレビュー用の表示です（例題 L0 の `cp_11` は `lo & hi`、L1 の `gu_guard` は IC3 が見つけた補助不変条件）。ビットレベルのモデルに記号表がないので、Btor2 の input・state の順で各ビットは下位から、という InFormal のビット展開の順序を信頼して名前を付けます。判定には使わず、読めない証明書では `null` です。フォークが記号表を書けば（要求 F7）、順序を信頼しなくて済みます。
 - 候補には、kirimasim-regress の計画の `[[coverage.exclude]]` に人が写せる項目（ビルド、種類、点、理由の分類、根拠にする証拠の相対パスと `manifest.json` のハッシュ）を添えます。承認者の欄は UNR が書きません。点の名前の書式と、根拠から UNR の証拠を指す方法は回帰側と決めます。
@@ -446,6 +461,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 | 版 | 日付 | 変更 |
 |---|---|---|
+| 0.2 追記 | 2026年12月23日 | PR-02 に、展開した DUT（`kirimasim --dump-sir=1`）を調べる検査を追加。組み合わせループ、再評価されないプロセス、実行順で決まる値、アサーションの動作文による書き込みなどがあれば、`UNREACHABLE` の点を `FOUR_STATE_GAP` で候補にしない。判定、終了値、キーは変えていない |
 | 0.2 追記 | 2026年12月23日 | 第1節で、フォークの固定版を 2e6dd92 にしている理由の誤りを訂正。スイートの基準構成 `2026.12.1` にフォークは載っていない。固定版と規則は変えていない |
 | 0.2 追記 | 2026年12月22日 | 固定版の一覧の kirimasim を 2772e55f（0.6.1）から公開版の 0.7.1（e7a1e0c8）に更新。UNR が読む出力の違いは、`sources`、`files.coverage_sha256`、`code-3`・`code-4` の追加と、クラスで宣言した covergroup の `type` の名前。0.7.1 で全試験が通ることを確かめた。BMC-01 の計画と設計の照合で、文字列パラメーターの `valueHex`（0.7.0 以降）も比べる。分類と判定の規則は変えていない |
 | 0.2 追記 | 2026年12月18日 | レビューの修正。BMC-01 で断るイベント・cover・DUT の書き方（`SOURCE_NOT_SELF_CONTAINED` を含む）を明記。BMC-02 の到達時点の確認を、行・分岐と同じ「0回の後に1回」にし、仮定の矛盾と同時に起きたもう一方の失敗で終了値を3にする。IN-04 の列はバイト単位。OUT-01 の入力に対応表を加え、OUT-02 で SIGTERM を割り込みと同じ扱いにする。第7節の4値の書き方の検査は、基数と数字の間の空白（`4'b 1x`）も読む |

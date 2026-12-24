@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 660" role="img" aria-labelledby="title description" xml:lang="en">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 848" role="img" aria-labelledby="title description" xml:lang="en">
   <!-- Copyright (c) 2026 The kirimasim Authors -->
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
-  <!-- Adapted from kirimasim/docs/diagrams/related-repositories.svg at d49d62fe. Added kirimasim-unr and moved the mark of this repository to it. -->
+  <!-- Adapted from kirimasim/docs/diagrams/related-repositories.svg at d49d62fe. Added kirimasim-unr and the three formal verification repositories, and moved the mark of this repository to kirimasim-unr. -->
   <title id="title">kirimasim-unr and related repositories</title>
-  <desc id="description">kirima-meta tracks kirimasim and ten related repositories, including the kurochan001 fork of slang. Upstream slang is outside this group. kirimasim uses slang and runs conformance tests and RTL examples. kirimasim-regress and kirimasim-bench run kirimasim. kirimasim-ams connects it to kirimaspice. Integration with kirimasim-fmi is planned. kirimasim-unr, this repository, reads the result and coverage files that kirimasim writes and sorts the points it missed.</desc>
+  <desc id="description">kirima-meta tracks kirimasim and 16 related repositories, including the kurochan001 fork of slang. Upstream slang is outside this group. kirimasim uses slang and runs conformance tests and RTL examples. kirimasim-regress and kirimasim-bench run kirimasim. kirimasim-ams connects it to kirimaspice. Integration with kirimasim-fmi is planned. kirimasim-unr, this repository, reads the result and coverage files that kirimasim writes and sorts the points it missed. It asks the checkers kirimasim-formal and kirimasim-formal-native for witnesses and proofs. kirimasim-formal-tests holds the shared specification and tests of the two checkers.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -31,13 +31,13 @@
     .sister { fill: #f6edf7; stroke: #9a5ba5; }
     .self { stroke-width: 2.5px; }
   </style>
-  <rect x="1" y="1" width="1038" height="658" rx="18" fill="#fff" stroke="#e0e8ec"/>
+  <rect x="1" y="1" width="1038" height="846" rx="18" fill="#fff" stroke="#e0e8ec"/>
   <text x="35" y="48" class="heading">kirimasim-unr and related repositories</text>
   <text x="35" y="78" class="note">The teal outline marks the repositories managed by kirima-meta. Arrows point to the repositories each one uses or runs.</text>
 
-  <path class="scope" d="M 387 96 H 1009 Q 1026 96 1026 113 V 621 Q 1026 638 1009 638 H 33 Q 16 638 16 621 V 239 Q 16 222 33 222 H 353 Q 370 222 370 205 V 113 Q 370 96 387 96 Z"/>
+  <path class="scope" d="M 387 96 H 1009 Q 1026 96 1026 113 V 814 Q 1026 831 1009 831 H 33 Q 16 831 16 814 V 239 Q 16 222 33 222 H 353 Q 370 222 370 205 V 113 Q 370 96 387 96 Z"/>
   <text x="873.5" y="125" class="label meta">kirima-meta</text>
-  <text x="873.5" y="148" class="detail meta">Revisions, builds and reviews for 11 repos</text>
+  <text x="873.5" y="148" class="detail meta">Revisions, builds and reviews for 17 repos</text>
 
   <path class="link fork" d="M 385 155 H 285"/>
   <path class="link" d="M 520 250 V 198"/>
@@ -106,4 +106,21 @@
   <text x="170" y="454" class="detail">this repository</text>
   <path class="link" d="M 305 423 H 450 V 350"/>
   <text x="378" y="413" class="edge middle">reads results</text>
+  <path class="link" style="marker-end: none" d="M 35 440 H 26 V 672 H 520"/>
+  <path class="link" d="M 170 672 V 696"/>
+  <path class="link" d="M 520 671 V 696"/>
+  <text x="185" y="661" class="edge">searches for witnesses and proofs</text>
+  <rect x="35" y="696" width="270" height="86" class="sister"/>
+  <text x="170" y="726" class="label">kirimasim-formal</text>
+  <text x="170" y="750" class="detail">a fork of InFormal</text>
+  <text x="170" y="770" class="detail">witnesses and certificates</text>
+  <rect x="385" y="696" width="270" height="86" class="sister"/>
+  <text x="520" y="726" class="label">kirimasim-formal-native</text>
+  <text x="520" y="750" class="detail">a separate checker on slang and Z3</text>
+  <text x="520" y="770" class="detail">comparison and extra checks</text>
+  <rect x="737" y="696" width="273" height="86" class="sister"/>
+  <text x="873.5" y="726" class="label">kirimasim-formal-tests</text>
+  <text x="873.5" y="750" class="detail">shared specification and tests</text>
+  <text x="873.5" y="770" class="detail">the result contract UNR follows</text>
+  <text x="35" y="812" class="note">kirima-uvm, kirimasim-uvm-template and kirimasim-vscode are also managed.</text>
 </svg>

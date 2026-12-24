@@ -237,16 +237,16 @@ python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/ind
 
 ## kirimasim シリーズ
 
-このリポジトリは kirimasim シリーズの一つとして開発しています。下の図は、[kirimasim の README](https://github.com/kurochan001/kirimasim/blob/main/README.ja.md#関連リポジトリ) の図をもとにしています。U0 を終えた後、[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で [kirima-meta](https://github.com/kurochan001/kirima-meta) の管理対象に加わり、スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) に記録されました。青緑の枠が kirima-meta の管理範囲です。
+このリポジトリは kirimasim シリーズの一つとして開発しています。下の図は、[kirimasim の README](https://github.com/kurochan001/kirimasim/blob/main/README.ja.md#関連リポジトリ) の図をもとにしています。U0 を終えた後、[kirima-meta#6](https://github.com/kurochan001/kirima-meta/pull/6) で [kirima-meta](https://github.com/kurochan001/kirima-meta) の管理対象に加わり、スイートの基準構成 [`2026.12.1`](https://github.com/kurochan001/kirima-meta/blob/b0da79695d9199122cf5a9d8840fe8ccd28cb1c6/manifest.lock.json) に記録されました。2 つの検証器と共通の試験は [kirima-meta#9](https://github.com/kurochan001/kirima-meta/pull/9) で加わりました。青緑の枠が kirima-meta の管理範囲です。
 
-![kirimasim シリーズの中の kirimasim-unr。kirima-meta は kurochan001 の slang のフォークを含む 11 リポジトリを管理し、上流の slang は対象外です。kirimasim-unr は kirimasim が書く結果ファイルとカバレッジを読みます。kirimasim-regress と kirimasim-bench は kirimasim を実行し、kirimasim は slang で設計を解析して適合テストや RTL の例を実行します。kirimasim-ams は kirimasim と kirimaspice をつなぎ、kirimasim-fmi との連携は計画中です。](docs/diagrams/related-repositories.ja.svg)
+![kirimasim シリーズの中の kirimasim-unr。kirima-meta は kurochan001 の slang のフォークを含む 17 リポジトリを管理し、上流の slang は対象外です。kirimasim-unr は kirimasim が書く結果ファイルとカバレッジを読みます。kirimasim-regress と kirimasim-bench は kirimasim を実行し、kirimasim は slang で設計を解析して適合テストや RTL の例を実行します。kirimasim-ams は kirimasim と kirimaspice をつなぎ、kirimasim-fmi との連携は計画中です。kirimasim-unr は、到達例と証明を kirimasim-formal と kirimasim-formal-native に探させます。](docs/diagrams/related-repositories.ja.svg)
 
 ### UNR の立ち位置
 
 kirimasim-unr は、シミュレーションの後、カバレッジの完了判定の前で働きます。kirimasim-regress は検証計画を実行して、カバレッジがどこまで達したかを報告します。UNR はそこで未達のまま残った点を受け取り、未達の理由を調べます。UNR 自身はシミュレーションも証明もせず、除外を適用することもありません。
 
 1. **読む（U0、実装済み）。** kirimasim が書いた結果ファイルとカバレッジを読み、その実行を根拠に使えるかを確かめ、計画に書いた点と照合します。図の kirimasim-unr から kirimasim への矢印がこれです。
-2. **探して再生する（U1、U1a〜U1c は実装済み）。** 未達の名前付き cover ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。検証器は kirima-meta の管理対象ではないので、図には載せていません。
+2. **探して再生する（U1、U1a〜U1c は実装済み）。** 未達の名前付き cover ごとに、検証器の kirimasim-formal と kirimasim-formal-native に到達する入力列を探させ、その入力列を元の設計で kirimasim の 4 値のシミュレーションにより再生します。再生できた点は、テストが足りないことを示します。図の下段の 2 つの検証器への矢印がこれです。
 3. **証明とレビュー（U2、U2b の経路 A は実装済み）。** 到達不能とするのは、証明を出した検証器とは独立に、その証明を検査できた点だけです。そうした点はレビュー候補になります。除外するかどうかは人が決め、kirimasim-regress の計画に書きます。UNR はカバレッジも計画も書き換えません。
 
 つまり UNR は、シミュレータと検証器の間に立ち、結論をカバレッジのデータベースではなく人に渡します。

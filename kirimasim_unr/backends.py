@@ -30,8 +30,22 @@ from .plan import INDEX, PROPERTY, NativeBudget
 
 REPORT_SCHEMA = "kirimasim-formal/1"
 LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-MEMORY_WORD = re.compile(LABEL.pattern + INDEX)
+MEMORY_WORD = re.compile(PROPERTY.pattern + INDEX)
 STATUS_EXIT = {"BOUNDED_SAFE": 0, "COVERED": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4}
+UNKNOWN_SOURCES = {"memory", "literal", "last_writer", "before_start", "comparison", "read_before_change",
+                   "read_after_change", "held", "glitch", "no_glitch", "floating", "conflict"}
+
+
+def _state_name(name: str, signal: dict[str, Any] | None) -> bool:
+    """Only state may live below the DUT. Legacy scalar traces have no inventory.
+
+    A word becomes a probe in the replay source, so require explicit metadata.
+    """
+    if signal is not None and signal.get("kind") != "state":
+        return False
+    if not (PROPERTY.fullmatch(name) or (signal is not None and MEMORY_WORD.fullmatch(name))):
+        return False
+    return all(-(2**31) <= int(index[1:-1]) < 2**31 for index in re.findall(INDEX, name))
 
 
 @dataclass(frozen=True)
@@ -255,10 +269,12 @@ def check_signals(signals: Any, *, allow_memory: bool = False) -> str | None:
         if "kind" in signal and signal["kind"] not in ("input", "state"):
             return f"signals.{name}.kind は input か state です"
         if not LABEL.fullmatch(name):
-            if not allow_memory or not MEMORY_WORD.fullmatch(name) or signal.get("kind") != "state":
+            if not allow_memory or not _state_name(name, signal):
                 return f"signals の信号 {name!r} が不正です"
-            base, _, index = name.partition("[")
-            if base in signals or not -(2**31) <= int(index[:-1]) < 2**31:
+            if not MEMORY_WORD.fullmatch(name):
+                continue
+            base = name.rpartition("[")[0]
+            if base in signals:
                 return f"signals の配列名または添字 {name!r} が不正です"
             shape = (left, right, signal["signed"])
             if memories.setdefault(base, shape) != shape:
@@ -303,9 +319,8 @@ def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None)
         elif row.keys() != names:
             return f"trace[{t}] の信号が trace[0] と違います"
         for name, value in row.items():
-            if not LABEL.fullmatch(name) and not (signals is not None and MEMORY_WORD.fullmatch(name)
-                                                  and signals[name].get("kind") == "state"):
-                return f"trace[{t}] の信号名 {name!r} が単純な名前ではありません"
+            if not LABEL.fullmatch(name) and not _state_name(name, signals[name] if signals is not None else None):
+                return f"trace[{t}] の信号名 {name!r} が不正です"
             width = 1 if signals is None else signals[name]["width"]
             if width > 1:
                 if not isinstance(value, str) or len(value) != width or not re.fullmatch("[01]+", value):
@@ -313,6 +328,22 @@ def _check_trace(trace: Any, sample: int, signals: dict[str, Any] | None = None)
             elif type(value) is not int or value not in (0, 1):
                 return f"trace[{t}].{name} が0か1の整数ではありません（{value!r}）"
     return None
+
+
+def _valid_unknown_reads(reads: Any, sample: int) -> bool:
+    """Witness-dependent choices reported by native. Never treat them as input stimulus."""
+    if not isinstance(reads, list) or not reads:
+        return False
+    for read in reads:
+        if not isinstance(read, dict) or type(read.get("sample")) is not int or not 0 <= read["sample"] <= sample:
+            return False
+        kinds = read.keys() - {"sample"}
+        if len(kinds) != 1 or not kinds <= UNKNOWN_SOURCES:
+            return False
+        value = read[next(iter(kinds))]
+        if not isinstance(value, str) or not value or ("memory" in read and not PROPERTY.fullmatch(value)):
+            return False
+    return True
 
 
 def _progress_error(prop: dict[str, Any], report: dict[str, Any], depth: int, *, diagnostic: bool = False) -> str | None:
@@ -448,6 +479,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
             return f"{where}（{pid}）の status {pstatus!r} は {backend.name} の {kind} の値ではありません"
         witness = pstatus in ("COVERED", "FAILED")
         extra = set(prop) - {"kind", "id", "status"} - ({"sample", backend.witness} if witness else set())
+        if witness and backend.witness == "trace":
+            extra.discard("unknown_reads")
         if limits:
             extra -= {"reason", "checked_samples"}
             if limits.antecedents and kind == "assert":
@@ -467,6 +500,8 @@ def _check_report(run: BackendRun, report: Any, top: str, depth: int, rc: int) -
                 problem = _check_trace(prop.get("trace"), sample, report.get("signals"))
                 if problem:
                     return f"{where}（{pid}）の {problem}"
+                if "unknown_reads" in prop and not _valid_unknown_reads(prop["unknown_reads"], sample):
+                    return f"{where}（{pid}）の unknown_reads が不正です"
         if limits and (problem := _progress_error(prop, report, depth)):
             return f"{where}（{pid}）の {problem}"
         if "antecedent" in prop and (problem := _antecedent_error(prop, report, depth)):

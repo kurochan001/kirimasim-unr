@@ -1,8 +1,9 @@
 """The analyze command (U1): search the missed covers with the checkers and replay the witnesses.
 
 The input stage is scan's. Then, for every MISS point whose cover U1 can
-handle, each checker of ``formal.backends`` searches the DUT once up to the
-plan's depth. UNR checks every report against the plan and the simulation,
+handle, each checker of ``formal.backends`` searches the DUT up to the
+plan's depth. A toggle from an arbitrary initial value can trigger one
+more search after the first edge. UNR checks every report against the plan and the simulation,
 checks and replays every witness of a selected cover on the unchanged DUT
 with kirimasim (spec BMC-01, BMC-02), and combines the checkers' answers per
 point. Nothing is proven unreachable by the searches.
@@ -84,6 +85,7 @@ class Search:
     problem: Problem | None = None
     evidence: str = ""
     points: dict[str, dict[str, Any]] = field(default_factory=dict)
+    retry_seconds: float = 0
 
 
 @dataclass
@@ -358,6 +360,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         assert simulator is not None
         for search in searches:
             _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated)
+            if generated is not None and "reset" in plan.assumption_roles.values():
+                _retry_toggles(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated)
         for point in targets:
             outcomes[point.target.id] = _decide(point, searches, plan.depth)
         if generated is not None:
@@ -406,7 +410,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
 
     exit_code = combine([o["exit_code"] for o in outcomes.values()])
     if regress_root is not None:
-        seconds = {s.backend.name: s.run.execution.duration_s
+        seconds = {s.backend.name: s.run.execution.duration_s + s.retry_seconds
                    for s in searches if s.run is not None and s.run.execution is not None}
         _write_json(out.path / regress.MANIFEST, regress.manifest(
             [p.target.id for p in prep.points], outcomes, out.path, regress_root, plan.depth,
@@ -571,9 +575,47 @@ def _waves(prep: Prepared, out: OutputDirectory, outcomes: dict[str, dict[str, A
     return found
 
 
+def _retry_toggles(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult],
+                   dut_text: str, simulator: Path, tools: dict[str, Any], run_keys: dict[str, str | None],
+                   analysis: dict[str, Any], generated: Generated) -> None:
+    """One extra search per backend for changes from a free state at the first reset.
+
+    A miss on the restricted model says nothing about the original target.
+    Keep both searches and only accept a later hit after replay on the original DUT.
+    """
+    retry = [p for p in targets if p.target.kind == "toggle"
+             and search.points[p.target.id]["reason"] == "WITNESS_NEEDS_INITIAL_STATE"
+             and search.points[p.target.id]["backend"].get("sample") == 0]
+    if not retry:
+        return
+    labels = frozenset(generated.goals[p.target.id].label for p in retry)
+    source = tables.monitor_source(dut_text, generated.table, prep.plan.clock, toggles=False,
+                                   after_first=labels)[0].encode("utf-8")
+    name = search.backend.name
+    path = f"{TARGETS_EVIDENCE}after-first-{name}.sv"
+    write_file(out.path / path, source)
+    model = replace(generated, path=out.path / path, source=source)
+    other = Search(search.backend, search.executable)
+    detail: dict[str, Any] = {"backends": {}, "findings": []}
+    _search(prep, out, other, retry, dut_text, simulator, tools, run_keys, detail, model, after_first=True)
+    if other.run and other.run.execution:
+        search.retry_seconds = other.run.execution.duration_s
+    analysis["backends"][name]["after_first"] = dict(
+        detail["backends"][name], dut=path, sha256=sha256_hex(source), labels=sorted(labels),
+        findings=detail["findings"])
+    for p in retry:
+        key = p.target.id
+        first, second = search.points[key], other.points[key]
+        if second["verdict"] == "REACHABLE" or second["exit_code"] in (EXIT_INPUT, EXIT_FAILURE):
+            second["backend"]["first_attempt"] = first["backend"]
+            search.points[key] = second
+        else:
+            first["backend"]["after_first"] = dict(second["backend"], outcome=second["reason"])
+
+
 def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,
             simulator: Path, tools: dict[str, Any], run_keys: dict[str, str | None],
-            analysis: dict[str, Any], generated: Generated | None = None) -> None:
+            analysis: dict[str, Any], generated: Generated | None = None, *, after_first: bool = False) -> None:
     """Run one checker and decide what it says about each target (``search.points``).
 
     With generated targets, the checker searches the monitored copy of the DUT;
@@ -632,6 +674,9 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
                     finding["vcd"] = f"{search.evidence}{backend.name}/{prop['vcd']}"
                 else:
                     finding["trace"] = prop["trace"]
+                    if "unknown_reads" in prop:
+                        finding["unknown_reads"] = prop["unknown_reads"]
+                        finding["message"] = "不定な値や実行順序に依存する所見です。再生で確認していません"
                 analysis["findings"].append(finding)
 
     ctx = ReplayContext(
@@ -661,13 +706,16 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
             assert prop is not None
             record["sample"] = prop["sample"]
             check = f"evidence/{run_keys[target.id]}/{backend.name}/"
+            if after_first:
+                check += "after-first/"
             record["check"] = check
             if code is not None:
                 source = (0, code.line, code.column)
             else:
                 assert point.directive is not None
                 source = point.directive.source
-            outcome = _check_witness(ctx, run, prop, label, source, out.path / check, plan, code)
+            outcome = _check_witness(ctx, run, prop, label, source, out.path / check, plan, code,
+                                     after_first=after_first)
             record["witness"] = "REPLAYED" if outcome["verdict"] == "REACHABLE" else outcome["reason"]
             if problem is not None and outcome["exit_code"] in (EXIT_OK, EXIT_UNDECIDED):
                 outcome = _outcome(problem.verdict, problem.reason, problem.exit_code, problem.message)
@@ -707,7 +755,7 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
 
 def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], label: str,
                    source: tuple[int, int, int], point_dir: Path, plan: Any,
-                   code: CodeGoal | None = None) -> dict[str, Any]:
+                   code: CodeGoal | None = None, *, after_first: bool = False) -> dict[str, Any]:
     backend = run.backend
     point_dir.mkdir(parents=True)
     record: dict[str, Any] = {"backend": backend.name, "label": label, "sample": prop["sample"]}
@@ -722,6 +770,14 @@ def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], la
             witness = witness_from_trace(prop["trace"], prop["sample"], plan.inputs, run.report.get("signals"))
         record["witness"] = {"signals": [{"name": n, "width": w} for n, w in witness.signals],
                              "samples": witness.rows}
+        if after_first:
+            witness = replay.without_marker(witness, tables.AFTER_FIRST)
+            record["checked_marker"] = tables.AFTER_FIRST
+        if "unknown_reads" in prop:
+            record["unknown_reads"] = prop["unknown_reads"]
+            raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
+                          "独自版の到達例が不定な値や実行順序に依存しています（unknown_reads）。"
+                          "入力だけで再現できる到達例としては使いません")
         record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay", code))
         what = "初めて成り立つ" if code is None else f"{code.kind} の点の count が初めて増える"
         outcome = _outcome("REACHABLE", "WITNESS_REPLAYED", EXIT_OK,
@@ -1106,7 +1162,8 @@ def _decide(point: PointResult, searches: list[Search], depth: int) -> dict[str,
     """
     answers = {s.backend.name: s.points[point.target.id] for s in searches}
     records = {name: answer["backend"] for name, answer in answers.items()}
-    evidence = sorted({path for r in records.values() for path in (r["search"], r.get("check")) if path})
+    evidence = sorted({path for r in records.values() for attempt in (r, r.get("first_attempt"), r.get("after_first"))
+                       if attempt for path in (attempt["search"], attempt.get("check")) if path})
     extra = {"backends": records, "evidence": evidence}
 
     def chosen(answer: dict[str, Any], **more: Any) -> dict[str, Any]:

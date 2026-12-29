@@ -96,12 +96,12 @@
 
 | 理由 | 判定 | 終了値 | 意味 | 次にすること |
 |---|---|---:|---|---|
-| `WITNESS_NEEDS_INITIAL_STATE` | `INCONCLUSIVE` | 4 | 到達例が、初期値のない状態を都合のよい値から始めています | 初期値を宣言するか、[リセットの仮定](user-guide.ja.md#リセットで初期化する設計)を加える |
-| `FOUR_STATE_DIFFERENCE` | `UNSUPPORTED` | 4 | 途中のサンプルで、到達例の0か1が、再生では X か Z です | X のリテラルや未接続の信号を調べる |
+| `WITNESS_NEEDS_INITIAL_STATE` | `INCONCLUSIVE` | 4 | 到達例が未初期化の状態に依存しています。時点0で仮定が X になる場合もあります | [リセットの仮定](user-guide.ja.md#リセットで初期化する設計)と、初期化後に cover が有効になることを確認する |
+| `FOUR_STATE_DIFFERENCE` | `UNSUPPORTED` | 4 | 再生で0か1が X・Z になったか、独自版が `unknown_reads` を報告しました | 指摘されたサンプルの未初期化の読み出し、未接続信号、実行順序を調べる |
 | `FORMAL_INPUTS_MISMATCH` | `MAPPING_ERROR` | 2 | `formal.inputs` が DUT の入力と合いません | 名前と幅を直す |
 | `REPLAY_POINT_NOT_FOUND`、`REPLAY_POINT_AMBIGUOUS`、`REPLAY_ARM_MISMATCH` | `MAPPING_ERROR` | 2 | 再生のカバレッジで、元の行・分岐・トグルの点を1つに決められません | 対応表と DUT の組み合わせを確かめる |
 | `WITNESS_MISSING`、`WITNESS_OUTSIDE`、`WITNESS_INVALID` | `ERROR` | 3 | 到達例のファイルがない、出力先の外を指す、または形が違います | 検証器の版を確かめる |
-| `WITNESS_VIOLATES_ASSUMPTION` | `ERROR` | 3 | 到達例が、再生で仮定に反しました | 検証器とシミュレータの仮定の読み方を比べる |
+| `WITNESS_VIOLATES_ASSUMPTION` | `ERROR` | 3 | 再生で仮定が失敗し、時点0の初期値依存とも確認できません | 仮定の有効条件と再生波形を照合する |
 | `REPLAY_FAILED`、`REPLAY_WARNINGS` | `ERROR` | 3 | 再生が正常に終わらないか、警告が出ました | `replay/replay-N/stderr.txt` を見る |
 | `REPLAY_SIGNAL_MISSING` | `ERROR` | 3 | 到達例にある信号が、再生の波形にありません | ベクターの一部だけを書く設計で起こる既知の制限です |
 | `REPLAY_MISMATCH` | `ERROR` | 3 | 同じサンプルの値が、0と1で食い違います | `check.json` の `states` で、最初に食い違う信号を調べる |

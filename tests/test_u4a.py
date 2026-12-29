@@ -25,11 +25,11 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from support import REPO, sha256_file
+from support import REPO, ScanCase, sha256_file
 from test_u2b import ProofCase
 from test_u3b import EXAMPLE, U3bCase
 
-from kirimasim_unr import targets
+from kirimasim_unr import replay, targets
 from kirimasim_unr.errors import InputError
 
 PLAN = "docs/example-u3/plan-toggle.json"
@@ -78,6 +78,21 @@ class U4aCase(U3bCase, ProofCase):
 
 
 class Table(unittest.TestCase):
+    def test_retry_marker_requires_a_later_sample_and_the_exact_trace(self):
+        marker = targets.AFTER_FIRST
+        for values in ("0", "10", "00", "010", "011"):
+            witness = replay.Witness(len(values) - 1, [(marker, 1), ("q", 1)],
+                                     [{marker: v, "q": "0"} for v in values], [])
+            if values == "011":
+                clean = replay.without_marker(witness, marker)
+                self.assertEqual(clean.signals, [("q", 1)])
+                self.assertEqual(clean.rows, [{"q": "0"}] * 3)
+                self.assertIn(marker, witness.rows[0])
+            else:
+                with self.assertRaises(replay.Finding) as caught:
+                    replay.without_marker(witness, marker)
+                self.assertEqual(caught.exception.reason, "WITNESS_INVALID")
+
     def load_changed(self, change: Any, root: Path) -> None:
         document = json.loads((EXAMPLE / "targets-toggle.json").read_text(encoding="utf-8"))
         change(document)
@@ -328,6 +343,65 @@ class Toggles(U4aCase):
         docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 3)
         self.assertEqual(self.verdicts(docs)["seen10_rise"], ("DISAGREEMENT", "PROOF_AGAINST_SIMULATION"))
         self.assertEqual(docs["review"]["candidates"], [])
+
+
+@unittest.skipUnless(all(os.access(os.environ.get(k, ""), os.X_OK) for k in ("KIRIMASIM", "NATIVE", "FORK")),
+                     "KIRIMASIM、NATIVE、FORK を指定")
+class AfterReset(ScanCase):
+    fixtures = False
+
+    def test_fall_after_first_reset(self):
+        root = self.tree.root
+        (root / "dut.sv").write_text("""module dut(input logic clk, rst_n, en);
+  logic q;
+  always_ff @(posedge clk) if (!rst_n) q <= 0; else if (en) q <= 1;
+  logic started = 0;
+  always_ff @(posedge clk) started <= 1;
+  am: assume property (@(posedge clk) !started |-> !rst_n);
+endmodule
+""")
+        (root / "tb.sv").write_text("""module tb;
+  logic clk = 0, rst_n = 0, en = 0;
+  dut dut (.*);
+  always #5 clk = !clk;
+  initial begin repeat (2) @(negedge clk); rst_n = 1; @(negedge clk); $finish; end
+endmodule
+""")
+        run = subprocess.run([os.environ["KIRIMASIM"], "--top=tb", "--coverage=cov.json",
+                              "--result=result.json", "--code-coverage=toggle", "--coverage-scope=tb.dut",
+                              "dut.sv", "tb.sv"], cwd=root, capture_output=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        common = dict(id="fall", kind="toggle", ordinal=1, arm="fall@0")
+        self.tree.write("targets.json", dict(
+            schema="kirimasim-unr.targets/1", generator=dict(name="hand-written", version="1"),
+            definitions="code-2", top="dut", clock="clk", source_sha256=sha256_file(root / "dut.sv"),
+            targets=[dict(common, signal="q", instance="", line=2, column=9, condition="q && !rst_n")]))
+        for depth, role, code in ((3, "reset", 0), (2, "reset", 4), (3, "environment", 4)):
+            name = f"depth{depth}-{role}"
+            self.tree.write("plan.json", dict(
+                schema="kirimasim-unr.plan/1", code_targets="targets.json",
+                simulation=dict(result="result.json", coverage="cov.json", top="tb",
+                                instance="tb.dut", sources=["dut.sv", "tb.sv"]),
+                formal=dict(top="dut", source="dut.sv", clock="clk", edge="posedge", initial="declared_or_free",
+                            inputs=[dict(name=n, width=1) for n in ("rst_n", "en")], assumptions=["am"],
+                            depth=depth, backends=["informal", "native"], timeout_s=30, assumption_roles=dict(am=role)),
+                targets=[dict(common, name="tb.dut", source=[1, 2, 9])]))
+            run = self.run_unr("analyze", "plan.json", "--out", f"out/{name}", "--rerun-baseline")
+            self.assertEqual(run.code, code, run.stdout + run.stderr)
+            point = self.documents(name)["report"]["results"][0]
+            self.assertNotIn(targets.AFTER_FIRST, (self.out(name) / "evidence/targets/dut.sv").read_text())
+            for backend in ("informal", "native"):
+                record = point["backends"][backend]
+                if code == 4:
+                    self.assertEqual(point["reason"], "WITNESS_NEEDS_INITIAL_STATE")
+                    self.assertEqual("after_first" in record, depth == 2)
+                    continue
+                self.assertEqual((record["sample"], record["witness"]), (2, "REPLAYED"))
+                self.assertEqual(record["first_attempt"]["witness"], "WITNESS_NEEDS_INITIAL_STATE")
+                check = json.loads((self.out(name) / record["check"] / "check.json").read_bytes())
+                self.assertEqual(check["checked_marker"], targets.AFTER_FIRST)
+                self.assertEqual([c["count"] for c in check["reach_time"]["code_counts"]], [0, 1])
+                self.assertEqual([s["values"]["q"] for s in check["states"]], ["x", "0", "1"])
 
 
 @unittest.skipUnless(os.environ.get("FORK") and os.environ.get("KIRIMASIM") and os.environ.get("PROOF_TOOLS"),

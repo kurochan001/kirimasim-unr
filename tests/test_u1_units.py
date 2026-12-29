@@ -147,6 +147,7 @@ class Screen(unittest.TestCase):
         self.assertIsNone(screen.assertion_label(text, 3), "1行に2つのアサーションを区別できません")
         self.assertIsNone(screen.assertion_label(text, 1))
         self.assertIsNone(screen.assertion_label(text, 9))
+        self.assertIsNone(screen.assertion_label("a: assert property (ok) assume (b);", 1))
 
 
 class ReplayFailures(unittest.TestCase):
@@ -160,10 +161,11 @@ class ReplayFailures(unittest.TestCase):
            "  ap_top: assert property (@(posedge clk) c);\n"
            "endmodule\n")
 
-    def classify(self, *places: tuple[int, str], asserts: tuple[str, ...] = ("slot[1].ap_low", "ap_top")) -> list:
+    def classify(self, *places: tuple[int, str], asserts: tuple[str, ...] = ("slot[1].ap_low", "ap_top"),
+                 version: str = "0.7.4") -> list:
         context = replay.ReplayContext(Path("kirimasim"), b"", self.DUT, "m", "clk", frozenset(asserts),
                                        frozenset(), "test")
-        run = replay.ReplayRun(2, Path("."))
+        run = replay.ReplayRun(2, Path("."), result={"tool": {"version": version}})
         stderr = "".join(f"dut.sv:{line}: error: Assertion failed [{scope} @ 15ns]\n" for line, scope in places)
         replay._classify_failures(context, run, stderr, len(places), "tb")
         return run.assert_failures
@@ -171,6 +173,26 @@ class ReplayFailures(unittest.TestCase):
     def test_generate_scope(self) -> None:
         self.assertEqual(self.classify((3, "tb.dut.slot[1]"), (6, "tb.dut")),
                          [{"label": "slot[1].ap_low", "line": 3}, {"label": "ap_top", "line": 6}])
+
+    def test_label_in_scope_since_075(self) -> None:
+        for version in ("0.7.5", "0.7.10-dev", "0.8.0", "1.0.0+test"):
+            with self.subTest(version):
+                got = self.classify((3, "tb.dut.slot[1].ap_low"), (6, "tb.dut.ap_top"), version=version)
+                self.assertEqual(got, [{"label": "slot[1].ap_low", "line": 3}, {"label": "ap_top", "line": 6}])
+        with self.assertRaises(replay.Finding) as caught:
+            self.classify((4, "tb.dut.slot[0].as_low"), version="0.7.5")
+        self.assertEqual(caught.exception.reason, "WITNESS_VIOLATES_ASSUMPTION")
+        self.assertIn("slot[0].as_low ", caught.exception.message)
+
+    def test_same_instance_and_label(self) -> None:
+        names = ("ap_top", "ap_top.ap_top")
+        for version, scope in (("0.7.4", "tb.dut.ap_top"), ("0.7.5", "tb.dut.ap_top.ap_top")):
+            self.assertEqual(self.classify((6, scope), version=version, asserts=names),
+                             [{"label": "ap_top.ap_top", "line": 6}])
+        for version, scope in (("0.7.5", "tb.dut"), ("0.7.5", "tb.dut.other"), ("unknown", "tb.dut.ap_top")):
+            with self.subTest(version, scope=scope), self.assertRaises(replay.Finding) as caught:
+                self.classify((6, scope), version=version, asserts=names)
+            self.assertEqual(caught.exception.reason, "REPLAY_FAILED")
 
     def test_refused(self) -> None:
         cases = {

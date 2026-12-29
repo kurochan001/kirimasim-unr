@@ -46,6 +46,17 @@ class NativeBudget(AnalyzeCase):
         self.assertEqual(docs["report"]["analysis"]["backends"]["native"]["stop_reason"], "total_timeout")
         self.assertEqual(docs["report"]["results"][1]["backends"]["native"]["checked_samples"], 3)
 
+    def test_unknown_reads_only_affect_their_witness(self):
+        reads = [{"literal": "fsm.sv:7:9", "sample": 1}, {"memory": "u.mem", "sample": 2}]
+        self.native_scenario(property_patch={"cp_10": {"unknown_reads": reads}})
+        docs = self.assert_analyzed(self.analyze(), 4)
+        self.assertEqual(self.verdicts(docs), {"state_10": ("UNSUPPORTED", "FOUR_STATE_DIFFERENCE"),
+                                             "state_11": ("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH")})
+        record = docs["report"]["results"][0]["backends"]["native"]
+        check = json.loads((self.out() / record["check"] / "check.json").read_bytes())
+        self.assertEqual(check["unknown_reads"], reads)
+        self.assertNotIn("replays", check)
+
     def test_inconsistent_after_witness(self):
         self.native_scenario(report_patch={"status": "INCONSISTENT", "first_illegal": 3},
                              property_patch={"cp_11": dict(status="INCONCLUSIVE", checked_samples=3,
@@ -67,6 +78,12 @@ class NativeBudget(AnalyzeCase):
             ({"budget": {"query_timeout_ms": 1, "total_timeout_s": None}}, {}),
             ({"stop_reason": "total_timeout"}, {}),
             ({"signals": []}, {}), ({"versions": {}}, {}),
+            ({}, {"cp_11": {"unknown_reads": [{"memory": "m", "sample": 1}]}}),
+            ({}, {"cp_10": {"unknown_reads": []}}),
+            ({}, {"cp_10": {"unknown_reads": [{"literal": "f:1:1", "sample": 3}]}}),
+            ({}, {"cp_10": {"unknown_reads": [{"memory": "m", "sample": False}]}}),
+            ({}, {"cp_10": {"unknown_reads": [{"memory": "m", "held": "m", "sample": 1}]}}),
+            ({}, {"cp_10": {"unknown_reads": [{"unexpected": "m", "sample": 1}]}}),
             ({}, {"cp_10": {"checked_samples": 2}}), ({}, {"cp_10": {"reason": "unknown"}}),
             ({}, {"cp_11": {"checked_samples": True}}), ({}, {"cp_11": {"reason": "query_timeout"}}),
             ({}, {"cp_11": {"checked_samples": 3}}), ({}, {"cp_11": {"reason": None}}),

@@ -349,11 +349,17 @@ class RealKirimasim(CodeCase):
         for mode in ("idle", "drive"):
             fixture = json.loads((FIXTURES / f"{mode}-code.json").read_text(encoding="utf-8"))
             coverage = self.tree.read(f"runs/example/{mode}-code.json")
+            result = self.tree.read(f"runs/example/{mode}-code-result.json")
             if "sources" in coverage:
                 # The fixtures predate the source names of 0.7.1 (P12 K1).
                 fixture["sources"] = ["docs/example/fsm.sv", "docs/example/tb.sv"]
+            if result["tool"]["version"] == "0.7.5":
+                # The two cover directives no longer have extra zero-count statement rows.
+                fixture["design"] = "46edc0be80bce23e17bb5d611096eaeae2e31b0ad83992458c53a2f20d206e65"
+                for line in (12, 13):
+                    fixture["code"]["points"].remove(dict(instance="tb.dut", kind="line", source=[0, line, 3],
+                                                           ordinal=0, arm="", count=0))
             self.assertEqual(coverage, fixture, mode)
-            result = self.tree.read(f"runs/example/{mode}-code-result.json")
             fixture = json.loads((FIXTURES / f"{mode}-code-result.json").read_text(encoding="utf-8"))
             if "coverage_sha256" in result["files"]:
                 # The 0.6.1 fixtures predate #280. Bind the new field to the exact output bytes.

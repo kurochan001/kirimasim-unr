@@ -87,6 +87,7 @@ FOUR_STATE = re.compile(r"'[sS]?[bBoOhHdD]\s*[0-9a-fA-F_]*[xXzZ?]|'[xXzZ]|===|!=
                         r"|\$isunknown\b")
 # The shadow registers of the toggle monitors: the previous bit, the previous target, and "past the first edge".
 SHADOW_PREFIXES = ("unr_p_", "unr_s_", "unr_v_")
+AFTER_FIRST = "unr_v_after_first"  # Reserved by SHADOW_PREFIXES, only in an optional second search.
 SIGNAL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # A condition goes into a cover property as it is. These would end or comment out the statement.
 FORBIDDEN = (";", "//", "/*", "*/", "`", "\n", "\r")
@@ -489,7 +490,8 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str =
     return check
 
 
-def monitor_source(dut_text: str, table: Table, clock: str, toggles: bool = True) -> tuple[str, int]:
+def monitor_source(dut_text: str, table: Table, clock: str, toggles: bool = True, *,
+                   after_first: frozenset[str] = frozenset()) -> tuple[str, int]:
     """The DUT with a cover property per target, and the line they are on.
 
     The covers go just before the ``endmodule`` of the table's top, on that
@@ -503,7 +505,14 @@ def monitor_source(dut_text: str, table: Table, clock: str, toggles: bool = True
     end = re.compile(r"\bendmodule\b").search(text, found.end()) if found else None
     if end is None:
         raise InputError(f"対応表 {table.display}", "top", f"DUT に module {table.top} ... endmodule が見つかりません")
-    covers = [f"{t.label}: cover property (@(posedge {clock}) ({t.condition}));" for t in table.targets]
+    covers = []
+    if after_first:
+        # This gate belongs only to the retry. Never use it for counts, structure or proof.
+        assert not toggles and after_first <= {t.label for t in table.toggles()}
+        covers.append(f"logic {AFTER_FIRST} = 1'b0; always_ff @(posedge {clock}) {AFTER_FIRST} <= 1'b1;")
+    for t in table.targets:
+        condition = f"{AFTER_FIRST} && ({t.condition})" if t.label in after_first else t.condition
+        covers.append(f"{t.label}: cover property (@(posedge {clock}) ({condition}));")
     covers += [f"{DECISION_PREFIX}{s.id}: cover property (@(posedge {clock}) "
                f"({structure_condition(s, arms, parent)}));" for s, arms, parent in table.checks()]
     covers += [toggle_monitor(t, clock) for t in table.toggles()] if toggles else []

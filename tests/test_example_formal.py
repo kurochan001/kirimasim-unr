@@ -198,7 +198,14 @@ class RealBoth(RealAnalyze):
         self.assertEqual(code, 4)
         self.assertEqual(verdicts["cp_10"], ("UNSUPPORTED", "FOUR_STATE_DIFFERENCE"))
         native = verdicts[""]["analysis"]["backends"]["native"]
-        self.assertEqual(native["problem"]["reason"], "BACKEND_REJECTED_INPUT")
+        if "problem" in native:  # Native versions before the support for X literals.
+            self.assertEqual(native["problem"]["reason"], "BACKEND_REJECTED_INPUT")
+        else:
+            record = verdicts[""]["results"][0]["backends"]["native"]
+            self.assertEqual(record["witness"], "FOUR_STATE_DIFFERENCE")
+            check = json.loads((self.out("xval") / record["check"] / "check.json").read_bytes())
+            self.assertTrue(all("literal" in r for r in check["unknown_reads"]))
+            self.assertNotIn("replays", check)
 
 
 if __name__ == "__main__":

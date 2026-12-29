@@ -5,19 +5,55 @@ import os
 import unittest
 
 from common_rtl import SharedRTL
-from kirimasim_unr import backends, replay
+from kirimasim_unr import backends, replay, screen, vcd
 from kirimasim_unr.plan import FormalInput
 
 WORD = dict(kind="state", width=8, left=7, right=0, signed=False)
 
 
 class Words(unittest.TestCase):
+    def test_confirm_words_and_account_for_every_use(self):
+        def inspect(extra="", declaration="logic [7:0] mem [2];", assignment="mem[i] <= d;"):
+            text = (f"module m(input logic clk); {declaration} "
+                    f"always_ff @(posedge clk) if (en) {assignment} {extra} endmodule")
+            return screen.memory_words(text, "m", {"mem[0]": 8, "mem[1]": 7, "mem[2]": 8, "mem[-1]": 8})
+        self.assertEqual(inspect(), {"mem[0]": True})
+        self.assertEqual(inspect(declaration="logic [0:7] mem [-1:0];"), {"mem[-1]": True, "mem[0]": True})
+        for extra in ("assign a = mem[0];", "wire y = mem[i] <= 1;", "child u(.data(mem));",
+                      "p: assume property (@(posedge clk) mem[i] == d);",
+                      "c: cover property (@(posedge clk) mem[0] == 0);", "initial $display(mem[1]);"):
+            self.assertEqual(inspect(extra), {"mem[0]": False})
+        for write in ("mem[mem[i]] <= d;", "mem[i] <= mem[j];", "a <= mem[i] <= 2;"):
+            self.assertEqual(inspect(assignment=write), {"mem[0]": False})
+        for extra in ("child u(.*);", "`USE_MEMORY"):
+            self.assertEqual(inspect(extra), {})
+        for decl in ("logic [7:0] mem;", "logic [7:0] mem [N];", "logic [7:0] mem [2][3];"):
+            self.assertEqual(inspect(declaration=decl), {})
+
+    def test_only_the_initial_all_x_prefix(self):
+        name = "mem[0]"
+        rows = [{name: "00"}] * 3
+        witness = replay.Witness(2, [(name, 2)], rows, [], {name: "probe"})
+        def match(second, third):
+            wave = vcd.parse(f"""$scope module tb $end
+$var wire 2 a probe $end $var reg 1 c clk $end
+$upscope $end $enddefinitions $end
+#0 0c bx a #5 1c #10 0c b{second} a #15 1c #20 0c b{third} a #25 1c
+""")
+            return replay.match_states(wave, "tb", "clk", witness, write_only=frozenset({name}))
+        self.assertEqual(match("x", "00").unwritten, {name: 1})
+        self.assertIsNone(match("x", "00").problem)
+        for bits in ("x0", "z", "1", "1x"):
+            self.assertIsNotNone(match(bits, "00").problem)
+        self.assertIsNotNone(match("00", "x").problem)
+
     def test_only_declared_constant_state_words(self):
         valid = {"mem[-1]": WORD, "mem[0]": WORD}
         self.assertIsNone(backends.check_signals(valid, allow_memory=True))
         self.assertIsNotNone(backends.check_signals(valid))  # No words in the scalar induction contract.
-        for name in ("mem[q]", "mem[0][1]", "mem[0].data", "mem[1];", "mem[-0]", "mem[00]", "mem[2147483648]"):
+        for name in ("mem[q]", "mem[0][1]", "mem[0]..data", "mem[1];", "mem[-0]", "mem[00]", "mem[2147483648]"):
             self.assertIsNotNone(backends.check_signals({name: WORD}, allow_memory=True), name)
+        self.assertIsNone(backends.MEMORY_WORD.fullmatch("mem[0].data"))  # A register in an indexed scope.
         for change in ({"mem": WORD}, {"mem[0]": dict(WORD, kind="input")}, {"mem[0]": dict(WORD, signed=True)}):
             self.assertIsNotNone(backends.check_signals(valid | change, allow_memory=True))
         row = {"mem[-1]": "10000001", "mem[0]": "01100001"}
@@ -65,6 +101,36 @@ endmodule
 @unittest.skipUnless(all(os.access(os.environ.get(k, ""), os.X_OK) for k in ("KIRIMASIM", "NATIVE_MEMORY")),
                      "メモリー対応の NATIVE_MEMORY と KIRIMASIM を指定")
 class RealMemory(SharedRTL):
+    @unittest.skipUnless(os.access(os.environ.get("FORK", ""), os.X_OK), "FORK を指定")
+    def test_write_only_array_both_checkers(self):
+        source = """`timescale 1ns/1ps
+module fifo(input logic clk, rst_n, write, input logic [7:0] data);
+  logic [7:0] mem [2];
+  logic at, filled;
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin at <= 0; filled <= 0; end
+    else if (write) begin at <= !at; if (at) filled <= 1; end
+    if (write) mem[at] <= data;
+  end
+  logic started = 0;
+  always_ff @(posedge clk) started <= 1;
+  as_initial_reset: assume property (@(posedge clk) !started |-> !rst_n);
+  cp: cover property (@(posedge clk) rst_n && filled);
+endmodule
+"""
+        plan = self.measure("fifo", source, {"rst_n": 1, "write": 1, "data": 8}, ["cp"], 6)
+        self.extra_env = {"NATIVE": os.environ["NATIVE_MEMORY"]}
+        (self.tree.root / "plan.json").write_text(json.dumps(plan))
+        run = self.run_unr("analyze", "plan.json", "--out", "out/fifo", "--rerun-baseline")
+        self.assertEqual(run.code, 0, run.stdout + run.stderr)
+        point = self.documents("fifo")["report"]["results"][0]
+        for backend in ("informal", "native"):
+            record = point["backends"][backend]
+            self.assertEqual((record["sample"], record["witness"]), (3, "REPLAYED"))
+            check = json.loads((self.out("fifo") / record["check"] / "check.json").read_bytes())
+            self.assertTrue(set(check["write_only_x_through"]) <= {"mem[0]", "mem[1]"})
+            self.assertEqual(check["reach_time"]["counts"][-1]["successes"], 1)
+
     def exercise(self, reset, *, signed=False):
         source = RAM if reset else RAM.replace("mem[0] <= 8'd0;", "").replace("mem[1] <= 8'd0;", "")
         if signed:

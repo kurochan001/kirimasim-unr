@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 import random
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -570,6 +571,27 @@ class Producer(unittest.TestCase):
                     for line in (5, 6):
                         self.assertGreater(min(hits[p["id"]] for p in rows if p["line"] == line and p["arm"]), 0)
 
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM に生成器と同じ版を指定")
+    def test_enum_declared_bounds(self):
+        # kirimasim #406: before 0.7.5 the simulator numbered every enum down to zero.
+        version = subprocess.check_output([os.environ["KIRIMASIM"], "--version"], text=True, timeout=30)
+        match = re.search(r"kirimasim (\d+)\.(\d+)\.(\d+)", version)
+        self.assertIsNotNone(match, version)
+        declared = tuple(map(int, match.groups())) >= (0, 7, 5)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bounds, index in (("[0:1]", 0), ("[2:1]", 2), ("[1:0]", 0)):
+                with self.subTest(bounds):
+                    source = states(STATES.replace("[1:0]", bounds), **ENUM)
+                    (root / "m.sv").write_text(source.replace("s[0]", f"s[{index}]"))
+                    rows = self.invoke(root / "m.sv", ok=declared or bounds == "[1:0]")
+                    if rows is None:
+                        continue
+                    # At the first two edges s is 00, 01. The third samples 10.
+                    for length in (2, 3):
+                        hits = self.compare_counts(root, rows, [1] * length)
+                        self.assertEqual(hits["s6_5_true"], int(bounds == "[1:0]" or length == 3))
+
     def test_unsupported_enums(self):
         with tempfile.TemporaryDirectory() as tmp:
             dut = Path(tmp) / "m.sv"
@@ -579,8 +601,8 @@ class Producer(unittest.TestCase):
                     "typedef enum integer {IDLE, RUN_, DONE} state_t;", "typedef enum logic signed [1:0] {IDLE, RUN_, DONE = -1} state_t;",
                     # A name for X.
                     "typedef enum logic [1:0] {IDLE, RUN_, DONE = 2'b1x} state_t;", "typedef enum logic [1:0] {IDLE = 'x, RUN_ = 1, DONE} state_t;",
-                    # The simulator numbers the bits of an enum from zero, whatever the range of its base.
-                    "typedef enum logic [0:1] {IDLE, RUN_, DONE} state_t;", "typedef enum logic [2:1] {IDLE, RUN_, DONE} state_t;",
+                    # s[0] is outside the declared range even with the new enumeration bounds.
+                    "typedef enum logic [2:1] {IDLE, RUN_, DONE} state_t;",
                     "typedef struct packed {logic a, b;} state_t; localparam state_t IDLE = 0, RUN_ = 1, DONE = 2;"):
                 with self.subTest(declaration=declaration):
                     dut.write_text(states(declaration, **ENUM), encoding="utf-8")

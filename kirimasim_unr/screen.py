@@ -246,8 +246,68 @@ def _condition_parts(clean: str, expr: str) -> Iterator[tuple[str, str | None]]:
 
 def assertion_label(text: str, line: int) -> tuple[str, str] | None:
     """The (label, assert|assume) of the single labelled assertion on ``line``."""
-    lines = strip_comments(text).split("\n")
+    lines = rtl.blank(text).split("\n")
     if not 1 <= line <= len(lines):
+        return None
+    if len(re.findall(r"\b(?:assert|assume)\b", lines[line - 1])) != 1:
         return None
     found = ASSERTION.findall(lines[line - 1])
     return found[0] if len(found) == 1 else None
+
+
+# The fork's VCD has no "state" field. In particular, a name such as
+# q[0] can also come from a partial assignment to a packed register.
+_ARRAY = re.compile(
+    r"(?:logic|reg)\s*(?:signed\s+|unsigned\s+)?"
+    r"(?:\[\s*(-?[0-9]{1,9})\s*:\s*(-?[0-9]{1,9})\s*\])?\s*"
+    r"([a-zA-Z_][a-zA-Z_0-9]*)\s*\[\s*(-?[0-9]{1,9})(?:\s*:\s*(-?[0-9]{1,9}))?\s*\]\s*;"
+)
+
+
+def memory_words(text: str, top: str, words: dict[str, int]) -> dict[str, bool]:
+    """Confirmed top-level words and whether the array is only ever written.
+
+    This is a sufficient condition, not a cone-of-influence approximation.
+    Require a literal declaration and account for every occurrence of its
+    name, including references in other modules, assertions and indices.
+    """
+    if not words:
+        return {}
+    try:
+        module = rtl.Module(text, top)
+    except rtl.ReadError:
+        return {}
+    if re.search(r"`(?!timescale\b)|\\|\.\s*\*", module.text):
+        return {}
+    confirmed = {}
+    for item in module.items:
+        if item.kind != "item" or module.word(item.first) not in ("logic", "reg"):
+            continue
+        start = module.tokens[item.first][1]
+        m = _ARRAY.fullmatch(module.text[start:module.tokens[item.last - 1][1] + 1])
+        if not m:
+            continue
+        left, right, name, first, last = m.groups()
+        width = abs(int(left) - int(right)) + 1 if left and right else 1
+        if last is None and int(first) <= 0:
+            continue
+        low, high = sorted((int(first), int(last))) if last else (0, int(first) - 1)
+        declaration = module.at(start + m.start(3))
+        if declaration is None:
+            continue
+        uses = [i for i, (token, _) in enumerate(module.tokens) if token == name and i != declaration]
+        write_only = bool(uses) and all(_word_write(module, i) for i in uses)
+        for word, size in words.items():
+            base, _, index = word.rpartition("[")
+            if base == name and size == width and low <= int(index[:-1]) <= high:
+                confirmed[word] = write_only
+    return confirmed
+
+
+def _word_write(module: rtl.Module, i: int) -> bool:
+    """A whole word at the start of a nonblocking assignment, never a comparison."""
+    item = module.item(i)
+    return bool(item and item.kind == "always_ff" and not module.groups[i]
+                and module.word(i - 1) in ("begin", ";", "end", "else", ")")
+                and module.word(i + 1) == "[" and module.word(i + 3) == "]"
+                and module.word(i + 4) == "<=")

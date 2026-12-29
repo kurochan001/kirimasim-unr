@@ -7,9 +7,8 @@
    rising edge, and kirimasim runs the unchanged DUT in four-state mode.
 3. State match: the replay's value of every witness signal just before each
    rising edge equals the witness, bit by bit. An x or z at sample 0 is
-   allowed when everything after it matches and the reach time holds (a reset
-   overwrote the free initial value); otherwise it makes the point
-   WITNESS_NEEDS_INITIAL_STATE.
+   allowed if later values and reach time agree. Only a confirmed write-only
+   memory word may keep its initial all-X value for several samples.
 4. Reach time: the target has no success in the replay cut after ``sample``
    rising edges and exactly one after ``sample + 1``.
 
@@ -19,7 +18,7 @@ Each check that fails ends in a Finding with the verdict of the BMC-02 table.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -63,7 +62,7 @@ def _plan_mismatch(message: str) -> Finding:
 @dataclass
 class Witness:
     sample: int
-    signals: list[tuple[str, int]]  # Every top-level signal but the clock, in VCD order.
+    signals: list[tuple[str, int]]  # Witness signals relative to the DUT, excluding the clock.
     rows: list[dict[str, str]]  # Sample t: signal name -> bits.
     inputs: list[FormalInput]
     word_probes: dict[str, str] = field(default_factory=dict)
@@ -150,18 +149,28 @@ def witness_from_trace(trace: list[dict[str, int | str]], sample: int,
         if item.width != widths[item.name]:
             raise _plan_mismatch(f"計画の入力 {item.name} の幅 {item.width} が、到達例の幅 {widths[item.name]} と違います")
     rows = [{name: str(row[name]) for name in names} for row in trace]
-    # Unpacked arrays are absent from the DUT dump. Probe only explicitly
-    # declared native state words, never an arbitrary trace expression.
+    words = [n for n in names if signals and signals[n].get("kind") == "state" and MEMORY_WORD.fullmatch(n)]
+    return Witness(sample, list(widths.items()), rows, list(inputs), _probes(words, set(names)))
+
+
+def without_marker(witness: Witness, marker: str) -> Witness:
+    """Check the retry's single extra register before replaying just the DUT."""
+    if (witness.sample < 1 or (marker, 1) not in witness.signals
+            or any(row.get(marker) != ("1" if t else "0") for t, row in enumerate(witness.rows))):
+        raise _error("WITNESS_INVALID", f"再探索の到達例で {marker} が初回だけ0になることを確認できません")
+    return replace(witness, signals=[s for s in witness.signals if s[0] != marker],
+                   rows=[{n: value for n, value in row.items() if n != marker} for row in witness.rows])
+
+
+def _probes(words: list[str], occupied: set[str]) -> dict[str, str]:
     probes: dict[str, str] = {}
-    occupied = set(names)
-    for name in names:
-        if signals and signals[name].get("kind") == "state" and MEMORY_WORD.fullmatch(name):
-            probe = f"unr_word_{len(probes)}"
-            while probe in occupied:
-                probe += "_"
-            probes[name] = probe
-            occupied.add(probe)
-    return Witness(sample, list(widths.items()), rows, list(inputs), probes)
+    for name in words:
+        probe = f"unr_word_{len(probes)}"
+        while probe in occupied:
+            probe += "_"
+        probes[name] = probe
+        occupied.add(probe)
+    return probes
 
 
 # ---------------------------------------------------------------------- replay
@@ -272,7 +281,7 @@ def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path,
     run = ReplayRun(edges, directory)
     run.execution = procs.run([str(ctx.simulator), *argv], directory, REPLAY_TIMEOUT_S,
                               directory / "stdout.txt", directory / "stderr.txt", ["kirimasim", *argv])
-    _check_replay(ctx, run, tb)
+    _check_replay(ctx, run, tb, witness)
     return run
 
 
@@ -296,7 +305,7 @@ def _count(doc: dict, *keys: str) -> int:
     return value
 
 
-def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str) -> None:
+def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str, witness: Witness) -> None:
     execution = run.execution
     assert execution is not None
     if execution.timed_out:
@@ -328,7 +337,6 @@ def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str) -> None:
     failures = _count(result, "reports", "assertion_failures")
     if _count(result, "reports", "error") != failures:
         raise _error("REPLAY_FAILED", "再生でアサーション以外のエラーがありました（stderr.txt）")
-    _classify_failures(ctx, run, stderr, failures, tb)
     expected = 1 if failures else 0
     if execution.returncode != expected or result.get("exit_code") != expected:
         raise _error("REPLAY_FAILED", f"再生の終了値 {execution.returncode} が想定（{expected}）と違います")
@@ -342,9 +350,11 @@ def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str) -> None:
         raise _error("REPLAY_FAILED", "再生の波形 wave.vcd がありません") from None
     except (OSError, UnicodeDecodeError, vcd.VcdError) as error:
         raise _error("REPLAY_FAILED", f"再生の波形を読めません（{error}）") from None
+    _classify_failures(ctx, run, stderr, failures, tb, witness)
 
 
-def _classify_failures(ctx: ReplayContext, run: ReplayRun, stderr: str, failures: int, tb: str) -> None:
+def _classify_failures(ctx: ReplayContext, run: ReplayRun, stderr: str, failures: int, tb: str,
+                       witness: Witness | None = None) -> None:
     """Allow failures of the DUT's asserts (spec B10); refuse failed assumptions.
 
     An assertion in a generate block or a lower instance goes by its path in
@@ -355,6 +365,16 @@ def _classify_failures(ctx: ReplayContext, run: ReplayRun, stderr: str, failures
     if len(lines) != failures:
         raise _error("REPLAY_FAILED", f"再生のアサーション失敗 {failures} 件のうち、"
                                       f"場所を読めたのは {len(lines)} 件です")
+    if not lines:
+        return
+    # From 0.7.5 the diagnostic includes the assertion label. A suffix
+    # comparison alone would lose an older instance with the same name.
+    tool = (run.result or {}).get("tool")
+    version = tool.get("version") if isinstance(tool, dict) else None
+    release = re.fullmatch(r"([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:[-+].*)?", str(version))
+    if release is None:
+        raise _error("REPLAY_FAILED", "再生に使った kirimasim の版を特定できません")
+    labelled = tuple(map(int, release.groups())) >= (0, 7, 5)
     for match in lines:
         where = f"{match['file']}:{match['line']}"
         scope = match["scope"]
@@ -364,13 +384,81 @@ def _classify_failures(ctx: ReplayContext, run: ReplayRun, stderr: str, failures
         if found is None:
             raise _error("REPLAY_FAILED", f"再生で失敗したアサーション（{where}）のラベルを特定できません")
         label, kind = found
+        if labelled:
+            if scope == dut or not scope.endswith("." + label):
+                raise _error("REPLAY_FAILED", f"再生のスコープ {scope} が {label}（{where}）と合いません")
+            scope = scope.rpartition(".")[0]
         label = scope[len(dut) + 1:] + "." + label if scope != dut else label
         if kind == "assume" or label in ctx.assumptions:
+            if (kind == "assume" and label in ctx.assumptions and scope == dut and failures == 1
+                    and witness is not None and witness.sample == 0):
+                initial = _initial_assumption(ctx, run, witness, tb, label, int(match["line"]))
+                if initial:
+                    raise Finding("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE", EXIT_UNDECIDED,
+                                  f"再生のサンプル0で {', '.join(initial)} が X または Z のため、"
+                                  f"仮定 {label}（{where}）が X になります。リセットが済んだことを示す"
+                                  "レジスタを cover の条件に加えてください")
             raise _error("WITNESS_VIOLATES_ASSUMPTION",
                          f"到達例を再生すると仮定 {label} が成り立ちません（{where}）。到達例は合法な経路ではありません")
         if label not in ctx.asserts:
             raise _error("REPLAY_FAILED", f"再生で失敗した {label}（{where}）が検証器の assert の一覧にありません")
         run.assert_failures.append({"label": label, "line": int(match["line"])})
+
+
+def _initial_assumption(ctx: ReplayContext, run: ReplayRun, witness: Witness, tb: str,
+                        label: str, line: int) -> list[str]:
+    """Distinguish X from false at the only edge, without writing any initial state.
+
+    Let kirimasim compare the sampled expression with its two-state counterpart
+    in a separate module containing only literals. A failed diagnostic never
+    excuses an assumption failure. Only simple unsigned expressions qualify.
+    """
+    assert run.wave is not None
+    states = match_states(run.wave, tb, ctx.clock, witness)
+    if states.problem or not states.initial_unknown or set(states.initial_unknown) & {i.name for i in witness.inputs}:
+        return []
+    source = rtl.blank(ctx.dut_text)
+    if re.search(r"\b(?:signed|integer|int|byte|shortint|longint)\b|\\|`(?!timescale\b)", source):
+        return []
+    found = re.fullmatch(rf"\s*{re.escape(label)}\s*:\s*assume\s+property\s*\(\s*@\s*\(\s*posedge\s+"
+                         rf"{re.escape(ctx.clock)}\s*\)\s*([^;]+)\)\s*;\s*", source.split("\n")[line - 1])
+    if not found:
+        return []
+    guard, _, consequence = found[1].rpartition("|->")
+    # Compare both guards as well: an implication whose antecedent never
+    # matched the witness cannot explain an X in the consequent.
+    names = set()
+    expressions = []
+    observed = states.rows[0]["values"]
+    for part in (guard or "1'b1", consequence):
+        for values in (observed, witness.rows[0]):
+            tokens = []
+            for token, _ in rtl.tokens(part):
+                if token in values and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
+                    bits = values[token]
+                    if not bits or not re.fullmatch("[01xz]+", bits):
+                        return []
+                    tokens.append(f"{len(bits)}'b{bits}")
+                    names.add(token)
+                elif token in ("!", "(", ")", "&&", "||", "==", "!=", "<", "<=", ">", ">=") or re.fullmatch(
+                        r"[0-9]+(?:'[bBdDhHoO][0-9a-fA-F_]+)?", token):
+                    tokens.append(token)
+                else:
+                    return []
+            expressions.append("|(" + " ".join(tokens) + ")")
+    unknown = sorted(names.intersection(states.initial_unknown))
+    if not unknown:
+        return []
+    directory = run.directory / "assumption"
+    directory.mkdir()
+    (directory / "check.sv").write_text(
+        'module check_initial; initial begin $display("%b%b%b%b", ' + ", ".join(expressions)
+        + '); $finish; end endmodule\n', encoding="utf-8")
+    stdout = directory / "stdout.txt"
+    check = procs.run([str(ctx.simulator), "--top=check_initial", "--state=4", "check.sv"], directory,
+                      REPLAY_TIMEOUT_S, stdout, directory / "stderr.txt")
+    # Both antecedents hold. The actual consequent is X, the solver's is true.
+    return unknown if check.returncode == 0 and stdout.read_bytes().strip() == b"11x1" else []
 
 
 # ---------------------------------------------------------- matching and time
@@ -413,11 +501,13 @@ def compare_bits(got: str | None, want: str) -> str:
 @dataclass
 class StateMatch:
     rows: list[dict[str, Any]]
-    initial_unknown: list[str]  # Signals that are x or z in the replay at sample 0 only.
+    initial_unknown: list[str]  # Signals that are x or z in the replay at sample 0.
     problem: Finding | None  # The first difference after sample 0.
+    unwritten: dict[str, int] = field(default_factory=dict)  # Word -> last sample of its initial X prefix.
 
 
-def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> StateMatch:
+def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness, *,
+                 write_only: frozenset[str] = frozenset()) -> StateMatch:
     """Compare every witness signal at every sample with the replay (spec BMC-02.3).
 
     An x or z at sample 0 is kept aside: when a reset overwrites the free
@@ -427,28 +517,35 @@ def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> StateM
     edges = _rising_edges(wave, tb, clock)
     if len(edges) != witness.sample + 1:
         raise _error("REPLAY_FAILED", f"再生の立ち上がりが {len(edges)} 回で、{witness.sample + 1} 回ではありません")
-    signals = {v.name: v for v in wave.scope_vars((tb, INSTANCE))}
-    if witness.word_probes:
-        wires = {v.name: v for v in wave.scope_vars((tb,))}
-        for word, wire in witness.word_probes.items():
-            if wire not in wires:
-                raise _error("REPLAY_SIGNAL_MISSING", f"再生の波形に {word} の観測用の信号 {wire} がありません")
-            signals[word] = wires[wire]
+    # Keep scope components separate. A leaf called "u.q" is not q under u.
+    paths: dict[tuple[str, ...], list[vcd.Var]] = {}
+    for var in wave.vars:
+        paths.setdefault((*var.scope, var.name), []).append(var)
+    signals = {}
+    for name, width in witness.signals:
+        wire = witness.word_probes.get(name)
+        path = (tb, wire) if wire else (tb, INSTANCE, *name.split("."))
+        found = paths.get(path, [])
+        if not found:
+            raise _error("REPLAY_SIGNAL_MISSING", f"再生の波形に {'.'.join(path)} がありません（{name}）")
+        if len(found) != 1 or found[0].width != width:
+            raise _error("REPLAY_MISMATCH", f"再生の波形で {name}（幅 {width}）を1つに特定できません")
+        signals[name] = found[0]
     rows: list[dict[str, Any]] = []
     initial: list[str] = []
+    unwritten: dict[str, int] = {}
     problem: Finding | None = None
     for t, edge in enumerate(edges):
         row: dict[str, Any] = {"sample": t, "time": edge, "values": {}}
-        for name, width in witness.signals:
-            var = signals.get(name)
-            if var is None:
-                raise _error("REPLAY_SIGNAL_MISSING", f"再生の波形に {tb}.{INSTANCE}.{name} がありません")
-            if var.width != width:
-                raise _error("REPLAY_MISMATCH", f"{name} の幅が到達例 {width}、再生 {var.width} で違います")
+        for name, var in signals.items():
             got = wave.value_before(var.code, edge)
             want = witness.rows[t][name]
             row["values"][name] = got
             state = compare_bits(got, want)
+            if name in write_only and got == "x" * var.width and unwritten.get(name, -1) == t - 1:
+                unwritten[name] = t
+                if t:
+                    continue
             if state == "same":
                 continue
             if t == 0 and state == "unknown":
@@ -461,7 +558,7 @@ def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness) -> StateM
                 problem = _error("REPLAY_MISMATCH",
                                  f"再生のサンプル {t} で {name} が {got} で、到達例の {want} と違います")
         rows.append(row)
-    return StateMatch(rows, initial, problem)
+    return StateMatch(rows, initial, problem, unwritten)
 
 
 def _needs_initial_state(initial: list[str], later: Finding) -> Finding:
@@ -560,14 +657,25 @@ def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, 
     """
     directory.mkdir()
     tb = testbench_name(ctx.formal_top)
+    # Unpacked arrays do not appear in the DUT dump. For the fork, only
+    # turn a VCD name into a read-only probe after checking the declaration.
+    words = {n: w for n, w in witness.signals if MEMORY_WORD.fullmatch(n)}
+    confirmed = screen.memory_words(ctx.dut_text, ctx.formal_top, words)
+    probes = [n for n in words if n in witness.word_probes or n in confirmed]
+    if probes:
+        occupied = {ctx.clock, *(n for n, _ in witness.signals)}
+        witness = replace(witness, word_probes=_probes(probes, occupied))
+    write_only = frozenset(n for n, never_read in confirmed.items() if never_read and code is None)
     record: dict[str, Any] = {"testbench_top": tb, "instance": f"{tb}.{INSTANCE}", "replays": []}
     full = _replay(ctx, witness, witness.sample + 1, directory / f"replay-{witness.sample + 1}", code)
     record["replays"].append(full.summary(directory))
     assert full.wave is not None
-    states = match_states(full.wave, tb, ctx.clock, witness)
+    states = match_states(full.wave, tb, ctx.clock, witness, write_only=write_only)
     record["states"] = states.rows
     if states.initial_unknown:
         record["initial_unknown"] = states.initial_unknown
+    if states.unwritten:
+        record["write_only_x_through"] = states.unwritten
     runs = [full]
     if witness.sample > 0:
         cut = _replay(ctx, witness, witness.sample, directory / f"replay-{witness.sample}", code)

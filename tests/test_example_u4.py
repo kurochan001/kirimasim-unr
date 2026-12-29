@@ -81,6 +81,18 @@ class Reference(ScanCase):
             self.assertEqual(len(points), len(expected), mode)
             self.check_scan(mode, points)
 
+    def test_expression_only_with_coverage_root(self):
+        # K1 and M4 together: filenames relative to the given root, code-3 without FSM.
+        for mode, expected in TERMS.items():
+            with self.subTest(mode):
+                doc = self.simulate(mode, "--code-coverage=expression", "--coverage-root=docs/example-u4")
+                self.assertEqual(doc["code"]["definitions"], "code-3")
+                points = [p for p in doc["code"]["points"] if p["instance"] == "tb.dut"]
+                self.assertEqual({doc["sources"][p["source"][0]] for p in points}, {"ring.sv"})
+                self.assertEqual({p["arm"]: p["count"] for p in points},
+                                 {arm: expected.get(arm, 0) for arm in ARMS["expression", 5, 14]})
+                self.check_scan(mode, points)
+
     def check_scan(self, mode: str, points: list):
         plan = "docs/example-u4/plan-code.json"
         doc = self.tree.read(PLAN)

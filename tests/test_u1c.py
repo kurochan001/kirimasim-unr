@@ -10,10 +10,14 @@ the VCD reading of vector ranges.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 
 from support import AnalyzeCase
 from kirimasim_unr import replay, vcd
+from kirimasim_unr.plan import FormalInput
 
 REACHED = ("REACHABLE", "WITNESS_REPLAYED")
 NEEDS_INITIAL = ("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE")
@@ -60,6 +64,39 @@ class InitialStateOverwritten(AnalyzeCase):
         self.sim_scenario(flip=[{"sample": 1, "signal": "lo", "value": "0"}])
         docs = self.assert_analyzed(self.analyze(), 3)
         self.assertEqual(self.verdicts(docs)["state_10"], ("ERROR", "REPLAY_MISMATCH"))
+
+
+@unittest.skipUnless(os.access(os.environ.get("KIRIMASIM", ""), os.X_OK), "KIRIMASIM を指定")
+class InitialAssumption(unittest.TestCase):
+    def classify(self, expr, n="10"):
+        source = f"""module m(input logic clk, rst_n);
+  logic [1:0] n;
+  logic started = 0;
+  always_ff @(posedge clk) begin started <= 1; n <= 0; end
+  am_first: assume property (@(posedge clk) !started |-> {expr});
+  cp: cover property (@(posedge clk) rst_n && n == 2'd2);
+endmodule
+"""
+        ctx = replay.ReplayContext(Path(os.environ["KIRIMASIM"]), source.encode(), source, "m", "clk",
+                                   frozenset(), frozenset({"am_first"}), "test")
+        witness = replay.Witness(0, [("rst_n", 1), ("n", 2), ("started", 1)],
+                                 [{"rst_n": "1", "n": n, "started": "0"}], [FormalInput("rst_n", 1)])
+        with tempfile.TemporaryDirectory() as root, self.assertRaises(replay.Finding) as caught:
+            replay.replay_witness(ctx, witness, "cp", 6, 3, Path(root) / "run")
+        return caught.exception
+
+    def test_x_in_the_consequent(self):
+        finding = self.classify("!rst_n || n <= 2'd2")
+        self.assertEqual((finding.verdict, finding.reason), NEEDS_INITIAL)
+        self.assertEqual(finding.exit_code, 4)
+        self.assertIn(" n ", finding.message)
+        self.assertIn("am_first", finding.message)
+
+    def test_unrelated_masked_and_false_even_in_witness(self):
+        for expr, n in (("!rst_n", "10"), ("!rst_n && n <= 2'd2", "10"), ("n <= 2'd2", "11")):
+            with self.subTest(expr, n=n):
+                finding = self.classify(expr, n)
+                self.assertEqual((finding.reason, finding.exit_code), ("WITNESS_VIOLATES_ASSUMPTION", 3))
 
 
 class CompareBits(unittest.TestCase):

@@ -420,7 +420,43 @@ class Real(U4aCase):
         self.tree.edit(PLAN, lambda doc: (doc["formal"].update(backends=backends),
                                           doc["proof"].update(timeout_s=60)))
 
+    def generate_toggles(self) -> list[dict]:
+        if not os.environ.get("UNR_TARGETS"):
+            self.skipTest("UNR_TARGETS に生成器を指定")
+        from test_target_producer import extended_producer
+        if not extended_producer():
+            self.skipTest("unr-targets 0.2 以降")
+        root = self.tree.root / "docs/example-u3"
+        generated = subprocess.run([os.environ["UNR_TARGETS"], "--toggle", "fsm_seen", "clk", "fsm_seen.sv"],
+                                   cwd=root, capture_output=True, timeout=30)
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        (root / "targets-toggle.json").write_bytes(generated.stdout)
+        rows = json.loads(generated.stdout)["targets"]
+        self.assertEqual([(t["signal"], t["arm"]) for t in rows],
+                         [(reg, arm) for reg in ("hi", "lo", "seen10", "seen11") for arm in ("rise@0", "fall@0")])
+        return rows
+
+    def test_generated_c13(self) -> None:
+        self.generate_toggles()
+        self.check_c13()
+
+    def test_generated_c07(self) -> None:
+        # A faulty generator can pass idle and still miss the second run's rise of hi.
+        rows = self.generate_toggles()
+        rise, = [t for t in rows if t["signal"] == "hi" and t["arm"] == "rise@0"]
+        self.edit_target(rise["id"], condition="1'b0")
+        docs = self.assert_analyzed(self.run_analyze("--rerun-baseline"), 2)
+        check = docs["report"]["analysis"]["targets"]["check"]
+        self.assertEqual((check["counts"]["status"], check["more_runs"][0]["counts"]["status"]),
+                         ("CONSISTENT", "MISMATCH"))
+        for point in ("seen10_rise", "seen10_fall", "seen11_rise", "seen11_fall"):
+            self.assertEqual(self.verdicts(docs)[point], ("MAPPING_ERROR", "TARGET_COUNT_MISMATCH"), point)
+        self.assertEqual(docs["review"]["candidates"], [])
+
     def test_c13(self) -> None:
+        self.check_c13()
+
+    def check_c13(self) -> None:
         docs = self.assert_proved(self.run_analyze("--rerun-baseline"), 4)
         self.assertEqual(self.verdicts(docs), EXPECTED)
         self.assertEqual(list(self.candidates(docs)), ["seen10_fall", "seen11_rise", "seen11_fall"])
@@ -495,6 +531,35 @@ class Real(U4aCase):
                 cwd=work, capture_output=True, text=True, timeout=120)
             self.assertEqual(completed.returncode, 0, completed.stderr)
         return work
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c02(self) -> None:
+        # Keep the bit changes and initial X from C02. The blocking pulse is outside D6.
+        from test_target_producer import extended_producer
+        if not extended_producer():
+            self.skipTest("unr-targets 0.2 以降")
+
+        def registers(work: Path) -> None:
+            path = work / "toggles.sv"
+            original = subprocess.run([os.environ["UNR_TARGETS"], "--toggle", "toggles", "clk", path.name],
+                                      cwd=work, capture_output=True, timeout=30)
+            self.assertEqual((original.returncode, original.stdout), (2, b""), original.stderr)
+            text = path.read_text()
+            before, rest = text.split("  always @(posedge clk) begin")
+            path.write_text(before + rest.split("  end\n", 1)[1])
+            run = subprocess.run([os.environ["UNR_TARGETS"], "--toggle", "toggles", "clk", path.name],
+                                 cwd=work, capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            (work / "targets.json").write_bytes(run.stdout)
+            self.assertEqual({t["signal"] for t in json.loads(run.stdout)["targets"]}, {"q", "r"})
+
+        self.simulate(C02, "c02", "toggles.sv", registers)
+        docs = self.assert_proved(self.analyze("--rerun-baseline", out="c02-gen", plan="c02/plan.json"), 4,
+                                  "c02-gen")
+        self.assertEqual(self.verdicts(docs), {"q_rise0": REACHED, "q_fall1": REACHED,
+                                              "r_rise": ("INCONCLUSIVE", "WITNESS_NEEDS_INITIAL_STATE"),
+                                              "w_rise": NO_TARGET, "pulse_rise": NO_TARGET})
+        self.assertEqual(docs["review"]["candidates"], [])
 
     def test_offsets(self) -> None:
         # Review of U4a, finding 1 and 2: the bit is its offset from the least significant bit. In logic [4:3] c

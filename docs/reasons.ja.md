@@ -57,6 +57,7 @@
 | `PORT_NOT_SUPPORTED` | 再生で駆動できない入力があります（`inout`、interface など） | 対応外。ビットのベクターの入力にした写しで調べる |
 | `HIERARCHY_DIFFERS` | テストベンチの中と DUT 単独で、下の階層が違います。入力だけの `bind` は、観測とみなして許します | DUT の外から階層を変えない構成で流す |
 | `PARAMETERS_OVERRIDDEN` | テストベンチが、パラメーターを DUT の既定値と違う値にしています | 調べたい値を既定値にした DUT で流す |
+| `TARGET_PARAMETERS_UNCONFIRMED` | 対応表に記録した既定値を確認できないか、同じ値の上書きがあります | `inspect` を使える本体で、上書きを外して測定し、同じ DUT から対応表を作り直す |
 | `CONDITIONAL_NOT_SUPPORTED` | 分岐の点が `if` 文でも `case` 文でもありません（`?:` など） | `if` に書き直すか、未達のまま残す |
 | `SCOPE_NOT_SUPPORTED` | 行・分岐の文が、トップのモジュール直下の手続きブロックにありません（generate の中など）。cover なら、トップの generate ブロックの中にあると確かめられません（下の階層のインスタンスの中など） | 対応外。下の階層の cover は、そのモジュールを `formal.top` にして調べる |
 | `TOGGLE_NOT_EDGE_SAMPLED` | トグルの信号が、クロックで更新するレジスタだと確かめられません | 入力、`assign` のネット、組み合わせの信号は対応外 |

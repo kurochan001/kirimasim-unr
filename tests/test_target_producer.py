@@ -1,5 +1,6 @@
 """Optional D6 simulator-side prototype. Compare with the original hand-written tables."""
 
+from functools import cache
 import itertools
 import json
 import os
@@ -16,6 +17,14 @@ from support import REPO, sha256_file
 GENERATOR = os.environ.get("UNR_TARGETS")
 # The source that UNR_TARGETS was built from: src/targets/producer.cpp for the one of kirimasim.
 SOURCE = Path(os.environ.get("UNR_TARGETS_SOURCE") or REPO / "tools/targets/main.cpp")
+
+
+@cache
+def extended_producer():
+    """The archived prototype and the first bundled release use the 0.1 subset."""
+    table = subprocess.check_output([GENERATOR, "fsm_seen", "clk", str(REPO / "docs/example-u3/fsm_seen.sv")],
+                                    timeout=30)
+    return not json.loads(table)["generator"]["version"].startswith("0.1/")
 
 
 def design(body):
@@ -218,8 +227,9 @@ CONDITIONS = (
 
 @unittest.skipUnless(GENERATOR, "UNR_TARGETS に生成器を指定")
 class Producer(unittest.TestCase):
-    def invoke(self, dut: Path, top="m", clock="clk", ok=True):
-        run = subprocess.run([GENERATOR, top, clock, str(dut)], capture_output=True, timeout=30)
+    def invoke(self, dut: Path, top="m", clock="clk", ok=True, *, toggle=False):
+        flags = ["--toggle"] if toggle else []
+        run = subprocess.run([GENERATOR, *flags, top, clock, str(dut)], capture_output=True, timeout=30)
         if not ok:
             self.assertEqual(run.returncode, 2, run.stdout)
             self.assertTrue(run.stderr)
@@ -229,6 +239,7 @@ class Producer(unittest.TestCase):
         data = json.loads(run.stdout)
         self.assertEqual(data["source_sha256"], sha256_file(dut))
         self.assertEqual((data["top"], data["clock"]), (top, clock))
+        self.assertEqual(data["definitions"], "code-2" if toggle else "code-1")
         self.assertIn(sha256_file(SOURCE), data["generator"]["version"])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "table.json"
@@ -460,7 +471,7 @@ class Producer(unittest.TestCase):
                     *(counter("c", condition) for condition in (
                         "c + 4'd1", "c + 4'd1 == 4'd3", "4'd3 != c - 4'd1", "!(c - 4'd1)", "en && c + 4'd1",
                         "en + x", "(en - x) == 1'b1", "~(en + x)", "en * x", "en ~^ x",
-                        "(c ^ 4'd1) == 4'd2", "c << 1 == 4'd2", "{en, x} == 2'd1", "{1{en}}",
+                        "(c ^ 3'd1) == 4'd2", "c << 1 == 4'd2", "{en, x} == 2'd1", "{1{en}}",
                         "1'(en)")),
                     *(counter(value) for value in (
                         # A point of its own, wherever it stands.
@@ -523,13 +534,11 @@ class Producer(unittest.TestCase):
                     'localparam LAST = "a";', "localparam logic [3:0] ZERO = 4'd3;",
                     # On the right side and as an index, only a known integer, and one inside the range.
                     "localparam S = 4'bz;", "localparam S = 1.0;", "localparam B = 4;", "localparam B = -1;",
-                    "localparam B = 1'bx;",
-                    # A testbench can override a parameter.
-                    "parameter LAST = 4'd3;", "parameter logic [3:0] LAST = 4'd3;"):
+                    "localparam B = 1'bx;", "parameter LAST = 4'd3;", "parameter logic [3:0] LAST = 4'd3;"):
                 name = next(n for n in named if f" {n} =" in declaration)
                 with self.subTest(declaration=declaration):
                     dut.write_text(constants(declaration, **{named[name]: name}), encoding="utf-8")
-                    self.invoke(dut, ok=False)
+                    self.invoke(dut, ok=declaration.startswith("parameter ") and extended_producer())
             dut.write_text(constants("localparam type T = logic;"), encoding="utf-8")
             self.invoke(dut, ok=False)
             for initial in ("4'bx", "'z", "$random", "4'd1 / 4'd0", "1.0"):
@@ -624,7 +633,8 @@ class Producer(unittest.TestCase):
                     self.invoke(dut, ok=ok)
             # A testbench needs a variable of the same type to drive an enum port.
             for ports, ok in (("input logic clk, en", True), ("input logic clk, en, output state_t o", True),
-                              ("input logic clk, en, input state_t i", False)):
+                              ("input logic clk, en, input state_t i", extended_producer()),
+                              ("input logic clk, en, input enum logic [1:0] {A, B} i", False)):
                 with self.subTest(ports=ports):
                     dut.write_text(states(ports=ports, before=STATES + "\n", **ENUM), encoding="utf-8")
                     self.invoke(dut, ok=ok)
@@ -632,6 +642,85 @@ class Producer(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
     def test_assigns(self):
         self.check_wired(ASSIGNS)
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_declared_wires_and_default_parameters(self):
+        if not extended_producer():
+            self.skipTest("unr-targets 0.2 以降")
+        self.check_wired((
+            ("wire w = en ? c[1] : c[0];", "w", lambda c, x, en: c >> 1 & 1 if en else c & 1),
+            ("wire w = c[0], v = w ^ en;", "v", lambda c, x, en: c & 1 ^ en),
+            ("wire [3:0] v = c; wire w; assign w = v == 4'd6;", "w", lambda c, x, en: c == 6),
+            ("parameter logic [3:0] MASK = 4'd3; wire w = c[3];", "(c & MASK) == MASK && w",
+             lambda c, x, en: c & 11 == 11),
+            ("parameter N = 2;", "c[N]", lambda c, x, en: c >> 2 & 1),
+            ("", "~c == 4'd1", lambda c, x, en: c == 14),
+            ("", "((c ^ 4'd5) | 4'd8) == 4'd10", lambda c, x, en: (c ^ 5) | 8 == 10),
+            ("", "c[1:0] & c[3:2]", lambda c, x, en: c & (c >> 2)),
+        ))
+
+    @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
+    def test_toggle_counts(self):
+        # C07: compare every internal bit with the measured point and an independent counter.
+        if not extended_producer():
+            self.skipTest("unr-targets 0.2 以降")
+        rng = random.Random(20261230)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dut = root / "m.sv"
+            for bounds in ("2:0", "0:2", "5:3"):
+                dut.write_text(f"""module m(input logic clk, en);
+  logic [{bounds}] q = 3'd0;
+  always_ff @(posedge clk) begin
+    if (en) q <= q + 1;
+    case (q)
+      3'd2: if (!en) q <= '1;
+      3'd5: q <= q - 3'd2;
+      default: ;
+    endcase
+  end
+endmodule
+""", encoding="utf-8")
+                rows = self.invoke(dut, toggle=True)
+                self.assertEqual(len(rows), 6)
+                for drive in ([1] * 16, [0] * 8, [rng.randrange(2) for _ in range(128)]):
+                    with self.subTest(bounds=bounds, drive=drive):
+                        q = 0
+                        expected = {f"{arm}@{bit}": 0 for bit in range(3) for arm in ("rise", "fall")}
+                        for en in drive:
+                            after = 7 if q == 2 and not en else 3 if q == 5 else (q + en) % 8
+                            for bit in range(3):
+                                if (after ^ q) & (1 << bit):
+                                    direction = "rise" if after & (1 << bit) else "fall"
+                                    expected[f"{direction}@{bit}"] += 1
+                            q = after
+                        hits = self.compare_counts(root, rows, drive)
+                        self.assertEqual(self.arms(rows, hits), expected)
+                        if len(drive) == 128:
+                            self.assertTrue(all(expected.values()))
+
+    def test_extended_expressions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for text in (wired("wire w = en;"), design("if (~2'd1) x <= en;"),
+                         *(counter("c", cond) for cond in ("(c ^ 4'd1) == 4'd2", "~c == 4'd1",
+                                                         "(c & 4'd3) == 4'd3"))):
+                with self.subTest(text=text):
+                    dut.write_text(text)
+                    self.invoke(dut, ok=extended_producer())
+
+    def test_refuse_unsafe_drivers_and_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dut = Path(tmp) / "m.sv"
+            for decl in ("wire w = clk;", "wire w = $random;", "wire w = c[4];", "wire w = 1'bx;",
+                         "wire #1 w = en;", "wire (weak1, strong0) w = en;", "wand w = en;",
+                         "wire w = x; assign w = en;", "wire w = a; wire a; assign a = w ^ en;",
+                         "wire w = v; logic v; always_comb v = w ^ en;", "logic w = en;",
+                         "parameter P = 'x; wire w = en;", "parameter P = 1.0; wire w = en;",
+                         "parameter P = 65'd0; wire w = en;", 'parameter P = "ok"; wire w = en;'):
+                with self.subTest(decl=decl):
+                    dut.write_text(wired(decl))
+                    self.invoke(dut, ok=False)
 
     @unittest.skipUnless(os.environ.get("KIRIMASIM"), "KIRIMASIM にシミュレータを指定")
     def test_combinational_blocks(self):
@@ -724,7 +813,7 @@ class Producer(unittest.TestCase):
                     "wire w; assign w = x; assign en = 1'b0;",
                     # Only a whole named signal.
                     "wire [1:0] w; assign w[0] = en;", "wire [1:0] w; assign w[1:0] = c[1:0];",
-                    "wire w, v; assign {w, v} = c[1:0];", "wire w = en;", "logic w = 1'b0; assign w = en;",
+                    "wire w, v; assign {w, v} = c[1:0];", "logic w = 1'b0; assign w = en;",
                     "logic w; assign w = en; always_ff @(posedge clk) w <= x;"):
                 with self.subTest(declaration=declaration):
                     dut.write_text(wired(declaration, "w == w"), encoding="utf-8")
@@ -788,7 +877,8 @@ class Producer(unittest.TestCase):
                     "~en == 0", "~x != 1", "~en == '0 + 1", "0 == ~(en & x)", "(en & x) == 0", "(en | x) != 1",
                     # Not one state, not one value, or not known.
                     "clk < x", "&clk", "c[4:3] == 2'd1", "c[x]", "c[0+:2] == 2'd1", "c === 4'd1", "c < c + 4'd1",
-                    "-c == 4'd1", "&(c + 4'd1)", "$signed(c) < 0", "~c == 4'd1", "(c & 4'd3) == 4'd3"):
+                    "-c == 4'd1", "&(c + 4'd1)", "$signed(c) < 0", "(c & 3'd3) == 4'd3", "(c & 4'd3) == 3",
+                    "(c | 4'bx) == 4'd3", "~c == 0", "(c & 4'd1) == 5'd1", "(~c ^ 4'sd1) == 4'd1"):
                 with self.subTest(condition=condition):
                     dut.write_text(counter("c", condition), encoding="utf-8")
                     self.invoke(dut, ok=False)
@@ -821,6 +911,8 @@ class Producer(unittest.TestCase):
         """The simulator's counts of the DUT and the matches of the generated conditions, by target.
 
         The points on the line ``untargeted`` are counted but have no target."""
+        toggles = all(row["kind"] == "toggle" for row in rows)
+        kinds = "toggle" if toggles else "line,branch"
         stimulus = "\n".join(f"    en = {bit}; #5 clk = 1; #5 clk = 0;" for bit in drive)
         (root / "tb.sv").write_text(f"""module tb;
   logic clk, en;
@@ -838,15 +930,18 @@ endmodule
         for name, content in (("base", original), ("check", monitored)):
             (root / f"{name}.sv").write_text(content, encoding="utf-8")
             run = subprocess.run([os.environ["KIRIMASIM"], "--state=4", "--top=tb",
-                                  "--code-coverage=line,branch", f"--coverage={name}.json",
+                                  f"--code-coverage={kinds}", f"--coverage={name}.json",
                                   f"{name}.sv", "tb.sv"], cwd=root, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
         measured = json.loads((root / "base.json").read_bytes())["code"]["points"]
         counts = {(*p["source"][1:], p["kind"], p["ordinal"], p["arm"]): p["count"]
                   for p in measured if p["instance"] == "tb.dut"}
-        # The event control is entered at time zero and re-entered after
-        # each edge. It is not a statement executed once per clock.
-        self.assertEqual(counts.pop((3, 13, "line", 0, "")), len(drive) + 1)
+        if toggles:
+            # No targets for the input ports in the module's header.
+            counts = {key: count for key, count in counts.items() if key[0] != 1}
+        else:
+            # The event control is entered at time zero and re-entered after each edge.
+            self.assertEqual(counts.pop((3, 13, "line", 0, "")), len(drive) + 1)
         if untargeted is not None:
             self.assertTrue([counts.pop(key) for key in list(counts) if key[0] == untargeted])
         seen = json.loads((root / "check.json").read_bytes())["directives"]
@@ -867,13 +962,13 @@ endmodule
                          "casez (en) 1'b?: x <= en; endcase",
                          "case (en) 1'b1: x <= en; 1'd1: x <= !en; endcase",
                          "case (en) 1'b1, 1'b0: x <= en; endcase",
-                         # Bitwise operators only of unsigned one-bit operands.
+                         # Bitwise operators require equal widths and unsigned values.
                          "if (en ~^ x) x <= en;", "if (-en) x <= en;", "if (en + x) x <= en;",
                          "if (en & 1) x <= en;", "if (en | 1'sb1) x <= en;", "if (en ^ 1'bx) x <= en;",
                          "if (~1'bx) x <= en;", "if (~1'sb1) x <= en;", "if (~0) x <= en;",
                          "if (en & clk) x <= en;", "if (~clk) x <= en;",
                          "if (en & 2'd1) x <= en;", "if (2'd1 | en) x <= en;", "if (en ^ 2'd1) x <= en;",
-                         "if (~2'd1) x <= en;", "if (~en | 2'd1) x <= en;",
+                         "if (~en | 2'd1) x <= en;",
                          # The context widens these: ~en == 2'd1 compares 2'b11 or 2'b10, not one bit.
                          "if ((en & x) == 2'd1) x <= en;", "if (2'd1 != (en & x & en)) x <= en;",
                          "if ((en | x) == 2'd1) x <= en;", "if ((en ^ x) != 2'd1) x <= en;",
@@ -893,4 +988,4 @@ endmodule
   end
 endmodule
 """, encoding="utf-8")
-                    self.invoke(dut, ok=False)
+                    self.invoke(dut, ok=extended_producer() and condition != "~(a == b) & a")

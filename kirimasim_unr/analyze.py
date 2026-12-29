@@ -297,13 +297,23 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         # kirimasim inspect (P8 M1): the plan against the simulated instance and the DUT alone.
         assert simulator is not None
         inspection = design.inspect(simulator, plan, prep.run)
-        prep = replace(prep, bound=inspection.bound)
+        prep = replace(prep, bound=inspection.bound, input_aliases=inspection.input_aliases)
         _check_required(plan, _covers(prep))
         if inspection.unsupported is not None:
             reason, message = inspection.unsupported
             for point in targets:
                 outcomes[point.target.id] = _outcome("UNSUPPORTED", reason, EXIT_UNDECIDED, message)
             targets = []
+        elif (generated is not None and generated.table.default_parameters
+              and (not inspection.parameters_confirmed or inspection.defaults != generated.table.default_parameters)):
+            # The conditions contain elaborated constants. Leave independent named covers on the original DUT.
+            for key in generated.goals:
+                outcomes[key] = _outcome(
+                    "UNSUPPORTED", "TARGET_PARAMETERS_UNCONFIRMED", EXIT_UNDECIDED,
+                    "対応表の default_parameters と DUT 単独・測定時のパラメーターが一致し、上書きもないことを"
+                    "確認できません。kirimasim inspect と生成器に使った DUT を確かめてください")
+            targets = [p for p in targets if p.target.id not in generated.goals]
+            generated = None
 
     if generated is not None and any(p.target.id in generated.goals for p in targets):
         # The table against the measurement and a re-run with the monitors (U3a), before any search.
@@ -688,6 +698,7 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         asserts=frozenset(pid for kind, pid in run.properties if kind == "assert"),
         assumptions=frozenset(plan.assumptions),
         version=__version__,
+        enum_inputs=replay.enum_inputs(dut_text, prep.input_aliases),
     )
     for point in targets:
         target = point.target

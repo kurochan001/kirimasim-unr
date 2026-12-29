@@ -33,12 +33,12 @@ RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
 COVERAGE_DEFINITIONS = "functional-1"
 
-# The simulator options that U0 accepts (spec IN-02.2): the base form, plus
-# --seed and --fail-on-error, which change neither the design nor the files.
+# Simulator options that U0 accepts (spec IN-02.2). --single-unit also
+# requires the DUT first, to keep the bench from changing its compilation.
 VALUE_OPTIONS = ("state", "top", "coverage", "result", "seed", "code-coverage", "coverage-scope", "coverage-root")
 # --coverage-scope may be given more than once (the union of the instances).
 REPEATED_OPTIONS = ("coverage-scope",)
-FLAG_OPTIONS = ("fail-on-error",)
+FLAG_OPTIONS = ("fail-on-error", "single-unit")
 REQUIRED_OPTIONS = ("top", "coverage", "result")
 # Checked against the plan instead of being recorded as run options.
 PATH_OPTIONS = ("top", "coverage", "result")
@@ -245,6 +245,8 @@ def check_result(plan: Plan, result: InputFile, coverage: InputFile) -> Simulati
     for i, (arg, planned) in enumerate(zip(sources, plan.sources)):
         _same_file(src, "ソース", arg, cwd, planned.path, f"simulation.sources[{i}]")
 
+    if "single-unit" in options and plan.sources[0].path.resolve() != plan.formal_source.path.resolve():
+        raise InputError(src, "args", "--single-unit では DUT を先頭のソースにしてください")
     root = Path(options.get("coverage-root", "."))
     dut_name = ""
     if cwd is not None or root.is_absolute():
@@ -291,7 +293,7 @@ def _parse_args(args: list[str], src: str) -> tuple[dict[str, str], list[str], l
         accepted = name in VALUE_OPTIONS if equals else name in FLAG_OPTIONS
         if not accepted:
             raise InputError(src, "args",
-                             f"受理するオプションではありません: {arg}（基準形と --seed、--fail-on-error、"
+                             f"受理するオプションではありません: {arg}（基準形と --seed、--fail-on-error、--single-unit、"
                              "--code-coverage、--coverage-scope、--coverage-root だけを受理します）")
         if name in options and name not in REPEATED_OPTIONS:
             raise InputError(src, "args", f"--{name} が2回あります")

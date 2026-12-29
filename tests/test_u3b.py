@@ -59,6 +59,27 @@ class U3bCase(AnalyzeCase):
 
 
 class Search(U3bCase):
+    def test_require_inspection_for_elaborated_parameters(self) -> None:
+        self.tree.edit("docs/example-u3/targets.json", lambda d: d.update(default_parameters={"M": "01"}))
+        param = dict(name="M", local=False, kind="value", constType="integral", value={"bin": "01"}, override="none")
+        for name, options, expected in (
+                ("unavailable", dict(inspect_exit=2), "TARGET_PARAMETERS_UNCONFIRMED"),
+                ("missing", {}, "TARGET_PARAMETERS_UNCONFIRMED"),
+                ("override", dict(inspect_parameters={"simulation": [dict(param, override="assignment")],
+                                                       "dut": [param]}), "TARGET_PARAMETERS_UNCONFIRMED"),
+                ("different", dict(inspect_parameters={"simulation": [dict(param, value={"bin": "11"})],
+                                                        "dut": [param]}), "PARAMETERS_OVERRIDDEN"),
+                ("wrong-width", dict(inspect_parameters={k: [dict(param, value={"bin": "1"})]
+                                                         for k in ("simulation", "dut")}), "TARGET_PARAMETERS_UNCONFIRMED"),
+                ("defaults", dict(inspect_parameters={k: [param] for k in ("simulation", "dut")}), "WITNESS_REPLAYED")):
+            with self.subTest(name=name):
+                self.sim_scenario(**options)
+                docs = self.assert_analyzed(self.run_analyze(out=name), 4, name)
+                self.assertEqual(self.results(docs)["seen10_branch"]["reason"], expected)
+                if expected != "WITNESS_REPLAYED":
+                    self.assertNotIn("targets", docs["report"]["analysis"])
+                    self.assertFalse(docs["report"]["analysis"]["backends"])
+
     def test_depth_3(self) -> None:
         # C09: the two points of state 10 are reached at sample 2, those of state 11 stay undecided.
         run = self.run_analyze()

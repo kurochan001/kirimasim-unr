@@ -53,6 +53,7 @@ class Prepared:
     unselected: dict
     # Instances that a testbench bind adds inside the DUT, by path (kirimasim inspect, analyze only).
     bound: tuple[str, ...] = ()
+    input_aliases: tuple[tuple[str, str], ...] = ()  # Input typedefs confirmed by both elaborations.
 
     @property
     def inputs(self) -> list[InputFile]:

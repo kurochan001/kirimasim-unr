@@ -365,6 +365,16 @@ class S09RejectedRuns(ScanCase):
         self.tree.edit(IDLE_RESULT, lambda d: d["args"].__setitem__(4, "docs/example/other.sv"))
         self.assert_rejected(self.scan(), 2, "docs/example/other.sv", "simulation.sources[0]")
 
+    def test_s09_single_unit_requires_dut_first(self) -> None:
+        def reverse(doc: dict) -> None:
+            args = doc["args"]
+            args[4], args[5] = args[5], args[4]
+            args.insert(0, "--single-unit")
+
+        self.tree.edit(IDLE_RESULT, reverse)
+        self.tree.edit(PLAN, lambda d: d["simulation"]["sources"].reverse())
+        self.assert_rejected(self.scan(), 2, "--single-unit", "先頭")
+
     def test_s09_missing_source_in_args(self) -> None:
         self.tree.edit(IDLE_RESULT, lambda d: d["args"].remove("docs/example/tb.sv"))
         self.assert_rejected(self.scan(), 2, "ソースが 1 個")

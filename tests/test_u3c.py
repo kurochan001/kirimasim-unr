@@ -490,6 +490,19 @@ class Real(U3cCase):
         self.check_c11()
 
     @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_c11_default_mask(self) -> None:
+        from test_target_producer import extended_producer
+        if not extended_producer():
+            self.skipTest("unr-targets 0.2 以降")
+        self.use_vectors()
+        self.rewrite(("module fsm_seen(", "module fsm_seen #(parameter logic [1:0] MASK = 2'd3)("),
+                     ("logic hi = 1'b0;", "logic [1:0] s = 2'd0;"),
+                     ("logic lo = 1'b0;", "wire last = s == 2'd2;"),
+                     ("hi <= !hi && lo;", "if (last) s <= 0;"), ("lo <= !hi && !lo;", "else s <= s + 1;"),
+                     seen10=("hi && !lo", "last"), seen11=("hi && lo", "(s & MASK) == MASK"))
+        self.check_c11(bad="s[1] & s[0]")
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
     def test_generated_c11_bit_select(self) -> None:
         # The two registers as one vector, declared in both directions: {hi, lo} is the value of s.
         self.use_vectors()

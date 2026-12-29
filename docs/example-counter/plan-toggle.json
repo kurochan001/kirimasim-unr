@@ -1,0 +1,44 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-counter/toggle-edges6-result.json",
+    "coverage": "../../runs/example-counter/toggle-edges6.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": ["counter.sv", "tb.sv"]
+  },
+  "formal": {
+    "top": "counter",
+    "source": "counter.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {"name": "rst_n", "width": 1},
+      {"name": "en", "width": 1}
+    ],
+    "assumptions": [],
+    "assumption_roles": {},
+    "depth": 12,
+    "backends": ["informal", "native"],
+    "timeout_s": 60
+  },
+  "targets": [
+    {"id": "c_rise_0", "name": "tb.dut", "kind": "toggle", "arm": "rise@0", "source": [1, 8, 15], "ordinal": 0},
+    {"id": "c_fall_0", "name": "tb.dut", "kind": "toggle", "arm": "fall@0", "source": [1, 8, 15], "ordinal": 1},
+    {"id": "c_rise_1", "name": "tb.dut", "kind": "toggle", "arm": "rise@1", "source": [1, 8, 15], "ordinal": 2},
+    {"id": "c_fall_1", "name": "tb.dut", "kind": "toggle", "arm": "fall@1", "source": [1, 8, 15], "ordinal": 3},
+    {"id": "c_rise_2", "name": "tb.dut", "kind": "toggle", "arm": "rise@2", "source": [1, 8, 15], "ordinal": 4},
+    {"id": "c_fall_2", "name": "tb.dut", "kind": "toggle", "arm": "fall@2", "source": [1, 8, 15], "ordinal": 5},
+    {"id": "c_rise_3", "name": "tb.dut", "kind": "toggle", "arm": "rise@3", "source": [1, 8, 15], "ordinal": 6},
+    {"id": "c_fall_3", "name": "tb.dut", "kind": "toggle", "arm": "fall@3", "source": [1, 8, 15], "ordinal": 7}
+  ],
+  "code_targets": "../../runs/example-counter/targets-toggle.json",
+  "code_target_runs": [
+    {
+      "result": "../../runs/example-counter/toggle-edges20-result.json",
+      "coverage": "../../runs/example-counter/toggle-edges20.json"
+    }
+  ],
+  "proof": {"routes": ["certificate"], "timeout_s": 60}
+}

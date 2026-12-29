@@ -4,12 +4,13 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
 import unittest
 
-from kirimasim_unr import vcd
+from kirimasim_unr import replay, vcd
 from support import REPO, ScanCase
 
 SIM = os.environ.get("KIRIMASIM", "")
@@ -81,6 +82,49 @@ class Reference(ScanCase):
             self.assertEqual(len(points), len(expected), mode)
             self.check_scan(mode, points)
 
+    def test_mixed_terms_and_updates(self):
+        # Exercise both possible RHS values with X and Z at the left of &&.
+        # Only a known 1 advances the FSM. A hold never increments a state.
+        rng = random.Random(20261230)
+        for alphabet in ("01", "01xz"):
+            sequence = list(alphabet) + [rng.choice(alphabet) for _ in range(128)]
+            bench = self.tree.root / "docs/example-u4/tb.sv"
+            stimulus = "".join(f"    en = 1'b{en}; #5 clk = 1; #5 clk = 0;\n" for en in sequence)
+            bench.write_text("module tb; logic clk = 0, en; ring dut(.*);\n  initial begin\n" +
+                             stimulus + "    $finish;\n  end\nendmodule\n")
+            doc = self.simulate("mixed", "--code-coverage=expression,fsm")
+            expected = {arm: 0 for arms in ARMS.values() for arm in arms}
+            expected["state@0"] = 1
+            q = 0
+            for en in sequence:
+                if en == "0":
+                    left, right = "false", "skipped"
+                elif en == "1":
+                    left, right = ("true", "true") if q == 1 else ("true-masked", "false")
+                    after = (q + 1) % 3
+                    expected[f"state@{after}"] += 1
+                    expected[f"arc@{q}-{after}"] += 1
+                    q = after
+                else:
+                    left, right = "unknown", "true-masked" if q == 1 else "false"
+                expected[f"{left}@0"] += 1
+                expected[f"{right}@1"] += 1
+            points = [p for p in doc["code"]["points"] if p["instance"] == "tb.dut"]
+            self.assertEqual(len(points), len(expected))
+            self.assertEqual({p["arm"]: p["count"] for p in points}, expected)
+            hits = {r["name"].split(".")[-1]: r["successes"] for r in doc["directives"]}
+            self.assertEqual(hits["cp_skipped"], expected["skipped@1"])
+            self.assertEqual(hits["cp_rhs_true"], expected["true@1"])
+            self.assertEqual(hits["cp_rhs_false"], expected["true-masked@0"])
+            for arc in ("01", "12", "20", "21"):
+                self.assertEqual(hits[f"cp_arc_{arc}"], expected[f"arc@{arc[0]}-{arc[1]}"])
+            if alphabet == "01":
+                self.assertEqual(hits["cp_rhs_false"], expected["false@1"])
+            else:
+                # A two-state monitor would undercount this arm, so cannot justify a proof.
+                self.assertGreater(expected["false@1"], hits["cp_rhs_false"])
+                self.assertGreater(expected["true-masked@1"], 0)
+
     def test_expression_only_with_coverage_root(self):
         # K1 and M4 together: filenames relative to the given root, code-3 without FSM.
         for mode, expected in TERMS.items():
@@ -139,6 +183,36 @@ class Reference(ScanCase):
         self.assertEqual(terms, TERMS[mode])
         self.assertEqual(states, STATES[mode])
 
+    def check_measured_witness(self, points, label, sample, tool, result):
+        # Link only these independent, hand-derived reference conditions to
+        # the counters. A proof about a label does not justify excluding a bin.
+        expected = {"cp_rhs_false": ("false@1", "true-masked@0"), "cp_rhs_true": ("true@1", "true@0"),
+                    "cp_arc_01": ("arc@0-1", "state@1"), "cp_arc_12": ("arc@1-2", "state@2"),
+                    "cp_arc_20": ("arc@2-0",)}
+        check = self.out("ref") / result["check"]
+        record = json.loads((check / "check.json").read_bytes())
+        tb = record["testbench_top"]
+        runs = []
+        for prefix in record["replays"]:
+            src = check / "replay" / prefix["directory"]
+            dest = self.runs / f"prefix-{tool}-{label}-{prefix['edges']}"
+            dest.mkdir()
+            for name in ("dut.sv", "tb.sv"):
+                shutil.copyfile(src / name, dest / name)
+            measured = subprocess.run([SIM, f"--top={tb}", "--state=4", "--fail-on-error",
+                                       "--code-coverage=expression,fsm", "--coverage=recheck.json", "dut.sv", "tb.sv"],
+                                      cwd=dest, capture_output=True, timeout=30)
+            self.assertEqual(measured.returncode, 0, measured.stderr)
+            cov = json.loads((dest / "recheck.json").read_bytes())
+            runs.append(replay.ReplayRun(prefix["edges"], dest, coverage=cov))
+        self.assertEqual([r.edges for r in runs], [sample, sample + 1] if sample else [1])
+        for arm in expected[label]:
+            point, = [p for p in points if p["arm"] == arm and p["instance"] == "tb.dut"]
+            goal = replay.CodeGoal(point["kind"], "", *point["source"][1:], point["ordinal"], arm,
+                                   ("expression", "fsm"))
+            counts = replay.check_code_reach_time(runs, tb, goal, sample)["code_counts"]
+            self.assertEqual([r["count"] for r in counts], [0, 1] if sample else [1], (label, arm))
+
     @unittest.skipUnless(os.access(FORK, os.X_OK) and os.access(NATIVE, os.X_OK) and Path(PROOF).is_dir() and PROOF,
                          "未実施: FORK、NATIVE_VECTORS、PROOF_TOOLS を指定")
     def test_reference_goals(self):
@@ -157,3 +231,21 @@ class Reference(ScanCase):
             self.assertEqual((rows[label]["verdict"], rows[label]["proof"]["check"]), ("UNREACHABLE", "VALID"))
         self.assertEqual({c["id"] for c in docs["review"]["candidates"]}, {"cp_arc_21", "cp_state_3"})
         self.assertEqual({c["kind"] for c in docs["review"]["candidates"]}, {"cover-property"})
+
+    @unittest.skipUnless(os.access(FORK, os.X_OK) and os.access(NATIVE, os.X_OK),
+                         "未実施: FORK、NATIVE_VECTORS を指定")
+    def test_measured_first_hits(self):
+        points = self.simulate("drive", "--code-coverage=expression,fsm")["code"]["points"]
+        self.tree.edit(PLAN, lambda d: d.pop("proof"))
+        self.simulate("idle")
+        run = self.run_unr("analyze", PLAN, "--out", "out/ref", "--rerun-baseline", "--native", NATIVE)
+        self.assertEqual(run.code, 4, run.stdout + run.stderr)
+        docs = self.documents("ref")
+        rows = {r["id"]: r for r in docs["report"]["results"]}
+        for label in ("cp_arc_21", "cp_state_3"):
+            self.assertEqual(rows[label]["verdict"], "INCONCLUSIVE")
+        self.assertEqual(docs["review"]["candidates"], [])
+        for label, sample in SAMPLES.items():
+            for tool in ("informal", "native"):
+                with self.subTest(label=label, backend=tool):
+                    self.check_measured_witness(points, label, sample, tool, rows[label]["backends"][tool])

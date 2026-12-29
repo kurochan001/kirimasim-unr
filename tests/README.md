@@ -93,6 +93,10 @@ export UNR_TARGETS_SOURCE="$PWD/../kirimasim/src/targets/producer.cpp"
 
 `test_u3c.py` の C01、C11 は `KIRIMASIM`、`FORK`、`PROOF_TOOLS` も指定すると、自動生成した表から証明まで実行します。C01 は `NATIVE_VECTORS`、C11 は `NATIVE` があれば両検証器を使います。C11 は、基準回路を4つのビット演算子で書き直した回路と、2つのレジスタを `logic [1:0] s` にまとめた回路、それを加算か減算のカウンター、または連結かシフトのシフトレジスターにした回路、状態に `localparam` の名前を付けて条件を `assign` に移した回路、大小比較とリダクションで書いた回路、状態を `typedef enum` にした回路、次の状態を `always_comb` で決める回路でも、測定からやり直して同じ判定と候補になることを確かめます。`[0:1]` では判定は同じで、不変条件を波形に照らせないので候補は `FOUR_STATE_GAP` で保留になります。シフトを使う回路は、独自版が断るのでフォークだけで探します。C01 も状態を enum にした回路で試し、名前のない値でだけ通る `default` が、元の回路と同じ候補になることを確かめます。
 
+本体の生成器 0.2 では、`test_generated_inputs.py` が enum 入力、`test_u3c.py` が値パラメーターと `wire` の接続、`test_u4a.py` が自動生成のトグルの表で C02 と C13 を照合します。旧版では 0.2 固有の実機試験をスキップします。
+
+`test_example_u4.py` は両検証器の到達例を使い、式・FSM の初回のヒットを本体で再測定します。シェルの `check_cov` を比較する `run_check_cov.py` は独立して実行します。[F8 の記録](../docs/notes/check-cov-2026-12-30.ja.md)に環境変数とコマンドがあります。
+
 ## 受け入れ試験との対応
 
 [受け入れ試験](../docs/acceptance.ja.md)の S01〜S15 は `test_u0_acceptance.py` にあります。試験名の先頭が ID です。

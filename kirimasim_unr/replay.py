@@ -180,8 +180,17 @@ def testbench_name(formal_top: str) -> str:
     return next(name for name in TB_NAMES if name != formal_top)
 
 
+def enum_inputs(text: str, aliases: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    """Only a typedef before the module, visible to a following bench in the same unit."""
+    if not aliases:
+        return {}
+    prefix = re.split(r"\b(?:module|interface|package|program|class)\b", rtl.blank(text), maxsplit=1)[0]
+    declared = set(re.findall(r"\btypedef\s+enum\b[^;{}]*\{[^;{}]*\}\s*([A-Za-z_]\w*)\s*;", prefix))
+    return {port: alias for port, alias in aliases if alias in declared}
+
+
 def testbench(tb: str, top: str, clock: str, witness: Witness, edges: int, version: str,
-              dut_text: str = "") -> str:
+              dut_text: str = "", casts: dict[str, str] | None = None) -> str:
     """A testbench that drives the witness inputs of samples 0..edges-1."""
     # SystemVerilog requires all design elements to specify a time scale if any do.
     # Only the replay clock uses delays. Do not copy directives from the DUT.
@@ -203,7 +212,10 @@ def testbench(tb: str, top: str, clock: str, witness: Witness, edges: int, versi
     for item in witness.inputs:
         width = f"[{item.width - 1}:0] " if item.width > 1 else ""
         lines.append(f"  logic {width}{drivers[item.name]};")
-    ports = ", ".join(f".{port}({wire})" for port, wire in [(clock, clock), *drivers.items()])
+    connections = dict(drivers)
+    for name, alias in (casts or {}).items():
+        connections[name] = f"$unit::{alias}'({drivers[name]})"
+    ports = ", ".join(f".{port}({wire})" for port, wire in [(clock, clock), *connections.items()])
     lines.append(f"  {top} {INSTANCE}({ports});")
     for name, width in witness.signals:
         if name in witness.word_probes:
@@ -264,6 +276,7 @@ class ReplayContext:
     asserts: frozenset[str]
     assumptions: frozenset[str]
     version: str
+    enum_inputs: dict[str, str] = field(default_factory=dict)
 
 
 def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path,
@@ -272,12 +285,14 @@ def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path,
     directory.mkdir()
     (directory / "dut.sv").write_bytes(ctx.dut_bytes)
     (directory / "tb.sv").write_text(
-        testbench(tb, ctx.formal_top, ctx.clock, witness, edges, ctx.version, ctx.dut_text), encoding="utf-8")
+        testbench(tb, ctx.formal_top, ctx.clock, witness, edges, ctx.version, ctx.dut_text, ctx.enum_inputs),
+        encoding="utf-8")
     # The generated testbench leaves the DUT's outputs open; only that warning is turned off.
     # Every other warning, an open input among them, still fails the replay.
     measure = [f"--code-coverage={','.join(code.kinds)}"] if code is not None else []
     argv = [f"--top={tb}", "--state=4", "--fail-on-error", f"-Wno-{UNCONNECTED_OUTPUT}", *measure, "--wave=wave.vcd",
-            "--coverage=coverage.json", "--result=result.json", "dut.sv", "tb.sv"]
+            "--coverage=coverage.json", "--result=result.json",
+            *(["--single-unit"] if ctx.enum_inputs else []), "dut.sv", "tb.sv"]
     run = ReplayRun(edges, directory)
     run.execution = procs.run([str(ctx.simulator), *argv], directory, REPLAY_TIMEOUT_S,
                               directory / "stdout.txt", directory / "stderr.txt", ["kirimasim", *argv])

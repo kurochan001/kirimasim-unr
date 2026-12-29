@@ -149,6 +149,7 @@ class Table:
     source_sha256: str
     targets: tuple[Target, ...]
     data: bytes = field(default=b"", repr=False)  # The file as read, for the evidence.
+    default_parameters: dict[str, str] = field(default_factory=dict)
 
     def record(self) -> dict[str, Any]:
         return {"sha256": self.sha256, "generator": dict(self.generator), "definitions": self.definitions,
@@ -280,8 +281,13 @@ def load(path: Path, display: str) -> Table:
     except JsonError as error:
         raise InputError(src, None, f"JSON として読めません（{error}）") from None
     keys = {"schema", "generator", "definitions", "top", "source_sha256", "clock", "targets"}
-    if not isinstance(doc, dict) or set(doc) != keys:
-        raise InputError(src, None, "欄は " + "、".join(sorted(keys)) + " だけです")
+    if not isinstance(doc, dict) or set(doc) - {"default_parameters"} != keys:
+        raise InputError(src, None, "必須の欄は " + "、".join(sorted(keys)) + " で、任意の欄は default_parameters です")
+    defaults = doc.get("default_parameters", {})
+    if "default_parameters" in doc and (not isinstance(defaults, dict) or not defaults or any(
+            not SIGNAL.fullmatch(name) or not isinstance(bits, str) or not re.fullmatch("[01]{1,64}", bits)
+            for name, bits in defaults.items())):
+        raise InputError(src, "default_parameters", "パラメーター名ごとに幅1〜64の2進文字列を指定してください")
     if doc["schema"] != SCHEMA:
         raise InputError(src, "schema", f"{SCHEMA} ではありません")
     generator = doc["generator"]
@@ -371,7 +377,7 @@ def load(path: Path, display: str) -> Table:
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", value):
             raise InputError(src, name, "識別子が必要です")
     return Table(display, sha256_hex(data), generator, doc["definitions"], top, clock, source_sha256,
-                 tuple(targets), data)
+                 tuple(targets), data, defaults)
 
 
 def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_text: str) -> None:

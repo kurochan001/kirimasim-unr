@@ -1,6 +1,6 @@
 # 使い方の手引き：自分の設計で未達の点を調べる
 
-2026年12月23日 · [UNR とは何か](what-is-unr.ja.md) · [理由コード一覧](reasons.ja.md) · [行・分岐・トグルの調べ方](code-coverage.ja.md) · [FAQ](faq.ja.md) · [要求・動作仕様](spec.ja.md)
+2026年12月30日 · [UNR とは何か](what-is-unr.ja.md) · [理由コード一覧](reasons.ja.md) · [行・分岐・トグルの調べ方](code-coverage.ja.md) · [FAQ](faq.ja.md) · [要求・動作仕様](spec.ja.md)
 
 自分の RTL とテストベンチで未達になった点を、UNR で調べる手順です。小さなカウンター（[docs/example-counter](example-counter)）を例に、シミュレーションからレビューまでを順に進めます。載せた出力は、kirimasim 0.7.1、kirimasim-formal `8cc1215`、kirimasim-formal-native `350488c` で実際に得たものです。規則の詳細は[要求・動作仕様](spec.ja.md)にあり、この手引きと食い違うときは仕様が正です。
 
@@ -31,7 +31,7 @@
 |---|---|---|
 | Python 3.12 以降 | すべて | `python3 -m kirimasim_unr` で起動します。追加のパッケージは要りません |
 | [kirimasim](https://github.com/kurochan001/kirimasim) 0.7.1 | シミュレーション、再生 | `--kirimasim` か環境変数 `KIRIMASIM` |
-| `unr-targets` | 行・分岐の対応表 | UNR には渡しません。0.7.1 と組み合わせるときは [tools/targets](../tools/targets/README.md) をビルドします。2026年12月23日以降の本体の `main` では、本体と一緒にビルドされます |
+| `unr-targets` | 行・分岐、開発版 0.2 ではトグルの対応表も生成 | UNR には渡しません。0.7.1 と組み合わせるときは [tools/targets](../tools/targets/README.md) をビルドします。2026年12月23日以降の本体の `main` では、本体と一緒にビルドされます |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal)（フォーク）の `kirimasim-formal` と `informal` | 探索、証明 | `--informal` か `FORK` に `kirimasim-formal` を指定します。`informal` は同じディレクトリに置きます |
 | [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native)（独自版） | 探索（任意） | `--native` か `NATIVE`。使わないときは、計画の `backends` を `["informal"]` にします |
 | 証明書の検査器 | 証明 | `tools/build-proof-tools.sh DIR` で作り、`--proof-tools` か `PROOF_TOOLS` に `DIR` を指定します |
@@ -56,7 +56,7 @@ export UNR_TARGETS=/path/to/unr-targets
 |---|---|
 | DUT は1つのファイルで完結し、`` `include `` を使わない | `SOURCE_NOT_SELF_CONTAINED` |
 | クロックは `clk` という名前の1本で、`posedge clk` だけで動く。非同期リセットを使わない | 計画の誤り（終了値2）か `CLOCK_NOT_SUPPORTED` |
-| 入力は、幅の決まった4値のビットかベクター。`inout`、interface、enum などの入力がない | `PORT_NOT_SUPPORTED` か、対応表の生成の失敗 |
+| 入力は幅の決まった4値のビットかベクター。開発版 0.2 では [コンパイル単位の enum](../tools/targets/README.md#本体の開発版-02) も可。`inout`、interface は対象外 | `PORT_NOT_SUPPORTED` か、対応表の生成の失敗 |
 | テストベンチが、DUT のパラメーターや階層を変えていない | `PARAMETERS_OVERRIDDEN`、`HIERARCHY_DIFFERS` |
 | `cover property` の条件が、1つのサンプルで決まる（`##`、`\|->`、`$past` などを使わない） | `COVER_NOT_SINGLE_SAMPLE` |
 | 行・分岐の点が、DUT のトップにある `always_ff` の中にある | `NO_FORMAL_TARGET` か、対応表の生成の失敗 |
@@ -94,7 +94,21 @@ done
 
 例では、同じコマンドで作った [targets.json](example-counter/targets.json) を計画の隣に置いてあります。DUT を1文字でも変えたら作り直してください。対応表は DUT の SHA-256 を持ち、違えば UNR が終了値2で止まります。
 
-トグルの対応表は手で書きます。書き方は[行・分岐・トグルの調べ方](code-coverage.ja.md#トグル)にあります。
+本体の生成器の開発版 0.2 では、内部レジスタのトグルだけを調べる場合に、次のコマンドで別の表を作れます。次の[トグル用の計画](example-counter/plan-toggle.json)で、カウンター `c` の4ビットを両方向とも調べられます。旧版でも[手書きの表](code-coverage.ja.md#トグル)を使えます。
+
+```bash
+for n in 6 20; do
+  run="runs/example-counter/toggle-edges$n"
+  "$KIRIMASIM" --state=4 --top=tb --code-coverage=toggle \
+    --coverage="$run.json" --result="$run-result.json" \
+    docs/example-counter/counter.sv docs/example-counter/tb.sv +edges=$n
+done
+"$UNR_TARGETS" --toggle counter clk docs/example-counter/counter.sv > runs/example-counter/targets-toggle.json
+python3 -m kirimasim_unr analyze docs/example-counter/plan-toggle.json \
+  --rerun-baseline --out runs/example-counter/toggle-analysis
+```
+
+本体 0.7.5 では6回の実行で8点中5点が既達でした。未達の `fall@2`、`rise@3`、`fall@3` は、両検証器がそれぞれサンプル4、7、8で見つけ、元の DUT で再生できました。以下の手順3からは行と分岐の例に戻ります。
 
 ## 3. 計画を書く
 
@@ -372,7 +386,7 @@ generate ブロックの中の cover は、ブロックの名前も付けて書�
 |---|---|---|
 | `line` | 空文字列 | 対応表があれば探索・証明 |
 | `branch` | `true`、`false`、`case` の項目の番号、`default` | 対応表があれば探索・証明 |
-| `toggle` | `rise@3`、`fall@3`（最下位から数えたビット3） | レジスタなら、手書きの対応表で探索・証明 |
+| `toggle` | `rise@3`、`fall@3`（最下位から数えたビット3） | レジスタなら、対応表で探索・証明 |
 | `expression`、`fsm` | `true@0`、`state@0`、`arc@0-1` など | 分類だけ |
 
 ### proof、code_targets、code_target_runs

@@ -43,7 +43,7 @@ from . import procs
 from .coverage import SimulationRun
 from .errors import InputError
 from .jsonutil import JsonError, load_json_strict
-from .plan import Plan
+from .plan import IDENTIFIER, Plan
 
 SCHEMA = "kirimasim.introspect/1"
 TIMEOUT_S = 120
@@ -62,6 +62,11 @@ class Inspection:
     parameters_confirmed: bool = False
     bound: tuple[str, ...] = ()  # Instances that a testbench bind adds to the DUT, by path.
 
+    # Names and full-width bits of non-local integral parameters without overrides.
+    # None means that the elaboration cannot substantiate a generated table.
+    defaults: dict[str, str] | None = None
+    input_aliases: tuple[tuple[str, str], ...] = ()
+
     @property
     def checked(self) -> bool:
         return self.record["status"] == CHECKED
@@ -79,10 +84,11 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
     files: dict[str, bytes] = {}
     queries: dict[str, Any] = {}
     documents: dict[str, Any] = {}
+    unit = ["--single-unit"] if "--single-unit" in run.options else []
     calls = {
         # The simulated instance, as the original run elaborated it.
-        "simulation": ([f"--top={plan.top}", *run.sources, f"--instance={plan.instance}", "--depth=all"],
-                       [f"--top={plan.top}", *run.sources, f"--instance={plan.instance}", "--depth=all"],
+        "simulation": ([f"--top={plan.top}", *unit, *run.sources, f"--instance={plan.instance}", "--depth=all"],
+                       [f"--top={plan.top}", *unit, *run.sources, f"--instance={plan.instance}", "--depth=all"],
                        run.directory),
         # The DUT alone, as the checkers and the replay elaborate it.
         "dut": ([f"--top={plan.formal_top}", str(plan.formal_source.path), f"--instance={plan.formal_top}",
@@ -167,8 +173,40 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
         "message": "シミュレーションのインスタンスとその下の階層の定義、クロック、入力の名前と幅、パラメーターの値を"
                    "計画と DUT 単独の展開に照らしました",
     }
+    defaults = _defaults(simulated)
+    aliases = _input_aliases(alone, inputs)
     return Inspection(record, files, unsupported, parameters_confirmed=not differences and not structure,
-                      bound=tuple(bound))
+                      bound=tuple(bound), defaults=defaults if defaults == _defaults(alone) else None,
+                      input_aliases=aliases if aliases == _input_aliases(simulated, inputs) else ())
+
+
+def _input_aliases(instance: dict[str, Any], inputs: dict[str, int]) -> tuple[tuple[str, str], ...]:
+    aliases = []
+    for port in instance["ports"]:
+        name, kind = port.get("name"), port.get("type")
+        if (port.get("direction") != "input" or not isinstance(name, str) or name not in inputs
+                or not isinstance(kind, dict) or port.get("size") != inputs[name]):
+            continue
+        alias = kind.get("typedef")
+        if isinstance(alias, str) and IDENTIFIER.fullmatch(alias):
+            aliases.append((name, alias))
+    return tuple(sorted(aliases))
+
+
+def _defaults(instance: dict[str, Any]) -> dict[str, str] | None:
+    """A same-value override can still change the type of an untyped parameter."""
+    found: dict[str, str] = {}
+    for param in instance["parameters"]:
+        if param.get("local") is True:
+            continue
+        name, value = param.get("name"), param.get("value")
+        if (not isinstance(name, str) or name in found or param.get("local") is not False
+                or param.get("override") != "none" or param.get("kind") != "value"
+                or param.get("constType") != "integral" or not isinstance(value, dict)
+                or not isinstance(value.get("bin"), str)):
+            return None
+        found[name] = value["bin"]
+    return found
 
 
 def _tree(document: dict[str, Any], root: str, source: str) -> dict[str, dict[str, Any]]:

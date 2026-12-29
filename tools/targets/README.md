@@ -4,6 +4,25 @@
 
 **このツールは、2026年12月23日に本体へ移しました**（[D6](../../docs/development-priorities.ja.md)、本体の [`f612ba6`](https://github.com/kurochan001/kirimasim/commit/f612ba6e)）。それ以降の本体では、本体をビルドすると `build/<preset>/src/driver/unr-targets` ができます。そちらを使ってください。機能の追加も本体で行います。このディレクトリは、本体 0.7.1 以前と組み合わせるために、`unr-targets` を含む本体のリリースが出るまで残します。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。UNR の通常のインストールに C++ は不要です。
 
+## 本体の開発版 0.2
+
+本体の `release` プリセットを構成済みなら、UNR のルートから次のように実行できます。`generator.version` の先頭が `0.2/` の版です。通常の呼び出しで行・分岐（`code-1`）、`--toggle` でトグルだけ（`code-2`）を出力します。
+
+```bash
+cmake --build ../kirimasim/build/release --target unr-targets -j 2
+export UNR_TARGETS="$PWD/../kirimasim/build/release/src/driver/unr-targets"
+mkdir -p runs/example-counter
+"$UNR_TARGETS" counter clk docs/example-counter/counter.sv > runs/example-counter/targets.json
+"$UNR_TARGETS" --toggle counter clk docs/example-counter/counter.sv > runs/example-counter/targets-toggle.json
+```
+
+- `wire w = …` の宣言時の接続を `assign` と同様に扱います。複数の駆動元、循環、遅延、駆動強度は対象外です。条件に幅のそろった符号なし多ビットの `~`、`&`、`|`、`^` が使えます。
+- 整数の値パラメーターを既定値で使えます。`default_parameters` に名前と全幅のビット列を記録するため、[照合に対応した UNR](../../docs/spec.ja.md#u3a目標と測定点の対応) と `kirimasim inspect` が必要です。同じ値の上書きも外して測定してください。
+- DUT のモジュールより前に `typedef enum logic [1:0] {IDLE, GO} mode_t;` などと書いた、コンパイル単位の符号なし4値の型を入力に使えます。テストベンチで同じ型を参照するには、シミュレーションに `--single-unit` を付け、DUT を先頭に置きます。匿名の enum 入力、パッケージ内の型、enum のクロックは対象外です。
+- `--toggle` は `always_ff @(posedge clk)` の内部レジスタ全体へのノンブロッキング代入を扱います。`if`、`case`、保持、同じ手続き内での上書き、幅の合う加減算を含みます。ビット番号は宣言の向きにかかわらず最下位からの距離です。ポートと組み合わせ信号は出力しません。部分書き込みなど未対応の処理を含む場合は表全体の生成を断ります。
+
+以下のビルドと対応範囲は、このディレクトリに保存した旧版 0.1 のものです。
+
 ## ビルド
 
 CMake 3.28 以降と C++23 コンパイラを使います。リポジトリのルートで実行します。`KIRIMASIM_SOURCE_DIR` には測定に使う本体と同じ版のチェックアウトを指定します。`unr-targets` を含む本体を指定すると、構成の段階で止まります。初回の構成時には本体の依存ソースを取得します。Ubuntu 24.04 では、`zlib1g-dev` と `libbz2-dev` も必要です。

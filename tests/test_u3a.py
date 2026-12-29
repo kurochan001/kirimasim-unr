@@ -176,6 +176,12 @@ class TableForm(U3aCase):
                     self.load_changed(change)
                 self.assertIn(needle, caught.exception.message)
 
+    def test_default_parameters(self) -> None:
+        self.load_changed(lambda d: d.update(default_parameters={"W": "001", "MASK": "0" * 64}))
+        for bad in ({}, [], None, {"x": 1}, {"x": ""}, {"x": "01z"}, {"x": "1" * 65}, {"u.x": "1"}):
+            with self.subTest(bad=bad), self.assertRaises(InputError):
+                self.load_changed(lambda d: d.update(default_parameters=bad))
+
     def test_for_another_design(self) -> None:
         prep = self.prepared("idle")
         table = self.table()

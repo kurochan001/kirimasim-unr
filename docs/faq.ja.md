@@ -61,7 +61,7 @@ U0 は、DUT に書いた名前付きの `cover property` だけを対象にし�
 | 種類 | 対応表の作り方 | 対象 |
 |---|---|---|
 | 行、分岐 | [`unr-targets`](../tools/targets/README.md) か手書き | トップの `always_ff` の中 |
-| トグル | 手書き | クロックで更新するレジスタ |
+| トグル | [`unr-targets --toggle`](../tools/targets/README.md#本体の開発版-02)（開発版 0.2）か手書き | クロックで更新するレジスタ |
 
 仕組みと対応範囲の詳細は[行・分岐・トグルの調べ方](code-coverage.ja.md)にあります。
 

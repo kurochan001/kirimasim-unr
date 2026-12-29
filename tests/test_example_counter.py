@@ -46,16 +46,19 @@ class Guide(ScanCase):
         super().setUp()
         shutil.copytree(REPO / EXAMPLE, self.tree.root / EXAMPLE)
         (self.tree.root / "runs/example-counter").mkdir(parents=True)
+        self.simulate("line,branch", "")
+
+    def simulate(self, kinds: str, prefix: str) -> None:
         for edges in (6, 20):
-            run = f"runs/example-counter/edges{edges}"
+            run = f"runs/example-counter/{prefix}edges{edges}"
             process = subprocess.run(
-                [TOOLS["KIRIMASIM"], "--state=4", "--top=tb", "--code-coverage=line,branch", f"--coverage={run}.json",
+                [TOOLS["KIRIMASIM"], "--state=4", "--top=tb", f"--code-coverage={kinds}", f"--coverage={run}.json",
                  f"--result={run}-result.json", f"{EXAMPLE}/counter.sv", f"{EXAMPLE}/tb.sv", f"+edges={edges}"],
                 cwd=self.tree.root, capture_output=True, text=True, timeout=300)
             self.assertEqual(process.returncode, 0, process.stderr)
 
-    def analyze(self, name: str, *extra: str) -> tuple[int, dict, list[str]]:
-        run = self.run_unr("analyze", PLAN, "--out", f"out/{name}", "--informal", TOOLS["FORK"],
+    def analyze(self, name: str, *extra: str, plan: str = PLAN) -> tuple[int, dict, list[str]]:
+        run = self.run_unr("analyze", plan, "--out", f"out/{name}", "--informal", TOOLS["FORK"],
                            "--native", TOOLS["NATIVE"], "--kirimasim", TOOLS["KIRIMASIM"],
                            "--proof-tools", TOOLS["PROOF_TOOLS"], *extra)
         self.assertTrue((self.out(name) / "manifest.json").is_file(), run.stderr)
@@ -74,6 +77,26 @@ class Guide(ScanCase):
         self.assertEqual((code, candidates), (0, ["guard_branch", "guard_line"]))
         for backend in ("informal", "native"):
             self.assertEqual(results["wrap_line"]["backends"][backend]["sample"], 9)
+
+    @unittest.skipUnless(os.environ.get("UNR_TARGETS"), "UNR_TARGETS に生成器を指定")
+    def test_generated_toggles(self) -> None:
+        from test_target_producer import extended_producer
+        if not extended_producer():
+            self.skipTest("unr-targets 0.2 以降")
+        self.simulate("toggle", "toggle-")
+        data = subprocess.check_output([os.environ["UNR_TARGETS"], "--toggle", "counter", "clk",
+                                        f"{EXAMPLE}/counter.sv"], cwd=self.tree.root, timeout=30)
+        (self.tree.root / "runs/example-counter/targets-toggle.json").write_bytes(data)
+        code, results, candidates = self.analyze("toggle", "--rerun-baseline", plan=f"{EXAMPLE}/plan-toggle.json")
+        self.assertEqual((code, candidates, len(results)), (0, [], 8))
+        samples = {"c_fall_2": 4, "c_rise_3": 7, "c_fall_3": 8}
+        for name, row in results.items():
+            if name not in samples:
+                self.assertEqual(row["reason"], "ALREADY_HIT")
+                continue
+            self.assertEqual((row["verdict"], row["reason"]), REACHED)
+            for backend in ("informal", "native"):
+                self.assertEqual(row["backends"][backend]["sample"], samples[name])
 
     def test_conditions(self) -> None:
         """The table of the guide: what changes when one part of the plan or the command does."""

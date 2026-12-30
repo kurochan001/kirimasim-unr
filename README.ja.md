@@ -1,5 +1,9 @@
 # kirimasim-unr
 
+本プロジェクトの開発に AI を利用しています。人が仕様と変更の採否を判断します。[AI 開発方針](AI_POLICY.ja.md)
+
+商用シミュレータや比較・検証用の商用プログラムは実行・比較・リバースエンジニアリング・内部調査をせず、他者にも依頼しません。出力や診断は、第三者の結果、匿名化した要約、添付やリンクを含め、利用も投稿もしません。
+
 [English](README.md)
 
 [開発の状況](#開発の状況) · [カバレッジ別の対応状況](#カバレッジ別の対応状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [使い方の手引き](docs/user-guide.ja.md) · [理由コード一覧](docs/reasons.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)

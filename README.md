@@ -1,5 +1,9 @@
 # kirimasim-unr
 
+We use AI to assist development. People decide specifications and acceptance. [AI policy](AI_POLICY.md)
+
+Do not run, compare, reverse engineer or inspect commercial simulators or other commercial programs for comparison or verification, or ask others to do so. Do not use or post their output or diagnostics, including third-party results, anonymized summaries, attachments or links.
+
 [日本語](README.ja.md)
 
 [Development status](#development-status) · [Coverage support](#coverage-support) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [Running U2b proofs](#running-u2b-proofs) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)

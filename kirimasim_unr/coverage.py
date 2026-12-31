@@ -149,6 +149,7 @@ def successful_rerun(result: Any, returncode: int | None) -> bool:
         return False
     end, reports = result.get("end"), result.get("reports")
     return (isinstance(end, dict) and end.get("reason") == "finish" and isinstance(reports, dict)
+            and result.get("error_places", []) == []
             and all(type(reports.get(k)) is int and reports[k] == 0
                     for k in ("error", "fatal", "assertion_failures")))
 
@@ -204,6 +205,8 @@ def check_result(plan: Plan, result: InputFile, coverage: InputFile) -> Simulati
         if reports[key] != 0:
             raise InputError(src, join("reports", key),
                              f"{reports[key]} 件あります。エラーやアサーション失敗のある実行は根拠にしません")
+    if doc.get("error_places", []) != []:
+        raise InputError(src, "error_places", "正常終了した実行のエラー箇所は空の配列でなければなりません")
     diagnostics_warnings = 0
     if "diagnostics" in doc:
         diagnostics = require_object(doc["diagnostics"], src, "diagnostics", ("errors", "warnings"),

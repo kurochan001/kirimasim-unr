@@ -27,7 +27,7 @@ from .jsonutil import (
     sha256_hex,
 )
 from .plan import (CODE_KINDS, DIRECTIVE_KINDS, EXPRESSION_ARM, SUPPORTED_KIND, TERM, TOGGLE_ARM,
-                   Plan, PlanFile, Target, fsm_arm, source_names)
+                   BinRef, Plan, PlanFile, Target, fsm_arm, instance_id, source_names)
 
 RESULT_SCHEMA = "kirimasim.result/1"
 COVERAGE_SCHEMA = "kirimasim.coverage/1"
@@ -390,6 +390,18 @@ class CodePoint:
 
 
 @dataclass(frozen=True)
+class BinRow:
+    index: int
+    kind: str
+    group: str
+    ref: BinRef
+    source: tuple[int, int, int]
+    hits: int
+    bins: int
+    weight: int
+
+
+@dataclass(frozen=True)
 class Coverage:
     design: str
     directives: tuple[Directive, ...]
@@ -399,6 +411,45 @@ class Coverage:
     code_kinds: tuple[str, ...] = ()
     code_scopes: tuple[str, ...] = ()
     sources: tuple[str, ...] | None = None
+    bins: tuple[BinRow, ...] = ()
+    incomplete_groups: frozenset[tuple[int, ...]] = frozenset()
+
+
+def _incomplete_groups(doc: dict, bins: list[BinRow]) -> frozenset[tuple[int, ...]]:
+    """Only explicit U5 selectors require a complete per-instance catalog.
+
+    Compare the number of distinct in-range ordinals, without allocating
+    arrays based on a size declared by the input file.
+    """
+    sizes = {tuple(row["id"]): row["items"] for row in doc["instances"]}
+    items = {group: set() for group in sizes}
+    invalid = set()
+    points: dict[tuple[tuple[int, ...], int], list[BinRow]] = {}
+    for row in bins:
+        group, point = row.ref.instance, row.ref.point
+        items[group].add(point)
+        points.setdefault((group, point), []).append(row)
+    for row in doc["unmeasured"]:
+        group, point = tuple(row["instance"]), row["point"]
+        if point in items[group] or row["bins"] != 0:
+            invalid.add(group)
+        items[group].add(point)
+    for group, size in sizes.items():
+        if len(items[group]) != size or any(i >= size for i in items[group]):
+            invalid.add(group)
+    for (group, _), rows in points.items():
+        first = rows[0]
+        total = first.bins
+        indices = {row.ref.index for row in rows}
+        if not total or len(indices) != len(rows) or sum(i < total for i in indices) != total:
+            invalid.add(group)
+        for row in rows:
+            if ((row.kind == "coverpoint-default-bin") != (row.ref.index >= total)
+                    or (row.kind == "cross-bin") != (first.kind == "cross-bin")
+                    or row.bins != total or row.source != first.source or row.weight != first.weight
+                    or row.ref.label != first.ref.label or row.ref.at_least != first.ref.at_least):
+                invalid.add(group)
+    return frozenset(invalid)
 
 
 def check_coverage(coverage: InputFile) -> Coverage:
@@ -421,21 +472,21 @@ def _coverage_document(doc: Any, src: str) -> Coverage:
     if type(design) is not str or not HEX64.fullmatch(design):
         raise InputError(src, "design", "小文字16進64桁の設計識別値ではありません")
 
-    instances: set[tuple[int, ...]] = set()
+    instances: dict[tuple[int, ...], str] = {}
     for i, row in enumerate(require_list(doc["instances"], src, "instances")):
         field_name = f"instances[{i}]"
         require_object(row, src, field_name, ("id", "type", "items", "percentage"),
                        allow_unknown=True)
-        key = _instance_id(row["id"], src, join(field_name, "id"))
+        key = instance_id(row["id"], src, join(field_name, "id"))
         if key in instances:
             raise InputError(src, join(field_name, "id"), "インスタンス ID が重複しています")
-        instances.add(key)
-        require_text(row["type"], src, join(field_name, "type"))
+        instances[key] = require_text(row["type"], src, join(field_name, "type"))
         require_uint(row["items"], src, join(field_name, "items"), limit=U32)
         percentage = row["percentage"]
         if type(percentage) not in (int, float) or not 0 <= percentage <= 100:
             raise InputError(src, join(field_name, "percentage"), "0〜100 の数ではありません")
 
+    bins: list[BinRow] = []
     point_kinds: Counter = Counter()
     for i, row in enumerate(require_list(doc["points"], src, "points")):
         field_name = f"points[{i}]"
@@ -445,6 +496,15 @@ def _coverage_document(doc: Any, src: str) -> Coverage:
         kind = _bin_row(row, src, field_name, instances, POINT_KINDS, names)
         require_uint(row["bin"], src, join(field_name, "bin"), limit=U32)
         require_uint(row["hits"], src, join(field_name, "hits"))
+        group = tuple(row["instance"])
+        # Older SIR files can lack names. Their rows are still counted
+        # outside the plan, but cannot match a named U5 bin.
+        name = row.get("name", "")
+        if not isinstance(name, str):
+            raise InputError(src, join(field_name, "name"), "文字列ではありません")
+        ref = BinRef(group, row["point"], row["bin"], row["label"], name, row["at_least"])
+        bins.append(BinRow(i, kind, instances[group], ref, tuple(row["source"]),
+                           row["hits"], row["bins"], row["weight"]))
         point_kinds[kind] += 1
 
     unmeasured_kinds: Counter = Counter()
@@ -479,7 +539,8 @@ def _coverage_document(doc: Any, src: str) -> Coverage:
         directives.append(Directive(i, kind, name, source, counts))
 
     code, code_kinds, code_scopes = _check_code(doc["code"], src, names) if "code" in doc else (None, (), ())
-    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds, code, code_kinds, code_scopes, names)
+    return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds, code, code_kinds, code_scopes,
+                    names, tuple(bins), _incomplete_groups(doc, bins))
 
 
 def _check_code(value: Any, src: str, names: tuple[str, ...] | None
@@ -551,17 +612,9 @@ def _check_extended_arm(kind: str, arm: str, reason: str | None, instance: str, 
         raise InputError(src, join(field, "arm"), f"{kind} の arm {arm!r} が計測の種類・理由に合いません")
 
 
-def _instance_id(value: Any, src: str, field_name: str) -> tuple[int, ...]:
-    items = require_list(value, src, field_name)
-    if len(items) != 5:
-        raise InputError(src, field_name, "5要素のインスタンス ID ではありません")
-    limits = (U32, U32, U32, U32, U64)
-    return tuple(require_uint(n, src, f"{field_name}[{k}]", limit=limits[k]) for k, n in enumerate(items))
-
-
-def _bin_row(row: dict[str, Any], src: str, field_name: str, instances: set, kinds: tuple[str, ...],
+def _bin_row(row: dict[str, Any], src: str, field_name: str, instances: dict, kinds: tuple[str, ...],
              names: tuple[str, ...] | None) -> str:
-    if _instance_id(row["instance"], src, join(field_name, "instance")) not in instances:
+    if instance_id(row["instance"], src, join(field_name, "instance")) not in instances:
         raise InputError(src, join(field_name, "instance"), "instances にないインスタンスです")
     kind = row["kind"]
     if kind not in kinds:
@@ -615,6 +668,7 @@ class PointResult:
     warnings: list[dict[str, Any]] = field(default_factory=list)
     detail: str | None = None
     code: CodePoint | None = None  # The matched row of a code target.
+    bin_row: BinRow | None = None
 
 
 def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[PointResult], dict[str, Counter]]:
@@ -622,22 +676,26 @@ def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[P
     results: list[PointResult] = []
     matched: set[int] = set()
     matched_code: set[int] = set()
+    matched_bins: set[int] = set()
     for target in plan.targets:
         # An old plan knows the source of a point directly in the DUT, but not
         # the file of an arbitrary child. Never index the command-line sources.
         expected = (plan.source_names[target.source[0]] if plan.source_names is not None else
                     dut_name if target.kind in DIRECTIVE_KINDS or target.name == plan.instance else "")
-        result = (_classify_code(target, coverage, expected) if target.kind in CODE_KINDS
+        result = (_classify_bin(target, coverage, expected) if target.bin_ref is not None
+                  else _classify_code(target, coverage, expected) if target.kind in CODE_KINDS
                   else _classify_target(target, coverage, expected))
         if result.directive is not None:
             matched.add(result.directive.index)
         if result.code is not None:
             matched_code.add(result.code.index)
+        if result.bin_row is not None:
+            matched_bins.add(result.bin_row.index)
         results.append(result)
     code = [r for r in coverage.code or () if r.index not in matched_code]
     unselected = {
         "directives": Counter(d.kind for d in coverage.directives if d.index not in matched),
-        "points": Counter(coverage.point_kinds),
+        "points": coverage.point_kinds - Counter(coverage.bins[i].kind for i in matched_bins),
         "unmeasured": Counter(coverage.unmeasured_kinds),
         "code": Counter(r.kind for r in code if r.count is not None),
         "code_unmeasured": Counter(r.kind for r in code if r.count is None),
@@ -671,6 +729,34 @@ def _by_source[T: (CodePoint, Directive)](rows: list[T], coverage: Coverage, exp
     if not expected or names is None:
         return rows
     return [r for r in rows if names[r.source[0]] in ("", expected)]
+
+
+def _classify_bin(target: Target, coverage: Coverage, expected: str) -> PointResult:
+    """Use the construction ID, point and bin ordinals together. Cross hits come from the cross itself."""
+    ref = target.bin_ref
+    assert ref is not None
+    matching = [row for row in coverage.bins if row.ref.key == ref.key]
+    where = f"{target.name} の {ref.label} の bin {ref.name}"
+    if not matching:
+        return PointResult(target, MAPPING_ERROR, NOT_FOUND, detail=f"カバレッジに {where} がありません")
+    if len(matching) != 1:
+        return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME, detail=f"{where} と同じインスタンス・番号の行が複数あります")
+    row = matching[0]
+    if row.kind != target.kind:
+        return PointResult(target, MAPPING_ERROR, KIND_MISMATCH, detail=f"{where} の種類が {row.kind} です")
+    if not coverage.sources or coverage.sources[row.source[0]] != expected or row.source[1:] != target.source[1:]:
+        return PointResult(target, MAPPING_ERROR, SOURCE_MISMATCH, detail=f"{where} のファイル名か行・列が計画と違います")
+    if ref.instance in coverage.incomplete_groups:
+        return PointResult(target, MAPPING_ERROR, "BIN_DEFINITION_MISMATCH",
+                           detail=f"{where} のインスタンスの項目数、ビンの番号か定義が整合しません")
+    if row.group != target.name or row.ref != ref:
+        return PointResult(target, MAPPING_ERROR, "BIN_DEFINITION_MISMATCH",
+                           detail=f"{where} の型・ラベル・名前・必要回数を測定と照合できません"
+                                  f"（{row.group}、{row.ref.label}、{row.ref.name!r}、{row.ref.at_least}回）")
+    if row.kind == "coverpoint-default-bin":
+        return PointResult(target, UNSUPPORTED, "DEFAULT_BIN", bin_row=row,
+                           detail="default bin はヒット数を記録しますが、カバレッジ率の分母に入りません")
+    return PointResult(target, HIT if row.hits >= ref.at_least else MISS, bin_row=row)
 
 
 def _classify_code(target: Target, coverage: Coverage, expected: str) -> PointResult:

@@ -65,6 +65,43 @@ MAX_INPUT_WIDTH = 65536
 HIERARCHY_SEGMENT = re.compile(r"[^\s.]+")
 
 
+def instance_id(value: Any, src: str, field_name: str) -> tuple[int, ...]:
+    """A functional-1 construction site and construction number, not a hierarchy."""
+    items = require_list(value, src, field_name)
+    if len(items) != 5:
+        raise InputError(src, field_name, "5要素のインスタンス ID ではありません")
+    limits = (U32, U32, U32, U32, U64)
+    return tuple(require_uint(n, src, f"{field_name}[{k}]", limit=limits[k]) for k, n in enumerate(items))
+
+
+@dataclass(frozen=True)
+class BinRef:
+    instance: tuple[int, ...]
+    point: int
+    index: int
+    label: str
+    name: str
+    at_least: int
+
+    @property
+    def key(self) -> tuple[tuple[int, ...], int, int]:
+        return self.instance, self.point, self.index
+
+    def record(self) -> dict[str, Any]:
+        return {"instance": list(self.instance), "point": self.point, "index": self.index,
+                "label": self.label, "name": self.name, "at_least": self.at_least}
+
+
+def _bin(value: Any, src: str, field: str) -> BinRef:
+    require_object(value, src, field, ("instance", "point", "index", "label", "name", "at_least"))
+    return BinRef(instance_id(value["instance"], src, join(field, "instance")),
+                  require_uint(value["point"], src, join(field, "point"), limit=U32),
+                  require_uint(value["index"], src, join(field, "index"), limit=U32),
+                  require_text(value["label"], src, join(field, "label")),
+                  require_text(value["name"], src, join(field, "name")),
+                  require_uint(value["at_least"], src, join(field, "at_least"), minimum=1, limit=U32))
+
+
 @dataclass(frozen=True)
 class Target:
     index: int
@@ -75,6 +112,7 @@ class Target:
     label: str | None             # The cover's label, by its path in the DUT; None for a code point.
     ordinal: int | None = None    # Code points: the number within kind, instance and source.
     arm: str | None = None        # Code points: "" for a line, true/false, a case item, rise@0 ...
+    bin_ref: BinRef | None = None
 
 
 @dataclass(frozen=True)
@@ -264,6 +302,9 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         for target in targets:
             if target.source[0] >= len(names):
                 raise InputError(display, f"targets[{target.index}].source[0]", "simulation.source_names の範囲外です")
+    for target in targets:
+        if target.bin_ref and (names is None or not names[target.source[0]]):
+            raise InputError(display, f"targets[{target.index}].source", "bin の照合には simulation.source_names のファイル名が必要です")
     code_targets = None
     code_target_kind = None
     runs: list[tuple[PlanFile, PlanFile]] = []
@@ -511,6 +552,8 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
         field = f"targets[{i}]"
         if type(item) is dict and item.get("kind") in CODE_KINDS:
             required: tuple[str, ...] = ("id", "kind", "name", "source", "ordinal", "arm")
+        elif type(item) is dict and item.get("kind") in BIN_KINDS and "bin" in item:
+            required = ("id", "kind", "name", "source", "bin")
         else:
             required = ("id", "kind", "name", "source", "label")
         require_object(item, display, field, required)
@@ -525,6 +568,7 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
             raise InputError(display, join(field, "kind"), f"未知の種類 {kind!r} です")
         name = _hierarchy(item["name"], display, join(field, "name"))
         label = ordinal = arm = None
+        bin_ref = None
         if kind in CODE_KINDS:
             # A code point names its instance: the DUT instance or one below it (IN-04).
             if name != instance and not name.startswith(instance + "."):
@@ -544,6 +588,8 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
                 raise InputError(display, join(field, "arm"), "expression の arm が不正です（例 true@0、skipped@1）")
             if kind == "fsm" and arm and not fsm_arm(arm):
                 raise InputError(display, join(field, "arm"), "fsm の arm が不正です（例 state@0、arc@0-1）")
+        elif kind in BIN_KINDS and "bin" in item:
+            bin_ref = _bin(item["bin"], display, join(field, "bin"))
         else:
             label = _property(item["label"], display, join(field, "label"))
             if name != f"{instance}.{label}":
@@ -559,8 +605,10 @@ def _targets(value: Any, display: str, instance: str) -> tuple[Target, ...]:
         )
         # A code point is matched without its file number (IN-04), so the file number cannot make it another.
         point = (kind, name) if ordinal is None else (kind, name, source[1:], ordinal)
+        if bin_ref:
+            point = ("bin", *bin_ref.key)
         if point in points:
             raise InputError(display, field, f"同じ測定点 {kind} {name} を二重に選択しています")
         points.add(point)
-        targets.append(Target(i, target_id, kind, name, source, label, ordinal, arm))  # type: ignore[arg-type]
+        targets.append(Target(i, target_id, kind, name, source, label, ordinal, arm, bin_ref))  # type: ignore[arg-type]
     return tuple(targets)

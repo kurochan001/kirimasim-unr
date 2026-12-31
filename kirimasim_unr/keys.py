@@ -10,13 +10,13 @@ from __future__ import annotations
 from typing import Any
 
 from .jsonutil import digest
-from .plan import Plan, Target
+from .plan import BinRef, Plan, Target
 
 KEY_VERSION = "kirimasim-unr.keys/1"
 
 
 def point_key(design: str, kind: str, name: str, source: tuple[int, int, int],
-              ordinal: int | None = None, arm: str | None = None) -> str:
+              ordinal: int | None = None, arm: str | None = None, bin_ref: BinRef | None = None) -> str:
     """The simulation design, kind, full hierarchy and source of a point.
 
     A code point (U3) adds its ordinal and arm; the key of a cover is as before.
@@ -31,6 +31,8 @@ def point_key(design: str, kind: str, name: str, source: tuple[int, int, int],
     }
     if ordinal is not None:
         content.update(ordinal=ordinal, arm=arm)
+    if bin_ref is not None:
+        content["bin"] = bin_ref.record()
     return digest(content)
 
 
@@ -52,7 +54,9 @@ def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
         "initial": plan.initial,
         "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
         "assumptions": list(plan.assumptions),
-        "target": ({"kind": target.kind, "label": target.label} if target.ordinal is None else
+        "target": ({"kind": target.kind, "name": target.name, "bin": target.bin_ref.record(),
+                    "source": list(target.source[1:])} if target.bin_ref is not None else
+                   {"kind": target.kind, "label": target.label} if target.ordinal is None else
                    {"kind": target.kind, "name": target.name, "source": list(target.source[1:]),
                     "ordinal": target.ordinal, "arm": target.arm}),
     })

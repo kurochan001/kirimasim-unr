@@ -89,8 +89,9 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
     rows = []
     for point in prep.points:
         target = point.target
-        row = point.directive or point.code
-        p_key = (point_key(prep.coverage.design, target.kind, target.name, row.source, target.ordinal, target.arm)
+        row = point.directive or point.code or point.bin_row
+        p_key = (point_key(prep.coverage.design, target.kind, target.name, row.source,
+                           target.ordinal, target.arm, target.bin_ref)
                  if row else None)
         m_key = model_key(prep.plan, target, [prep.dut.sha256])
         r_key = (run_key(p_key, m_key, command, prep.input_hashes, prep.plan.canonical_sha256, tools,
@@ -104,7 +105,10 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
             **({"source_name": prep.coverage.sources[row.source[0]]}
                if row and prep.coverage.sources is not None else {}),
             **({"ordinal": target.ordinal, "arm": target.arm} if target.ordinal is not None else {}),
+            **({"bin": target.bin_ref.record()} if target.bin_ref else {}),
             "counters": (dict(point.directive.counts) if point.directive else
+                         {"hits": point.bin_row.hits, "at_least": point.bin_row.ref.at_least,
+                          "bins": point.bin_row.bins, "weight": point.bin_row.weight} if point.bin_row else
                          {"count": point.code.count} if point.code and point.code.count is not None else None),
             "scan": point.scan,
             "reason": point.reason,

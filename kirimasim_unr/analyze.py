@@ -225,6 +225,13 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         if point.scan != MISS:
             outcomes[point.target.id] = _scan_outcome(point)
             continue
+        if point.bin_row is not None:
+            row = point.bin_row
+            outcomes[point.target.id] = _outcome(
+                "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
+                f"{row.ref.label} の bin {row.ref.name} は {row.hits}/{row.ref.at_least} 回です。"
+                "サンプルの条件と必要回数を再現するフォーマルの目標がありません")
+            continue
         if partial:
             outcomes[point.target.id] = _outcome("UNSUPPORTED", "SOURCE_NOT_SELF_CONTAINED", EXIT_UNDECIDED, partial)
             continue

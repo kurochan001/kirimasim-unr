@@ -82,6 +82,13 @@ class Btor2Model:
     uninitialized: tuple[str, ...] = ()
     # Those of them that neither bad nor a constraint depends on, at any clock.
     unrelated: tuple[str, ...] = ()
+    # An unused port (typically the clock) survives in an unpruned model.
+    unused_inputs: tuple[str, ...] = ()
+
+    def needs_inventory(self, ports: set[str]) -> bool:
+        """A cone projection never retains an unused port. Missing any port is also suspect."""
+        names = {name for name, _ in self.inputs}
+        return not ports <= names or not ports.intersection(self.unused_inputs)
 
 
 class ModelError(Exception):
@@ -108,9 +115,10 @@ def _cone(roots: list[str], operands: dict[str, list[str]]) -> set[str] | None:
     return seen
 
 
-def read_btor2(path: Path) -> Btor2Model:
+def read_btor2(path: Path, *, assumptions_only: bool = False) -> Btor2Model:
     sorts: dict[str, int | None] = {}
     inputs: list[tuple[str, int]] = []
+    input_ids: dict[str, str] = {}
     states: list[tuple[str, int]] = []
     state_ids: dict[str, str] = {}
     initialized: set[str] = set()
@@ -138,6 +146,8 @@ def read_btor2(path: Path) -> Btor2Model:
             operands.setdefault(nid, [])
             if op == "state":
                 state_ids[nid] = name
+            else:
+                input_ids[nid] = name
         elif op == "init":
             if len(fields) < 5:
                 raise ModelError(f"{path.name}:{number}: init の形が想定と違います")
@@ -150,7 +160,8 @@ def read_btor2(path: Path) -> Btor2Model:
         elif op in ("bad", "constraint"):
             name = fields[3] if len(fields) > 3 else ""
             (bad if op == "bad" else constraints).append(name)
-            roots.append(fields[2] if len(fields) > 2 else "")
+            if op == "constraint" or not assumptions_only:
+                roots.append(fields[2] if len(fields) > 2 else "")
         elif op in ("fair", "justice", "output"):
             raise ModelError(f"{path.name}:{number}: {op} は想定していません")
         elif op in VALUES:
@@ -168,7 +179,8 @@ def read_btor2(path: Path) -> Btor2Model:
     related = {name for nid, name in state_ids.items() if cone is None or nid in cone}
     return Btor2Model(sum(w for _, w in inputs), sum(w for _, w in states), tuple(bad),
                       tuple(constraints), tuple(states), tuple(inputs), uninitialized,
-                      tuple(name for name in uninitialized if name not in related))
+                      tuple(name for name in uninitialized if name not in related),
+                      tuple(name for nid, name in input_ids.items() if cone is not None and nid not in cone))
 
 
 @dataclass(frozen=True)

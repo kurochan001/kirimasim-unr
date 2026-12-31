@@ -108,6 +108,8 @@ class ProofRun:
     execution: procs.Execution | None = None
     problem: Problem | None = None
     properties: dict[str, ShellProperty] = field(default_factory=dict)
+    needs_inventory: bool = False
+    inventory: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -118,6 +120,8 @@ class ProofRun:
             "timed_out": self.execution.timed_out if self.execution else False,
             "properties": {label: p.record() for label, p in sorted(self.properties.items())},
         }
+        if self.inventory is not None:
+            out["inventory"] = self.inventory
         if self.problem:
             out["problem"] = {"verdict": self.problem.verdict, "reason": self.problem.reason,
                               "message": self.problem.message}
@@ -172,7 +176,62 @@ def run(shell: Path, tools: CheckTools | None, top: str, clock: str, ports: tupl
     result.problem = _read(result, top, {f"{top}.{p}" for p in ports}, dut, assumptions, disabled, covers, labels)
     if result.problem is None and tools is not None:
         result.problem = _check_all(result, tools, top, timeout_s)
+        if result.problem is None and result.needs_inventory:
+            _inventory(result, shell, top, ports, assumptions, timeout_s)
     return result
+
+
+def _inventory(result: ProofRun, shell: Path, top: str, ports: tuple[str, ...],
+               assumptions: tuple[str, ...], timeout_s: int) -> None:
+    """Restore PR-02 checks for shells which project each certificate onto its cone.
+
+    'lower' retains the DUT and the assumptions, with assertions as bad
+    outputs. Its bad outputs are not the cover being checked. Only the
+    constraints can add relevant assertion history here. The certificate,
+    its bit counts and the independent check still use the original file.
+    """
+    directory = result.directory
+    metadata = directory / "inventory.svmeta.json"
+    args = ["lower", "--top", top, "--emit-svmeta", metadata.name, "dut.sv"]
+    model = directory / "inventory.btor2"
+    execution = procs.run([str(shell), *args], directory, timeout_s, model,
+                          directory / "inventory.stderr.txt", ["informal", *args])
+    record: dict[str, Any] = {"status": "UNAVAILABLE", "execution": execution.record()}
+    result.inventory = record
+    if remove_unsafe(directory) or execution.timed_out or execution.returncode != 0:
+        record["problem"] = "informal lower で設計全体の入力と状態を確認できません"
+        return
+    try:
+        # lower parses the complete model and hashes it before writing it
+        # to stdout. A truncated stream could still contain every port.
+        meta = load_json_strict(metadata.read_bytes())
+        checksum = sha256_hex(model.read_bytes())
+        if (not isinstance(meta, dict) or meta.get("schema") != "svmeta/v1"
+                or meta.get("top") != top or meta.get("model_sha256") != checksum):
+            record["problem"] = "informal lower の設計名かモデルのハッシュが記録と違います"
+            return
+        full = certificates.read_btor2(model, assumptions_only=True)
+    except (OSError, UnicodeDecodeError, ValueError, ModelError, JsonError) as error:
+        record["problem"] = f"設計全体のモデルか記録を読めません（{error}）"
+        return
+    expected = {f"{top}.{name}" for name in ports}
+    names = {name for name, _ in full.inputs}
+    if not expected <= names or sorted(full.constraints) != sorted(f"{top}.{a}" for a in assumptions):
+        record["problem"] = "informal lower の入力または仮定の一覧が計画と一致しません"
+        return
+    record.update(status="CHECKED", model=model.name, metadata=metadata.name, sha256=checksum)
+    free = names - expected
+    opened = set(full.uninitialized)
+    related = opened.difference(full.unrelated)
+    for prop in result.properties.values():
+        if prop.model is None:
+            continue
+        # Never discard a dependency present in either model.
+        used = related.union(prop.open_states())
+        prop.free_inputs = sorted(free.union(prop.free_inputs))
+        prop.uninitialized = sorted(opened.union(prop.uninitialized))
+        prop.unrelated = [n for n in prop.uninitialized if n not in used and HISTORY.fullmatch(n)]
+        prop.widths = dict(full.states) | prop.widths
 
 
 def _problem(reason: str, message: str) -> Problem:
@@ -327,6 +386,11 @@ def _read_certificates(result: ProofRun, top: str, enabled: list[str], ports: se
         prop.summary = where
         prop.model = model_name
         prop.free_inputs = sorted(name for name, _ in model.inputs if name not in ports)
+        # A backward-cone projection drops every unused input. In a
+        # single-clock design the full model normally retains the clock
+        # as an unused input. If we cannot tell, check the full inventory.
+        if prop.status == "unreachable" and model.needs_inventory(ports):
+            result.needs_inventory = True
         prop.uninitialized = sorted(model.uninitialized)
         # Only InFormal's own registers: a register of the DUT holds the point back even outside the cone.
         prop.unrelated = sorted(name for name in model.unrelated if HISTORY.fullmatch(name))

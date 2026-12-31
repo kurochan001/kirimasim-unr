@@ -125,6 +125,8 @@ def _relaxed(run: ProofRun, label: str) -> dict[str, Any]:
 def _record(run: ProofRun, relaxed: ProofRun | None, label: str,
             each: dict[str, ProofRun] | None = None) -> dict[str, Any]:
     record: dict[str, Any] = {"route": ROUTE, "evidence": run.evidence}
+    if run.inventory is not None:
+        record["inventory"] = run.inventory
     if run.problem is not None:
         record["problem"] = run.problem.reason
     prop = run.properties.get(label)
@@ -155,6 +157,8 @@ def evidence_paths(record: dict[str, Any]) -> list[str]:
     base = record["evidence"]
     names = ["prove.tcl", "stdout.txt", "probe.json"] + ([record["summary"]] if "summary" in record else []) \
         + list(record.get("files", [])) + ([record["check_dir"] + "check.json"] if "check_dir" in record else [])
+    if record.get("inventory", {}).get("status") == "CHECKED":
+        names += ["inventory.btor2", "inventory.svmeta.json", "inventory.stderr.txt"]
     return [base + name for name in names]
 
 
@@ -384,6 +388,8 @@ def withhold(outcomes: dict[str, dict[str, Any]], rerun: bool, dut_text: str,
                                        "申告してください"})
         free = prop.free_inputs if prop else []
         gaps = []
+        if run.inventory is not None and run.inventory["status"] != "CHECKED":
+            gaps.append(run.inventory["problem"])
         if free:
             gaps.append(f"モデルに DUT のポートでない自由な入力 {', '.join(free)} があります（X・Z のリテラルや"
                         "未接続の信号を、2値のモデルは任意の値に置き換えます）")

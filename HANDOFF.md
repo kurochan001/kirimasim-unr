@@ -2,6 +2,12 @@
 
 [開発順](docs/development-priorities.ja.md#開発の順序と依存関係)と直近の記録から再開してください。旧版のビルドと試験の準備は [12月17日の再開メモ](HANDOFF-2026-12-17.md)にあります。
 
+## 12月31日　プロパティを残した対応表と機能カバレッジの採取条件
+
+- [本体 #472](https://github.com/kurochan001/kirimasim/issues/472) の作業には、本体側の [生成器 0.4](tools/targets/README.md#本体の開発版-04) を使います。[U3 の派生例](docs/example-u3/README.md#プロパティと子モジュールがある例) では、プロパティ、既定パラメーター、宣言時の接続、子、文中の条件演算子を含む回路を変更せず、トップの到達2点を再生し、2点の証明書を独立に検査しました。`?:` の真偽2点と子の分岐1点は判定対象外で終了値4です。子は同じファイル内で接続と駆動を確認できるものに限ります。
+- [リセットの例](docs/user-guide.ja.md#リセットで初期化する設計) では、仮定と必須の cover を足した後に `--with-properties` で生成できます。以前の手動のハッシュ変更は不要です。式・FSM の証明で表を再生成するときもこの指定を照合します。[実機試験](tests/test_target_extensions.py) は仮定の指定漏れと過剰な制約も検査します。
+- [U5](docs/example-u5/README.md#別のテストベンチに合わせるとき) の基準再実行では、`analysis.baseline.bin_search.catalog.sampling` に採取条件とクロック代入の順序、さらに `pulse` に初期値・クロック駆動と待ち時間を記録します。[試験](tests/test_binsample.py) では0クロックの測定でも条件の反転、`iff` の漏れ、入力ベクトルの値の違いを検出します。複数の採取箇所や未対応の式では構造の確認を保留します。今後は条件付きの採取や複数の採取箇所を調べ、波形と実カウンターの確認を残します。
+
 ## 12月31日　U5 の到達例探索と再生
 
 [Issue #10](https://github.com/kurochan001/kirimasim-unr/issues/10) の例を [探索用の計画](docs/example-u5/plan-search.json) で実行できます。[手順](docs/example-u5/README.md) の `+once` では、既達4点、到達例を再生できた点が2点、未決着が2点です。フォークと独自版の両方で、`gated_low` は `+stim=1110 +edges=3`、`gated_high` は `+stim=1111 +edges=4` で初めて必要な2回に達します。直前の実行ではいずれも1回です。2つの同値 cross は深さ4で未決着、終了値4、除外候補0件です。

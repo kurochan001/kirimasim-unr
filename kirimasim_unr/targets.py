@@ -632,8 +632,13 @@ def toggle_monitor(target: Target, clock: str) -> str:
             f"{DECISION_PREFIX}{i}: cover property (@(posedge {clock}) (unr_v_{i} && (unr_s_{i} != ({changed}))));")
 
 
-# The simulator places an if's or a case's branch points at its statement; a ?: has them at its condition.
+# P12 places an if's or a case's branch points at its statement and those of a ?: at the '?'.
 DECISION_STATEMENT = re.compile(r"(?:(?:unique0?|priority)\s+)?(?:if|case[xz]?)\b")
+
+
+def conditional_at(dut_text: str, line: int, column: int) -> bool:
+    """An omitted ?: has no table row. Use the measured byte position in the original source."""
+    return rtl.blank(dut_text).startswith("?", rtl.offset(dut_text, line, column))
 
 
 def branch_problem(target: Target, dut_text: str) -> str | None:
@@ -907,6 +912,10 @@ def regenerate(table: Table, kind: str, source: bytes, work: Path) -> dict[str, 
     work.mkdir()
     (work / "dut.sv").write_bytes(source)
     args = ["--" + kind, table.top, table.clock, "dut.sv"]
+    # The producer records its opt-in property mode alongside its version.
+    # Only this fixed option can be selected. Never forward arbitrary text.
+    if table.generator["name"] == "unr-targets" and table.generator["version"].startswith("0.4/with-properties/"):
+        args.insert(0, "--with-properties")
     output = work / "table.json"
     record: dict[str, Any] = {"status": "FAILED", "sha256": sha256_hex(tool.read_bytes())}
     run = procs.run([str(tool), *args], work, MONITOR_TIMEOUT_S, output, work / "stderr.txt", ["unr-targets", *args])

@@ -309,7 +309,13 @@ analyze を終えました（終了値 0）
 
 シミュレーションも、足した後の DUT で流し直します。必須の cover が仮定の下で到達しなければ、仮定が強すぎるとして `OVERCONSTRAINED` になります。
 
-**2. 対応表は、足す前の DUT から作ります。** いまの `unr-targets` は、`assume`、`assert`、`cover property` を含む DUT を断ります（`unsupported module member`）。次の手順なら使えます。
+**2. 対応表を作り直します。** [生成器の開発版 0.4](../tools/targets/README.md#本体の開発版-04) では、仮定と cover を足した後の DUT に対して次のように実行できます。作業用の写しを置いたディレクトリで実行し、計画の `code_targets` を `targets-reset.json` に合わせます。
+
+```bash
+"$UNR_TARGETS" --with-properties counter clk counter.sv > targets-reset.json
+```
+
+この例では、両検証器がサンプル10で折り返しの分岐と代入に到達し、残る2点がリセットの仮定の下でレビュー候補になりました。手元の版に `--with-properties` がなく、プロパティを含む DUT を断る場合には、次の手順が使えます。
 
 1. 仮定と cover を足す前の DUT で対応表を作る。
 2. 仮定と cover を `endmodule` の直前に足す。前の行の位置は変わりません。

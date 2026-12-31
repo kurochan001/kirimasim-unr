@@ -39,6 +39,35 @@ python3 -m kirimasim_unr scan docs/example-u3/plan.json --out runs/example-u3/sc
 
 2026年12月14日に、kirimasim main（b88a32a6 の作業用ビルド）で実行し、対応表の13点の回数がすべてモデルと一致しました。`scan` は `idle` で4点とも `MISS`、`drive` で `seen10` の2点が `HIT`、`seen11` の2点が `MISS` です。出力は `timing` を0にして [tests/fixtures/u3a](../../tests/fixtures/u3a) に置きました。kirimasim は `if` に else がなくても偽側（暗黙の else、番号1）を数えます。
 
+## プロパティと子モジュールがある例
+
+[別の DUT](fsm_hierarchy.sv) では、既定値のパラメーターで有効にした回路が `wire` の宣言時に `advance` を駆動し、子の `decode` が状態 `10` を判定します。入力が有効なときの状態遷移は元の例と同じです。アサーション、環境の仮定 `am`、必須の cover `cp` も含みます。
+
+[本体の生成器の開発版 0.4](../../tools/targets/README.md#本体の開発版-04) を `UNR_TARGETS` に指定します。`KIRIMASIM`、`FORK`、`NATIVE`、`PROOF_TOOLS` を設定し、UNR のルートで実行します。[計画](plan-extended.json) の出力先は元の例と分けています。
+
+```bash
+d=docs/example-u3
+out=runs/example-u3/extended
+mkdir -p "$out"
+"$UNR_TARGETS" --with-properties --skip-conditional --top-only \
+  fsm_seen clk "$d/fsm_hierarchy.sv" > "$out/targets.json"
+for mode in idle drive; do
+  "$KIRIMASIM" --state=4 --top=tb --code-coverage=line,branch \
+    --coverage="$out/$mode.json" --result="$out/$mode-result.json" \
+    "$d/fsm_hierarchy.sv" "$d/tb.sv" "+$mode"
+done
+python3 -m kirimasim_unr analyze "$d/plan-extended.json" --rerun-baseline --out "$out/analysis"
+```
+
+7点のうち次の3点を判定対象外として残すため、最後のコマンドの終了値は **4** です。仮定の下でも `cp` に到達することを確認します。
+
+| 対象 | 結果 |
+|---|---|
+| `seen10_branch`、`seen10_line` | 両検証器のサンプル2の到達例を元の回路で再生 |
+| `seen11_branch`、`seen11_line` | 証明書を独立に検査し、レビュー候補に記録 |
+| `mux_true`、`mux_false` | `CONDITIONAL_NOT_SUPPORTED`。12行16列の `?` は X・Z のときに両側を数えうるため |
+| `child_branch` | `NO_FORMAL_TARGET`。子の分岐は測定しますが、この表には子の目標がないため |
+
 ## 対応表
 
 対応表は、測定の点ごとに、その点を実行する条件を、クロックの立ち上がりでサンプルした値の式で書きます。点は DUT の中の位置（`instance` は DUT 直下なら空、`line`、`column`）、`ordinal`、`arm` で表し、表は `top`、`clock`、DUT のソースの SHA-256（`source_sha256`）で DUT に結び付けます。生成器の名前と版も持ちます。分岐文には、各向き（暗黙の else を含む）の目標と、文そのものの `line` の目標（文を実行する条件）を置きます。分岐の向きの中にある文は、その向きの目標を `parent` に書きます（U3c で、文から `always_ff` の直下の文までをたどるため）。

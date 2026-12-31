@@ -938,6 +938,13 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
         goal = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal)) \
             if relative is not None else None
         if goal is None:
+            if (relative == "" and measured.kind == "branch" and measured.arm in ("true", "false")
+                    and tables.conditional_at(dut_text, *measured.source[1:])):
+                outcomes[point.target.id] = _outcome(
+                    "UNSUPPORTED", "CONDITIONAL_NOT_SUPPORTED", EXIT_UNDECIDED,
+                    f"DUT の {measured.source[1]} 行 {measured.source[2]} 列の ?: は条件が X・Z のとき"
+                    "両方の向きを数えうるので、分岐先の網羅と排他の検査から外します")
+                continue
             outcomes[point.target.id] = _outcome(
                 "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
                 f"対応表 {plan.code_targets.text} にこの点の目標がありません。未達のまま残します")

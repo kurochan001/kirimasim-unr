@@ -42,12 +42,14 @@ endmodule
 class MultiFile(ScanCase):
     fixtures = False
 
-    def measure(self, *, single=False, reverse=False, child=CHILD, parent=PARENT):
+    def measure(self, *, single=False, reverse=False, child=CHILD, parent=PARENT,
+                child_path="qualify.sv", top_path="request_log.sv"):
         self.extra_env = {"FORK": "", "NATIVE": NATIVE}
-        self.tree.path("qualify.sv").write_text(child)
-        self.tree.path("request_log.sv").write_text(parent)
+        for name, source in ((child_path, child), (top_path, parent)):
+            self.tree.path(name).parent.mkdir(parents=True, exist_ok=True)
+            self.tree.path(name).write_text(source)
         self.tree.path("tb.sv").write_text(TB)
-        files = ["qualify.sv", "request_log.sv"]
+        files = [child_path, top_path]
         if reverse:
             files.reverse()
         unit = ["--single-unit"] if single else []
@@ -67,7 +69,7 @@ class MultiFile(ScanCase):
         self.plan = dict(schema="kirimasim-unr.plan/1", code_targets="table.json",
                          simulation=dict(top="tb", instance="tb.dut", sources=[*files, "tb.sv"],
                                          result="low-result.json", coverage="low.json"),
-                         formal=dict(top="request_log", source="request_log.sv", sources=files,
+                         formal=dict(top="request_log", source=top_path, sources=files,
                                      compilation="single-unit" if single else "file-units",
                                      clock="clk", edge="posedge", depth=2, initial="declared_or_free",
                                      inputs=[dict(name=name, width=1) for name in ("req", "data")],
@@ -124,6 +126,40 @@ class MultiFile(ScanCase):
         self.assertEqual(docs["review"]["candidates"], [])
         for row in docs["report"]["results"]:
             self.assertEqual((row["verdict"], row["reason"]), ("UNSUPPORTED", "MULTIPLE_SOURCES_UNSUPPORTED"))
+
+    @unittest.skipUnless(os.access(NATIVE, os.X_OK), "複数ファイルの NATIVE_MULTIFILE が必要です")
+    def test_second_edge_depends_on_state_in_a_different_file_with_the_same_basename(self):
+        child = CHILD.replace("logic a, b", "logic clk, a, b").replace(
+            "assign y = a && b;", "logic prev = 0; always_ff @(posedge clk) prev <= a; assign y = prev && b;")
+        self.measure(child=child, parent=PARENT.replace("gate(req,", "gate(clk, req,"),
+                     child_path="gate/block.sv", top_path="log/block.sv")
+        run = self.analyze()
+        self.assertEqual(run.code, 0, run.stdout + run.stderr)
+        docs = self.documents()
+        self.assertEqual(docs["review"]["candidates"], [])
+        for result in docs["report"]["results"]:
+            engine = result["backends"]["native"]
+            self.assertEqual((result["verdict"], engine["sample"]), ("REACHABLE", 1))
+            info = json.loads((self.out() / engine["search"] / "invocation.json").read_text())
+            self.assertEqual([s["path"] for s in info["sources"]], ["gate/block.sv", "log/block.sv"])
+            self.assertEqual(info["sources"][0]["sha256"], sha256_file(self.tree.path("gate/block.sv")))
+            evidence = json.loads((self.out() / engine["check"] / "check.json").read_text())
+            self.assertEqual(evidence["reach_time"]["code_counts"],
+                             [{"edges": 1, "count": 0}, {"edges": 2, "count": 1}])
+            first, second = evidence["witness"]["samples"]
+            self.assertEqual((first["req"], second["data"]), ("1", "1"))
+
+    @unittest.skipUnless(os.access(NATIVE, os.X_OK), "複数ファイルの NATIVE_MULTIFILE が必要です")
+    def test_bounded_miss_has_no_exclusion(self):
+        self.measure(child=CHILD.replace("a && b", "a && !a && b"))
+        self.plan["formal"]["native_budget"] = {}
+        self.tree.write("plan.json", self.plan)
+        run = self.analyze()
+        self.assertEqual(run.code, 4, run.stdout + run.stderr)
+        docs = self.documents()
+        self.assertEqual(docs["review"]["candidates"], [])
+        for result in docs["report"]["results"]:
+            self.assertEqual((result["verdict"], result["reason"]), ("INCONCLUSIVE", "NOT_REACHED_WITHIN_DEPTH"))
 
     def test_incomplete_reordered_and_mixed_inputs(self):
         self.measure()

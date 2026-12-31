@@ -66,6 +66,8 @@ class Inspection:
     # None means that the elaboration cannot substantiate a generated table.
     defaults: dict[str, str] | None = None
     input_aliases: tuple[tuple[str, str], ...] = ()
+    # Relative paths in the standalone DUT. A testbench bind cannot add a target.
+    modules: dict[str, str] = field(default_factory=dict)
 
     @property
     def checked(self) -> bool:
@@ -177,6 +179,8 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
     aliases = _input_aliases(alone, inputs)
     return Inspection(record, files, unsupported, parameters_confirmed=not differences and not structure,
                       bound=tuple(bound), defaults=defaults if defaults == _defaults(alone) else None,
+                      modules={path: item["definition"] for path, item in alone_tree.items()
+                               if isinstance(item.get("definition"), str)},
                       input_aliases=aliases if aliases == _input_aliases(simulated, inputs) else ())
 
 

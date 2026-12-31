@@ -52,10 +52,9 @@ earlier (a shadow register) with the bit's actual change between the two
 edges: proven unreachable, the target holds exactly when the bit toggles
 that way.
 
-The monitors are written at the end of the top module, where names resolve
-in the module's scope. ``scope_problem`` therefore asks a line or branch
-target's statement to be in a procedural block of the top module itself
-that declares no names of its own (review of U4a).
+The monitors are written at the end of the top module. Child conditions
+qualify signal names with the instance path. Check their scope in the
+elaborated module and regenerate the table before using any such condition.
 """
 
 from __future__ import annotations
@@ -93,6 +92,7 @@ SIGNAL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # A condition goes into a cover property as it is. These would end or comment out the statement.
 FORBIDDEN = (";", "//", "/*", "*/", "`", "\n", "\r")
 MONITOR_TIMEOUT_S = 600
+CHILD_VERSION = "0.5/with-children/"
 
 # Reasons for a point whose target cannot be used (MAPPING_ERROR, spec section 7).
 TARGET_NOT_FOUND = "TARGET_NOT_FOUND"
@@ -172,6 +172,10 @@ class Table:
 
     def by_id(self) -> dict[str, Target]:
         return {t.id: t for t in self.targets}
+
+    @property
+    def with_children(self) -> bool:
+        return _with_children(self.generator)
 
     def arms(self, statement: Target) -> list[Target]:
         return [t for t in self.targets if t.kind == "branch" and t.position == statement.position]
@@ -297,6 +301,10 @@ def _condition(value: Any, src: str, where: str) -> str:
     return text
 
 
+def _with_children(generator: dict[str, str]) -> bool:
+    return generator["name"] == "unr-targets" and generator["version"].startswith(CHILD_VERSION)
+
+
 def load(path: Path, display: str) -> Table:
     """Read and check the form of a table (exit 2 when it is malformed)."""
     src = f"対応表 {display}"
@@ -324,6 +332,9 @@ def load(path: Path, display: str) -> Table:
     generator = {k: _text(generator[k], src, f"generator.{k}") for k in ("name", "version")}
     if doc["definitions"] not in DEFINITIONS:
         raise InputError(src, "definitions", "code-1、code-2、code-3、code-4 のどれかです")
+    children = _with_children(generator)
+    if children and doc["definitions"] != "code-1":
+        raise InputError(src, "definitions", "--with-children は code-1 の行・分岐専用です")
     source_sha256 = doc["source_sha256"]
     if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
         raise InputError(src, "source_sha256", "DUT のソースの SHA-256（16進の小文字64桁）が必要です")
@@ -372,9 +383,10 @@ def load(path: Path, display: str) -> Table:
             raise InputError(src, f"{where}.arm",
                              "branch の arm は if の true・false、case の項目の番号（0 から）、default のどれかです")
         instance = _text(row["instance"], src, f"{where}.instance", empty=True)
-        if instance:
-            # Lower instances need hierarchical names in the monitors: not yet (spec section 7, U3a).
-            raise InputError(src, f"{where}.instance", "いまは DUT 直下（空文字列）の点だけを扱います")
+        if instance and not children:
+            raise InputError(src, f"{where}.instance", "DUT 直下（空文字列）以外の点には --with-children が必要です")
+        if instance and not all(SIGNAL.fullmatch(part) for part in instance.split(".")):
+            raise InputError(src, f"{where}.instance", "DUT からの相対パスを単純な識別子の列で指定してください")
         parent = _text(row.get("parent", ""), src, f"{where}.parent", empty=True)
         if parent and kind != "line":
             raise InputError(src, f"{where}.parent", "parent は line の目標だけに書きます（分岐の向きは文の line の目標に従います）")
@@ -726,6 +738,10 @@ def scope_problem(target: Target, dut_text: str, top: str, clock: str = "") -> s
         module = rtl.Module(dut_text, top)
     except rtl.ReadError as error:
         return f"DUT の文字列を読めません（{error}）"
+    return _statement_scope(target, module, top, clock)
+
+
+def _statement_scope(target: Target, module: rtl.Module, top: str, clock: str) -> str | None:
     token = module.locate(target.line, target.column)
     item = module.item(token) if token is not None else None
     if item is None:
@@ -733,12 +749,33 @@ def scope_problem(target: Target, dut_text: str, top: str, clock: str = "") -> s
     if item.kind not in rtl.PROCEDURAL:
         return (f"{target.line} 行の文は module {top} の直下の always や initial の中にありません（{item.kind} の中）。"
                 "監視は module の直下の名前を読むので、文の名前と違いえます")
-    if target.expression and (item.kind != "always_ff" or item.header != f"@ ( posedge {clock} )"):
-        return f"{target.line} 行の論理式は always_ff @(posedge {clock}) の中にありません"
+    if (target.instance or target.expression) and (item.kind != "always_ff" or item.header != f"@ ( posedge {clock} )"):
+        what = "子の文" if target.instance else "論理式"
+        return f"{target.line} 行の{what}は always_ff @(posedge {clock}) の中にありません"
     if module.declares(item):
         return (f"{target.line} 行の文を囲む {item.kind} のブロックが名前を宣言しています。"
                 "監視の条件は module の直下の名前を読むので、文の名前と違いえます")
     return None
+
+
+def _child_scopes(table: Table, dut_text: str, modules: dict[str, str]) -> None:
+    """Resolve the path against inspect, then check the actual definition, including its event."""
+    parsed: dict[str, rtl.Module] = {}
+    for target in table.targets:
+        if not target.instance:
+            continue
+        name = modules.get(target.instance)
+        if not name:
+            raise InputError(table.display, target.id,
+                             f"kirimasim inspect で子インスタンス {target.instance} を確認できません")
+        if name not in parsed:
+            try:
+                parsed[name] = rtl.Module(dut_text, name)
+            except rtl.ReadError as error:
+                raise InputError(table.display, target.id, f"module {name} を読めません（{error}）") from None
+        problem = _statement_scope(target, parsed[name], name, table.clock)
+        if problem:
+            raise InputError(table.display, target.id, f"{target.instance} の {problem}")
 
 
 @dataclass
@@ -903,19 +940,28 @@ def regenerate(table: Table, kind: str, source: bytes, work: Path) -> dict[str, 
     """Bind the terms to the original AST even when a wrong table agrees on every test trace.
 
     Use only the user's executable, never a path or a command from the table.
-    Failure to reproduce the table withholds proofs, but replay still checks
-    a witness against the actual counter on the unmodified DUT.
+    Failure withholds expression and FSM proofs. For child tables it also
+    stops search before any hierarchical name is put in a monitor.
     """
     tool = Path(os.environ.get("UNR_TARGETS", "")).absolute()
     if not tool.is_file() or not os.access(tool, os.X_OK):
         return {"status": "NOT_RUN", "problem": "再生成用の UNR_TARGETS が未指定か実行できません"}
     work.mkdir()
     (work / "dut.sv").write_bytes(source)
-    args = ["--" + kind, table.top, table.clock, "dut.sv"]
-    # The producer records its opt-in property mode alongside its version.
-    # Only this fixed option can be selected. Never forward arbitrary text.
-    if table.generator["name"] == "unr-targets" and table.generator["version"].startswith("0.4/with-properties/"):
-        args.insert(0, "--with-properties")
+    # Only fixed options can be selected. Never forward text from the version.
+    version = table.generator["version"]
+    if table.with_children:
+        args = ["--with-children"]
+        modes = version.removeprefix(CHILD_VERSION)
+        for option in ("with-properties", "skip-conditional"):
+            if modes.startswith(option + "/"):
+                args.append("--" + option)
+                modes = modes.removeprefix(option + "/")
+    else:
+        args = ["--" + kind]
+        if table.generator["name"] == "unr-targets" and version.startswith("0.4/with-properties/"):
+            args.insert(0, "--with-properties")
+    args.extend((table.top, table.clock, "dut.sv"))
     output = work / "table.json"
     record: dict[str, Any] = {"status": "FAILED", "sha256": sha256_hex(tool.read_bytes())}
     run = procs.run([str(tool), *args], work, MONITOR_TIMEOUT_S, output, work / "stderr.txt", ["unr-targets", *args])
@@ -954,7 +1000,8 @@ def _distinct_counts(table: Table, dut: str, runs: list[tuple[Any, ...]], failed
 
 
 def check(table: Table, prep: Any, simulator: Path, work: Path,
-          more: tuple[tuple[str, Any, tuple[Any, ...]], ...] = ()) -> Check:
+          more: tuple[tuple[str, Any, tuple[Any, ...]], ...] = (), *,
+          modules: dict[str, str] | None = None) -> Check:
     """All checks of the module docstring for the plan's run; the monitor run is left in ``work``.
 
     ``more`` are other runs of the same design (name, run, measured code
@@ -967,6 +1014,14 @@ def check(table: Table, prep: Any, simulator: Path, work: Path,
     check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
     code = prep.coverage.code or ()
     result = check_mapping(table, code, plan.instance, prep.run.dut_name)
+    if table.with_children:
+        # Two siblings can have identical coordinates and counts. Bind every
+        # path and condition to the elaboration before inserting monitors.
+        _child_scopes(table, dut_text, modules or {})
+        reproduced = regenerate(table, "", prep.dut.data, work.parent / "regenerated")
+        if reproduced["status"] != "CHECKED":
+            raise InputError(table.display, "targets", reproduced["problem"])
+        result.record["regeneration"] = reproduced
     monitored, line = monitor_source(dut_text, table, plan.clock)
     run = run_monitors(simulator, prep.run.args, prep.run.directory, dut_argument(plan, prep.run), monitored, work)
     result.record["monitor"] = dict(run.record, line=line)

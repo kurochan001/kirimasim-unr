@@ -658,6 +658,9 @@ def _code_count(run: ReplayRun, tb: str, goal: CodeGoal) -> int:
 
 def check_code_reach_time(runs: list[ReplayRun], tb: str, goal: CodeGoal, sample: int) -> dict[str, Any]:
     """The code point counts 0 up to edge ``sample`` and 1 at edge ``sample + 1`` (spec section 7, U3b)."""
+    expected = [1] if sample == 0 else [sample, sample + 1]
+    if [run.edges for run in runs] != expected:
+        raise _error("REPLAY_FAILED", f"到達時点の確認に必要な再生（立ち上がり回数 {expected}）がそろっていません")
     counts = [{"edges": run.edges, "count": _code_count(run, tb, goal)} for run in runs]
     if sample == 0:
         ok = counts[0]["count"] == 1
@@ -709,6 +712,8 @@ def replay_witness(ctx: ReplayContext, witness: Witness, label: str, line: int, 
             raise states.problem
         if code is not None:
             record["reach_time"] = check_code_reach_time(runs, tb, code, witness.sample)
+            if code.instance:
+                record["reach_time"]["instance"] = f"{tb}.{INSTANCE}.{code.instance}"
         else:
             record["reach_time"] = check_reach_time(runs, tb, label, line, column, witness.sample)
     except Finding as finding:

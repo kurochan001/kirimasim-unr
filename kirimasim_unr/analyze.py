@@ -360,16 +360,18 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
 
     if generated is not None and any(p.target.id in generated.goals for p in targets):
         # The table against the measurement and a re-run with the monitors (U3a), before any search.
-        assert simulator is not None
+        assert simulator is not None and inspection is not None
         generated.work = tables.temporary_directory()
         try:
             generated.check = tables.check(generated.table, prep, simulator, generated.work / "monitors",
-                                           tuple((name, run, cov.code) for name, run, cov, _, _ in generated.more))
+                                           tuple((name, run, cov.code) for name, run, cov, _, _ in generated.more),
+                                           modules=inspection.modules)
             if plan.code_target_kind and plan.proof:
                 reproduced = tables.regenerate(generated.table, plan.code_target_kind, prep.dut.data,
                                                generated.work / "regenerated")
                 generated.check.record["regeneration"] = reproduced
-                tools["code_targets"]["producer"] = reproduced.get("sha256")
+            if "regeneration" in generated.check.record:
+                tools["code_targets"]["producer"] = generated.check.record["regeneration"].get("sha256")
         except BaseException:
             tables.remove(generated.work)
             raise
@@ -446,6 +448,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         for point_id, goal in generated.goals.items():
             outcomes[point_id]["generated_target"] = {"id": goal.id, "label": goal.label,
                                                       "condition": goal.condition}
+            if goal.instance:
+                outcomes[point_id]["generated_target"]["instance"] = goal.instance
     review: list[dict[str, Any]] = []
     if targets and plan.proof is not None:
         assert shell is not None and check_tools is not None
@@ -938,7 +942,8 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
         goal = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal)) \
             if relative is not None else None
         if goal is None:
-            if (relative == "" and measured.kind == "branch" and measured.arm in ("true", "false")
+            if ((relative == "" or (relative is not None and table.with_children))
+                    and measured.kind == "branch" and measured.arm in ("true", "false")
                     and tables.conditional_at(dut_text, *measured.source[1:])):
                 outcomes[point.target.id] = _outcome(
                     "UNSUPPORTED", "CONDITIONAL_NOT_SUPPORTED", EXIT_UNDECIDED,
@@ -979,7 +984,8 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                 "UNSUPPORTED", "CONDITIONAL_NOT_SUPPORTED", EXIT_UNDECIDED,
                 f"目標 {goal.id}: {problem}。未達のまま残します")
             continue
-        if not goal.shadowed:
+        if not goal.shadowed and not goal.instance:
+            # Child scopes are checked against the inspected module definitions in tables.check.
             # The monitors read the module's names: every statement of the chain must see the same ones.
             statements = [goal, *table.chain(goal)]
             problem = next((f"目標 {s.id}: {found}" for s in statements
@@ -1179,6 +1185,8 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
         regeneration = generated.check.record.get("regeneration", {})
         if "problem" in regeneration:
             problem = regeneration["problem"]
+        elif goal.instance:
+            problem = "子インスタンスの行・分岐は到達例の再生までが対象です。除外候補には使いません"
         elif runs < 2:
             problem = ("対応表の回数を1つの実行でしか確かめていません。仕様 7 節の U3a は、向きごとの実行回数が"
                        "異なる複数の実行で比べます（計画の code_target_runs）")
@@ -1262,7 +1270,7 @@ def _code_candidates(generated: Generated, run: proof.ProofRun, outcomes: dict[s
         paths = [f"{TARGETS_EVIDENCE}table.json", f"{TARGETS_EVIDENCE}dut.sv"]
         if goal.kind in ("toggle", "expression", "fsm"):
             paths.append(f"{TARGETS_EVIDENCE}monitors/dut.sv")
-        if goal.expression or goal.event:
+        if goal.expression or goal.event or generated.table.with_children:
             paths.append(f"{TARGETS_EVIDENCE}regenerated/table.json")
         for label in structure.get("monitors", {}):
             source = generated.toggle_run if goal.shadowed else run

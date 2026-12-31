@@ -1,9 +1,10 @@
 """Match a simple explicit sample in an elaborated testbench (SIR format 1).
 
-The check covers a static constructor, a single call site in its initial
-process and direct port connections. It compares predicates and
-the order of the sample and the clock write. Separately recognize a
-low-initialized clock with one high/low pulse around the active site.
+The check covers a static constructor and direct port connections in its
+initial process. Recognize one direct call, or inspect the two paths of
+an if before the clock write. Only compare a predicate across alternatives
+when both paths call sample with the same predicate. Separately recognize
+a low-initialized clock with one high/low pulse around the active site.
 Keep the waveform and real counter checks even for a successful match.
 """
 
@@ -68,7 +69,7 @@ def _ports(design: dict, instance: str, widths: dict[str, int]) -> dict[int, str
     return ports
 
 
-def _site(design: dict, instance: tuple[int, ...]) -> tuple[list, dict, dict]:
+def _sites(design: dict, instance: tuple[int, ...]) -> tuple[list, dict[int, dict]]:
     kind, body, block, index, serial = instance
     _require(kind == serial == 0 and block == 0)
     proc = design["processes"][body]
@@ -80,14 +81,19 @@ def _site(design: dict, instance: tuple[int, ...]) -> tuple[list, dict, dict]:
              and x["operands"][1] == {"": "temp", "id": new["result"]}]
     slot = _slot(save["operands"][0])
     # No other association, including another write or a handle copy.
-    uses = [x for x in instructions if any(a[""] == "slot" and a["id"] == slot for a in x["operands"])]
-    load, = [x for x in uses if x["op"] == "load"]
-    _require(len(uses) == 2)
-    handle = {"": "temp", "id": load["result"]}
-    active, = [b for b in blocks if b["instrs"] and b["instrs"][0] is load]
-    sample, = [x for x in instructions if x["op"] == "syscall"
-               and x["operands"][:2] == [{"": "text", "text": "$coverage.sample"}, handle]]
-    return blocks, active, sample
+    uses = [x for p in design["processes"] for b in p["blocks"] for x in b["instrs"]
+            if any(a[""] == "slot" and a["id"] == slot for a in x["operands"])]
+    loads = [x for x in uses if x["op"] == "load"]
+    _require(1 <= len(loads) <= 2 and len(uses) == len(loads) + 1)
+    sites = {}
+    for load in loads:
+        handle = {"": "temp", "id": load["result"]}
+        entry, = [i for i, b in enumerate(blocks) if b["instrs"] and b["instrs"][0] is load]
+        sample, = [x for x in instructions if x["op"] == "syscall"
+                   and x["operands"][:2] == [{"": "text", "text": "$coverage.sample"}, handle]]
+        _require(sum(handle in x["operands"] for x in instructions) == 2)  # active and sample only
+        sites[entry] = sample
+    return blocks, sites
 
 
 def _inputs(design: dict, ports: dict[int, str], inputs: list) -> tuple[dict[int, Term], dict[int, Term]]:
@@ -171,18 +177,14 @@ def _pulse(design: dict, blocks: list, entry: dict, path: set[int], high: int) -
         return {"status": "UNAVAILABLE", "message": "初期値0と前後の待ち時間を持つ単一のクロック駆動を確認できません"}
 
 
-def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list) -> tuple:
-    blocks, entry, sample = _site(design, instance)
-    load, *inputs, active, branch = entry["instrs"]
+def _call(design: dict, ports: dict[int, str], blocks: list, entry: int, sample: dict, items: list) -> tuple:
+    """Read one call's guarded matches and the join of its active and inactive paths."""
+    load, *inputs, active, branch = blocks[entry]["instrs"]
     _require(active["op"] == "syscall" and active["operands"] == [
         {"": "text", "text": "$coverage.active"}, {"": "temp", "id": load["result"]}])
     test, yes, no = branch["operands"]
     _require(branch["op"] == "br.if" and _temp(test) == active["result"])
-    # Both the inactive and the sampled path must continue immediately
-    # at the blocking assignment of a known 1 to the DUT clock's driver.
-    write = blocks[no["id"]]["instrs"][0]
-    _require(write["op"] == "store" and ports[_slot(write["operands"][0])] == clock
-             and _number(design, write["operands"][1]) == 1)
+    _require(yes[""] == no[""] == "block")
     signals, tests = _inputs(design, ports, inputs)
 
     guards: dict[int, Term] = {}
@@ -204,7 +206,7 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     # A guarded point is a diamond. Its false edge passes zeroes and
     # its true edge passes the matches to the same block parameters.
     current = yes["id"]
-    visited = set()
+    visited = {entry}
     while True:
         _require(current not in visited)
         visited.add(current)
@@ -252,8 +254,68 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
             _require(all(condition[k] == v for k, v in terms))
             conditions[i, j] = condition
     _require(next(args, None) is None)
-    pulse = _pulse(design, blocks, entry, visited, no["id"])
-    return conditions, _position(sample), _position(write), pulse
+    return conditions, visited, no["id"]
+
+
+def _jump(blocks: list, index: int) -> int:
+    """A branch with no intervening signal change, wait or second sample."""
+    branch, = blocks[index]["instrs"]
+    target, = branch["operands"]
+    _require(branch["op"] == "br" and target[""] == "block" and not target["count"])
+    return target["id"]
+
+
+def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list,
+          selected: dict[str, tuple[int, int]]) -> dict:
+    blocks, sites = _sites(design, instance)
+    paths, visited = {}, set()
+    for entry, sample in sites.items():
+        predicates, region, end = _call(design, ports, blocks, entry, sample, items)
+        _require(not visited.intersection(region) and end not in region)
+        visited.update(region)
+        paths[entry] = (end, {"sample": _position(sample),
+                              "conditions": {key: predicates[pair] for key, pair in selected.items()}})
+
+    first = next(iter(paths))
+    high, direct = paths[first]
+    split = None
+    if len(paths) == 1 and blocks[high]["instrs"][0]["op"] == "store":
+        begin = first
+    else:
+        # A single if with two arms. Never infer the else guard by inverting
+        # the condition: the else arm also takes X and Z.
+        begin, = [i for i, b in enumerate(blocks) if b["instrs"] and b["instrs"][-1]["op"] == "br.if"
+                  and any(a[""] == "block" and a["id"] == first for a in b["instrs"][-1]["operands"])]
+        *inputs, branch = blocks[begin]["instrs"]
+        test, yes, no = branch["operands"]
+        _require(yes[""] == no[""] == "block" and yes["id"] != no["id"])
+        _, tests = _inputs(design, ports, inputs)
+        signal, value = tests[_temp(test)]
+        _require(paths.keys() <= {yes["id"], no["id"]} and begin not in visited)
+        high = _jump(blocks, high)
+        split = {"branch": _position(branch), "if_true": {signal: value}}
+        for arm, index in (("then", yes["id"]), ("else", no["id"])):
+            end, call = paths.get(index, (index, None))
+            _require(end not in visited and _jump(blocks, end) == high)
+            visited.add(end)
+            split[arm] = call
+
+    write = blocks[high]["instrs"][0]
+    _require(write["op"] == "store" and ports[_slot(write["operands"][0])] == clock
+             and _number(design, write["operands"][1]) == 1)
+    pulse = _pulse(design, blocks, blocks[begin], visited, high)
+    if split is None:
+        return {"status": "CHECKED", **direct, "clock_write": _position(write), "pulse": pulse}
+
+    # Preserve the single-site result. A path comparison is separate evidence
+    # and cannot substitute for a pulse check or a replay on the actual bench.
+    _require(pulse["status"] == "CHECKED")
+    common = []
+    if len(paths) == 2:
+        left, right = split["then"]["conditions"], split["else"]["conditions"]
+        common = [key for key in selected if left[key] == right[key]]
+    return {"status": "UNAVAILABLE", "message": "単一の採取箇所ではないため分岐ごとの採取を別に記録しました",
+            "paths": {**split, "clock_write": _position(write), "pulse": pulse, "common": common}}
 
 
 def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
@@ -261,17 +323,21 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
         instance, = groups
         widths = {i.name: i.width for i in prep.plan.inputs}
         ports = _ports(design, prep.plan.instance, widths)
-        predicates, sample, write, pulse = _read(design, ports, prep.plan.clock, instance, groups[instance])
         rows = {p.target.id: p.bin_row for p in prep.points if p.bin_row}
-        conditions = {}
+        selected = {}
         for key, terms in spec.conditions.items():
             ref = rows[key].ref
             _require(ref.instance == instance and all(name in ports.values() for name, _ in terms))
-            conditions[key] = predicates[ref.point, ref.index]
+            selected[key] = ref.point, ref.index
+        result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected)
     except UNSUPPORTED:
         return {"status": "UNAVAILABLE", "message": "直結ポートの採取条件と、単一の採取箇所の直後のクロック代入を確認できません"}
+    paths = result.get("paths")
+    conditions = result["conditions"] if not paths else {
+        key: paths["then"]["conditions"][key] for key in paths["common"]
+    }
     for key, condition in conditions.items():
         if condition != dict(spec.conditions[key]):
             raise InputError(prep.plan.display, f"bin_search.conditions.{key}",
                              f"展開した採取条件 {condition} と一致しません")
-    return {"status": "CHECKED", "conditions": conditions, "sample": sample, "clock_write": write, "pulse": pulse}
+    return result

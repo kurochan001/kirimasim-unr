@@ -108,11 +108,11 @@ class Generated:
 
     def labels(self) -> set[str]:
         """Every cover the monitors add to the searched copy (no toggle monitors: U4a)."""
-        return {t.label for t in self.table.targets} | set(self.table.monitor_labels(toggles=False))
+        return {t.label for t in self.table.targets if t.searchable} | set(self.table.monitor_labels(toggles=False))
 
     def toggle_labels(self) -> list[str]:
         """The toggle monitors, proven on their own copy with the shadow registers (U4a)."""
-        return [tables.DECISION_PREFIX + t.id for t in self.table.toggles()]
+        return [tables.DECISION_PREFIX + t.id for t in self.table.shadowed()]
 
     def code_goal(self, point_id: str) -> CodeGoal | None:
         goal = self.goals.get(point_id)
@@ -241,7 +241,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         if point.code is not None:
             # A line, branch or toggle is searched through a generated target (U3b, U4a). Without a table
             # there is none: the generator belongs beside the simulator's slang (spec section 7, decision D6).
-            if plan.code_targets is None or target.kind not in tables.KINDS:
+            kinds = (plan.code_target_kind,) if plan.code_target_kind else tables.KINDS
+            if plan.code_targets is None or target.kind not in kinds:
                 outcomes[target.id] = _outcome(
                     "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
                     f"{target.kind} の点に対応するフォーマルの目標がありません（仕様 7 節、D6）。"
@@ -322,6 +323,11 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         try:
             generated.check = tables.check(generated.table, prep, simulator, generated.work / "monitors",
                                            tuple((name, run, cov.code) for name, run, cov, _, _ in generated.more))
+            if plan.code_target_kind and plan.proof:
+                reproduced = tables.regenerate(generated.table, plan.code_target_kind, prep.dut.data,
+                                               generated.work / "regenerated")
+                generated.check.record["regeneration"] = reproduced
+                tools["code_targets"]["producer"] = reproduced.get("sha256")
         except BaseException:
             tables.remove(generated.work)
             raise
@@ -401,6 +407,11 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         # A generated condition may hide an X item of the DUT: no model input shows it (spec PR-02).
         code_gaps = {i: f"DUT に4値の書き方（{', '.join(constructs)}）があり、生成した目標の2値の条件が"
                         "X・Z の場合を取りこぼしていないことを確かめられません" for i in (generated.goals if constructs else {})}
+        if generated is not None:
+            for point_id, goal in generated.goals.items():
+                if goal.expression and goal.expression.needs_four_state_proof(goal.ordinal):
+                    code_gaps.setdefault(point_id, f"{goal.arm} は他方の項が X・Z でも生じるため、"
+                                                   "2値での到達不能だけでは判定できません")
         model_gaps: tuple[modelgap.Gap, ...] = ()
         if any(outcome["verdict"] == "UNREACHABLE" for outcome in outcomes.values()):
             # The elaborated DUT, for what the equations of the proof do not show (spec PR-02).
@@ -503,7 +514,7 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
                                                         _label(point, generated), each)
     toggles = None
     if generated is not None and generated.path is not None and any(
-            p.target.kind == "toggle" and p.target.id in generated.goals for p in targets):
+            p.target.kind in ("toggle", "fsm") and p.target.id in generated.goals for p in targets):
         # The toggle monitors need shadow registers, so the shell proves them on the copy the test ran (U4a).
         whole = generated.structure_source
         key = proof_key(plan, [sha256_hex(whole)], tool_hashes, ())
@@ -556,7 +567,7 @@ def _prove(prep: Prepared, out: OutputDirectory, shell: Path, check_tools: certi
     if structure is not None:
         record["structure"] = structure
     if toggles is not None:
-        record["toggles"] = toggles.summary()
+        record["fsm" if plan.code_target_kind == "fsm" else "toggles"] = toggles.summary()
     if relaxed is not None:
         record["without_environment"] = relaxed.summary()
         record["without_each"] = {label: item.summary() for label, item in each.items()}
@@ -599,7 +610,7 @@ def _retry_toggles(prep: Prepared, out: OutputDirectory, search: Search, targets
     if not retry:
         return
     labels = frozenset(generated.goals[p.target.id].label for p in retry)
-    source = tables.monitor_source(dut_text, generated.table, prep.plan.clock, toggles=False,
+    source = tables.monitor_source(dut_text, generated.table, prep.plan.clock, simulation=False,
                                    after_first=labels)[0].encode("utf-8")
     name = search.backend.name
     path = f"{TARGETS_EVIDENCE}after-first-{name}.sv"
@@ -809,7 +820,17 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
     assert plan.code_targets is not None
     table = tables.load(plan.code_targets.path, plan.code_targets.text)
     tables.check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
-    tables.check_definitions(table, "code-2" if "toggle" in prep.coverage.code_kinds else "code-1")
+
+    def check_kinds(kinds: tuple[str, ...]) -> None:
+        if plan.code_target_kind:
+            selected = plan.code_target_kind
+            if selected not in kinds:
+                raise InputError(table.display, "definitions", f"{selected} の対応表には {selected} の測定が必要です")
+            tables.check_definitions(table, "code-3" if selected == "expression" else "code-4")
+        else:
+            tables.check_definitions(table, "code-2" if "toggle" in kinds else "code-1")
+
+    check_kinds(prep.coverage.code_kinds)
     more = []
     for result_file, coverage_file in plan.code_target_runs:
         # Another run of the same design for the table's counts (spec section 7, U3a: several runs).
@@ -824,7 +845,7 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                                                 "（code_target_runs には同じ設計の別の実行を書きます）")
         if measured.code is None:
             raise InputError(display, "code", "--code-coverage を付けていない実行です")
-        tables.check_definitions(table, "code-2" if "toggle" in measured.code_kinds else "code-1")
+        check_kinds(measured.code_kinds)
         more.append((result_file.text, run, measured, result_input, coverage_input))
     by_key = {t.key: t for t in table.targets}
     hit = set()
@@ -832,7 +853,7 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
     for measured in [*(prep.coverage.code or ()), *(m for _, _, c, _, _ in more for m in c.code or ())]:
         relative = tables.relative(measured.instance, plan.instance)
         target = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal))
-        if target is not None and measured.count:
+        if target is not None and target.searchable and not target.starts_here and measured.count:
             hit.add(target.id)
     goals: dict[str, tables.Target] = {}
     for point in points:
@@ -846,9 +867,24 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                 "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
                 f"対応表 {plan.code_targets.text} にこの点の目標がありません。未達のまま残します")
             continue
+        if goal.event and not goal.searchable:
+            outcomes[point.target.id] = _outcome(
+                "UNSUPPORTED", "FSM_UNCLASSIFIED", EXIT_UNDECIDED,
+                f"{goal.arm} は具体的な状態・遷移を特定できないため、2値の目標を作りません")
+            continue
+        if not goal.searchable:
+            outcomes[point.target.id] = _outcome(
+                "UNSUPPORTED", "FOUR_STATE_ONLY", EXIT_UNDECIDED,
+                f"{goal.arm} は X・Z があるときだけ生じるため、2値の検証器では判定できません")
+            continue
         problem = tables.register_problem(goal, dut_text, plan.formal_top, plan.clock) \
-            if goal.kind == "toggle" else None
+            if goal.shadowed else None
         if problem is not None:
+            if goal.event:
+                outcomes[point.target.id] = _outcome(
+                    "UNSUPPORTED", "FSM_NOT_EDGE_SAMPLED", EXIT_UNDECIDED,
+                    f"目標 {goal.id}: {problem}。立ち上がりの間の状態変化を再現できません")
+                continue
             # Only a register of the clock changes at the edges alone (spec section 7: toggles, U4a).
             outcomes[point.target.id] = _outcome(
                 "UNSUPPORTED", "TOGGLE_NOT_EDGE_SAMPLED", EXIT_UNDECIDED,
@@ -861,11 +897,11 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                 "UNSUPPORTED", "CONDITIONAL_NOT_SUPPORTED", EXIT_UNDECIDED,
                 f"目標 {goal.id}: {problem}。未達のまま残します")
             continue
-        if goal.kind != "toggle":
+        if not goal.shadowed:
             # The monitors read the module's names: every statement of the chain must see the same ones.
             statements = [goal, *table.chain(goal)]
             problem = next((f"目標 {s.id}: {found}" for s in statements
-                            if (found := tables.scope_problem(s, dut_text, plan.formal_top)) is not None), None)
+                            if (found := tables.scope_problem(s, dut_text, plan.formal_top, plan.clock)) is not None), None)
             if problem is not None:
                 outcomes[point.target.id] = _outcome("UNSUPPORTED", "SCOPE_NOT_SUPPORTED", EXIT_UNDECIDED,
                                                      f"{problem}。未達のまま残します")
@@ -878,7 +914,7 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
             continue
         relative = tables.relative(measured.instance, plan.instance)
         target = by_key.get((measured.kind, relative, measured.source[1], measured.source[2], measured.ordinal))
-        if target is not None:
+        if target is not None and target.searchable and not target.starts_here:
             plan_hits[target.label] = point
     return Generated(table, goals, hit=hit, plan_hits=plan_hits, more=more)
 
@@ -921,11 +957,11 @@ def _place_generated(generated: Generated, prep: Prepared, out: OutputDirectory,
         # The searched copy has the targets and the statement monitors; the test ran with every monitor.
         generated.structure_source = (directory / "monitors" / "dut.sv").read_bytes()
         generated.source = tables.monitor_source(prep.dut.data.decode("utf-8"), generated.table, plan.clock,
-                                                 toggles=False)[0].encode("utf-8")
+                                                 simulation=False)[0].encode("utf-8")
         generated.path = directory / "dut.sv"
         write_file(generated.path, generated.source)
         record["model"] = {"dut": f"{TARGETS_EVIDENCE}dut.sv", "sha256": sha256_hex(generated.source)}
-        if generated.table.toggles():
+        if generated.table.toggles() or plan.code_target_kind:
             record["model"]["structure"] = {"dut": f"{TARGETS_EVIDENCE}monitors/dut.sv",
                                             "sha256": sha256_hex(generated.structure_source)}
     analysis["targets"] = record
@@ -953,7 +989,10 @@ def _structure_violated(generated: Generated, label: str, points: list[PointResu
         outcomes[point.target.id] = _outcome(
             "MAPPING_ERROR", tables.DECISION_VIOLATED, EXIT_INPUT,
             f"{who}が目標 {target_id} の構造の監視 {label} に到達しました。"
-            + ("トグルの目標の条件が、そのビットの実際の変化と合いません。この目標を使いません（仕様 7 節）"
+            + ("状態への進入・遷移の目標が実際の状態変化と合いません（仕様 7 節）"
+               if generated.table.by_id()[target_id].event else
+               "式の目標が項の真理値表と合いません（仕様 7 節）" if generated.table.by_id()[target_id].expression else
+               "トグルの目標の条件が、そのビットの実際の変化と合いません。この目標を使いません（仕様 7 節）"
                if generated.table.by_id()[target_id].kind == "toggle" else
                "分岐文の向きの条件が文を実行する条件を網羅・排他していないか、文の条件が親の向きの条件と違います。"
                "その文（親の向きがあれば親の文）の下の目標をすべて使いません（仕様 7 節）"),
@@ -1026,16 +1065,16 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
         records = outcomes[point.target.id].get("backends") or {}
         for name, record in records.items():
             if goal is not None and isinstance(record, dict) and record.get("witness") in REPLAY_AGAINST_TARGET:
-                replays.setdefault(_family(goal.kind), []).append(f"{goal.id}（{name}、{record['witness']}）")
+                replays.setdefault(tables.family(goal.kind), []).append(f"{goal.id}（{name}、{record['witness']}）")
             if goal is not None and isinstance(record, dict) and record.get("witness") == "REPLAYED":
                 replayed.add(goal.id)
     # Every line and branch target: counted in a run, replayed, or proven unreachable with a checked
     # certificate. A toggle target needs none of that: its own monitor ties it to its bit (U4a).
     unconfirmed: dict[str, list[str]] = {}
     for target in table.targets:
-        if target.kind != "toggle" and target.id not in generated.hit and target.id not in replayed \
+        if target.kind in ("line", "branch") and target.id not in generated.hit and target.id not in replayed \
                 and _monitor_state(run, target.label) != "PROVEN":
-            unconfirmed.setdefault(_family(target.kind), []).append(
+            unconfirmed.setdefault(tables.family(target.kind), []).append(
                 f"{target.id}（{_monitor_state(run, target.label)}）")
     for point in points:
         goal = generated.goals.get(point.target.id)
@@ -1043,8 +1082,9 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
             continue
         outcome = outcomes[point.target.id]
         # A toggle has no statement: its own monitor ties the target to the bit's change (U4a).
-        chain = table.chain(goal) if goal.kind != "toggle" else []
-        watched = [s.id for s in chain] if goal.kind != "toggle" else [goal.id]
+        family = tables.family(goal.kind)
+        chain = table.chain(goal) if family == "statement" else []
+        watched = [s.id for s in chain] if family == "statement" else [goal.id]
         record: dict[str, Any] = {
             "chain": [s.id for s in chain],
             "monitors": {tables.DECISION_PREFIX + i: states[tables.DECISION_PREFIX + i]
@@ -1054,19 +1094,25 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
         }
         used = {t.id for s in chain for t in (s, *table.arms(s))} | {s.parent for s in chain if s.parent} | {goal.id}
         problem = None
-        if runs < 2:
+        regeneration = generated.check.record.get("regeneration", {})
+        if "problem" in regeneration:
+            problem = regeneration["problem"]
+        elif runs < 2:
             problem = ("対応表の回数を1つの実行でしか確かめていません。仕様 7 節の U3a は、向きごとの実行回数が"
                        "異なる複数の実行で比べます（計画の code_target_runs）")
-        elif _family(goal.kind) in replays:
-            problem = (f"目標 {', '.join(replays[_family(goal.kind)])} の到達例を元の DUT で再生すると、"
+        elif family in replays:
+            problem = (f"目標 {', '.join(replays[family])} の到達例を元の DUT で再生すると、"
                        "点の回数が目標と合いませんでした。この生成器は不合格です")
-        elif _family(goal.kind) in unconfirmed:
-            problem = (f"目標 {', '.join(unconfirmed[_family(goal.kind)][:LISTED_TARGETS])}"
-                       + (" ほか" if len(unconfirmed[_family(goal.kind)]) > LISTED_TARGETS else "")
+        elif family in unconfirmed:
+            problem = (f"目標 {', '.join(unconfirmed[family][:LISTED_TARGETS])}"
+                       + (" ほか" if len(unconfirmed[family]) > LISTED_TARGETS else "")
                        + " は、試験の実行でその点に到達せず、到達例の再生もなく、到達不能の証明書もありません。"
                        "別の点の条件を持っていないことを確かめられません（その点を計画に入れて到達例を再生させるか、"
                        "到達する試験を code_target_runs に加えてください）")
-        elif not chain and goal.kind != "toggle":
+        elif generated.check.record["distinct_counts"].get(family, 0) < 2:
+            problem = ("対応表のこの種類の目標が全実行で同じ回数です。刺激を変え、少なくとも1点の回数が"
+                       "異なる実行を code_target_runs に加えてください")
+        elif not chain and family == "statement":
             problem = f"目標 {goal.id} の文の line の目標がありません"
         elif sorted(used & set(failed)):
             problem = f"{', '.join(sorted(used & set(failed)))} が対応表の検査を通っていません"
@@ -1091,11 +1137,6 @@ def _anchor(generated: Generated, run: proof.ProofRun, points: list[PointResult]
 LISTED_TARGETS = 5
 
 
-def _family(kind: str) -> str:
-    """Targets that one rule checks together: line and branch are tied by the parent monitors."""
-    return "statement" if kind in ("line", "branch") else kind
-
-
 def _toggle_run_failed(generated: Generated, toggles: proof.ProofRun, points: list[PointResult],
                        outcomes: dict[str, dict[str, Any]]) -> None:
     """A failed proof of the toggle monitors: like a failed proof run, for the toggle points (U4a).
@@ -1107,18 +1148,18 @@ def _toggle_run_failed(generated: Generated, toggles: proof.ProofRun, points: li
     assert problem is not None
     for point in points:
         goal = generated.goals.get(point.target.id)
-        if goal is None or goal.kind != "toggle":
+        if goal is None or not goal.shadowed:
             continue
         old = outcomes[point.target.id]
         if old["verdict"] == "REACHABLE":
             if problem.exit_code in (EXIT_FAILURE, EXIT_INPUT):
                 old["notices"] = list(old.get("notices", [])) + [
-                    {"backend": "proof-toggles", "verdict": problem.verdict, "reason": problem.reason}]
+                    {"backend": "proof-fsm" if goal.event else "proof-toggles", "verdict": problem.verdict, "reason": problem.reason}]
                 old["exit_code"] = unreachable.worst_exit([old["exit_code"], problem.exit_code])
         elif unreachable.worse(problem.exit_code, old["exit_code"]):
             outcomes[point.target.id] = _outcome(
                 problem.verdict, problem.reason, problem.exit_code,
-                f"トグルの構造の監視の証明（{toggles.evidence}）で: {problem.message}",
+                f"{'状態遷移' if goal.event else 'トグル'}の構造の監視の証明（{toggles.evidence}）で: {problem.message}",
                 **{k: v for k, v in old.items() if k in ("backends", "evidence", "proof", "search")})
 
 
@@ -1137,10 +1178,12 @@ def _code_candidates(generated: Generated, run: proof.ProofRun, outcomes: dict[s
             continue
         structure = (outcome.get("proof") or {}).get("structure") or {}
         paths = [f"{TARGETS_EVIDENCE}table.json", f"{TARGETS_EVIDENCE}dut.sv"]
-        if goal.kind == "toggle":
+        if goal.kind in ("toggle", "expression", "fsm"):
             paths.append(f"{TARGETS_EVIDENCE}monitors/dut.sv")
+        if goal.expression or goal.event:
+            paths.append(f"{TARGETS_EVIDENCE}regenerated/table.json")
         for label in structure.get("monitors", {}):
-            source = generated.toggle_run if goal.kind == "toggle" else run
+            source = generated.toggle_run if goal.shadowed else run
             paths += unreachable.evidence_paths(unreachable.proof_record(source, label))
         found[point_id] = {
             "fields": {
@@ -1153,7 +1196,9 @@ def _code_candidates(generated: Generated, run: proof.ProofRun, outcomes: dict[s
                           # The runs whose counts the table matched (U3a), the plan's own first.
                           "count_runs": [result_text, *(name for name, _, _, _, _ in generated.more)]},
                 "structure": structure,
-                "checked_scope": unreachable.CHECKED_SCOPE + (unreachable.TOGGLE_SCOPE if goal.kind == "toggle"
+                "checked_scope": unreachable.CHECKED_SCOPE + (unreachable.EXPRESSION_SCOPE if goal.expression else
+                                                               unreachable.FSM_SCOPE if goal.event else
+                                                               unreachable.TOGGLE_SCOPE if goal.kind == "toggle"
                                                                else unreachable.CODE_SCOPE),
             },
             "paths": paths,

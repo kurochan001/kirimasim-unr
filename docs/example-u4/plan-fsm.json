@@ -1,0 +1,53 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-u4/idle-result.json",
+    "coverage": "../../runs/example-u4/idle.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": [
+      "ring.sv",
+      "tb.sv"
+    ]
+  },
+  "formal": {
+    "top": "ring",
+    "source": "ring.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {
+        "name": "en",
+        "width": 1
+      }
+    ],
+    "assumptions": [],
+    "depth": 4,
+    "backends": [
+      "informal",
+      "native"
+    ],
+    "timeout_s": 45,
+    "assumption_roles": {}
+  },
+  "targets": [
+    {"id": "state_0", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 0, "arm": "state@0"},
+    {"id": "state_1", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 1, "arm": "state@1"},
+    {"id": "state_2", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 2, "arm": "state@2"},
+    {"id": "state_3", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 3, "arm": "state@3"},
+    {"id": "state_unknown", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 4, "arm": "state@unknown"},
+    {"id": "arc_0_1", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 5, "arm": "arc@0-1"},
+    {"id": "arc_1_2", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 6, "arm": "arc@1-2"},
+    {"id": "arc_2_0", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 7, "arm": "arc@2-0"},
+    {"id": "arc_2_1", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 8, "arm": "arc@2-1"},
+    {"id": "arc_3_0", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 9, "arm": "arc@3-0"},
+    {"id": "arc_other", "kind": "fsm", "name": "tb.dut", "source": [0, 2, 15], "ordinal": 10, "arm": "arc@other"}
+  ],
+  "code_targets": {"kind": "fsm", "path": "../../runs/example-u4/targets-fsm.json"},
+  "code_target_runs": [
+    {"result": "../../runs/example-u4/drive-result.json", "coverage": "../../runs/example-u4/drive.json"},
+    {"result": "../../runs/example-u4/unknown-result.json", "coverage": "../../runs/example-u4/unknown.json"}
+  ],
+  "proof": {"routes": ["certificate"], "timeout_s": 60}
+}

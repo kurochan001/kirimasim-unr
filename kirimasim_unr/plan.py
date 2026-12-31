@@ -30,7 +30,7 @@ PLAN_SCHEMA = "kirimasim-unr.plan/1"
 # UNSUPPORTED instead of an unknown item (acceptance test S06).
 DIRECTIVE_KINDS = ("cover-property", "cover-sequence")
 BIN_KINDS = ("coverpoint-bin", "cross-bin", "coverpoint-default-bin")
-# The P12 measurement kinds. Only the first three have a targets/1 representation.
+# The original string form of code_targets selects a statement or toggle table.
 TABLE_KINDS = ("line", "branch", "toggle")
 CODE_KINDS = TABLE_KINDS + ("expression", "fsm")
 # A toggle point's direction and bit offset from the least significant bit (kirimasim P12 M3).
@@ -156,6 +156,7 @@ class Plan:
     # The order of simulation.sources (the command line) has no relation to this table.
     source_names: tuple[str, ...] | None = None
     native_budget: NativeBudget | None = None
+    code_target_kind: str | None = None
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -264,9 +265,18 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
             if target.source[0] >= len(names):
                 raise InputError(display, f"targets[{target.index}].source[0]", "simulation.source_names の範囲外です")
     code_targets = None
+    code_target_kind = None
     runs: list[tuple[PlanFile, PlanFile]] = []
     if "code_targets" in data:
-        code_targets = _plan_file(data["code_targets"], display, "code_targets", base)
+        spec = data["code_targets"]
+        if isinstance(spec, dict):
+            require_object(spec, display, "code_targets", ("kind", "path"))
+            if spec["kind"] not in ("expression", "fsm"):
+                raise InputError(display, "code_targets.kind", "expression か fsm です")
+            code_target_kind = spec["kind"]
+            code_targets = _plan_file(spec["path"], display, "code_targets.path", base)
+        else:
+            code_targets = _plan_file(spec, display, "code_targets", base)
     if "code_target_runs" in data:
         if code_targets is None:
             raise InputError(display, "code_target_runs", "code_targets がない計画には書けません")
@@ -309,6 +319,7 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         parameter_overrides=overrides,
         proof=proof,
         code_targets=code_targets,
+        code_target_kind=code_target_kind,
         code_target_runs=tuple(runs),
         source_names=names,
         native_budget=native_budget,

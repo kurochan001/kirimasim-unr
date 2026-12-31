@@ -60,6 +60,7 @@ that declares no names of its own (review of U4a).
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import tempfile
@@ -67,7 +68,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import procs, rtl
+from . import procs, rtl, states, terms
 from .coverage import read_measurement, successful_rerun
 from .errors import InputError
 from .jsonutil import U32, U64, JsonError, load_json_strict, sha256_hex
@@ -75,7 +76,7 @@ from .plan import TABLE_KINDS, TOGGLE_ARM
 
 SCHEMA = "kirimasim-unr.targets/1"
 KINDS = TABLE_KINDS
-DEFINITIONS = ("code-1", "code-2")
+DEFINITIONS = ("code-1", "code-2", "code-3", "code-4")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 LABEL_PREFIX = "unr_t_"
 DECISION_PREFIX = "unr_x_"
@@ -114,6 +115,20 @@ class Target:
     condition: str
     parent: str = ""  # Line targets: the branch arm whose block holds the statement; "" at the top.
     signal: str = ""  # Toggle targets: the declared name; the bit is the arm's offset.
+    expression: terms.Terms | None = None
+    event: states.Event | None = None
+
+    @property
+    def starts_here(self) -> bool:
+        return self.event is not None and self.event.starts_here
+
+    @property
+    def shadowed(self) -> bool:
+        return self.kind in ("toggle", "fsm") and self.searchable
+
+    @property
+    def searchable(self) -> bool:
+        return bool(self.condition)  # X-only rows have a counter but no binary goal.
 
     @property
     def name(self) -> str:
@@ -170,11 +185,20 @@ class Table:
     def toggles(self) -> list[Target]:
         return [t for t in self.targets if t.kind == "toggle"]
 
+    def shadowed(self) -> list[Target]:
+        return [t for t in self.targets if t.shadowed]
+
     def monitor_labels(self, toggles: bool = True) -> dict[str, set[str]]:
         """Each structure monitor's label and the targets it makes unusable when it holds."""
         found = {DECISION_PREFIX + s.id: self.affected(s) for s, _, _ in self.checks()}
+        groups: dict[tuple, set[str]] = {}
+        for t in self.targets:
+            if t.expression:
+                groups.setdefault(t.position, set()).add(t.id)
+        found.update({DECISION_PREFIX + t.id: groups[t.position] for t in self.targets
+                      if t.expression and t.searchable})
         if toggles:
-            found.update({DECISION_PREFIX + t.id: {t.id} for t in self.toggles()})
+            found.update({DECISION_PREFIX + t.id: {t.id} for t in self.shadowed()})
         return found
 
     def checks(self) -> list[tuple[Target, list[Target], Target | None]]:
@@ -242,6 +266,10 @@ class Check:
     def fail(self, target: Target, reason: str, message: str) -> None:
         self.problems.setdefault(target.id, (reason, message))
 
+    def summarize(self) -> None:
+        self.record["status"] = "FAILED" if self.problems else "CHECKED"
+        self.record["failed"] = sorted(self.problems)
+
 
 def _text(value: Any, src: str, where: str, empty: bool = False) -> str:
     if not isinstance(value, str) or not value.isprintable() or len(value) > 1000 or (not value and not empty):
@@ -295,7 +323,7 @@ def load(path: Path, display: str) -> Table:
         raise InputError(src, "generator", "name と version だけを持つオブジェクトが必要です")
     generator = {k: _text(generator[k], src, f"generator.{k}") for k in ("name", "version")}
     if doc["definitions"] not in DEFINITIONS:
-        raise InputError(src, "definitions", "code-1 か code-2 です")
+        raise InputError(src, "definitions", "code-1、code-2、code-3、code-4 のどれかです")
     source_sha256 = doc["source_sha256"]
     if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
         raise InputError(src, "source_sha256", "DUT のソースの SHA-256（16進の小文字64桁）が必要です")
@@ -305,12 +333,24 @@ def load(path: Path, display: str) -> Table:
     targets: list[Target] = []
     ids: set[str] = set()
     keys_seen: set[tuple[str, str, int, int, int]] = set()
-    row_keys = {"id", "kind", "instance", "line", "column", "ordinal", "arm", "condition"}
+    expression_table = doc["definitions"] == "code-3"
+    fsm_table = doc["definitions"] == "code-4"
+    row_keys = {"id", "kind", "instance", "line", "column", "ordinal", "arm"}
     for i, row in enumerate(rows):
         where = f"targets[{i}]"
-        if not isinstance(row, dict) or not row_keys <= set(row) <= row_keys | {"parent", "signal"}:
-            raise InputError(src, where, "欄は " + "、".join(sorted(row_keys)) + " と、line の parent、toggle の signal だけです")
-        if ("signal" in row) != (row.get("kind") == "toggle"):
+        if not isinstance(row, dict) or not row_keys <= set(row):
+            raise InputError(src, where, "必須の欄は " + "、".join(sorted(row_keys)) + " です")
+        if expression_table:
+            fields = row_keys | {"left", "right", "operator"}
+            if row["kind"] != "expression" or not fields <= set(row) <= fields | {"condition"}:
+                raise InputError(src, where, "definitions が code-3 の表には左右の項と演算子を持つ expression が必要です")
+        elif fsm_table:
+            fields = row_keys | {"signal", "initial"}
+            if row["kind"] != "fsm" or not fields <= set(row) <= fields | {"condition"}:
+                raise InputError(src, where, "definitions が code-4 の表には signal、initial のある fsm が必要です")
+        elif "condition" not in row or set(row) - row_keys - {"condition", "parent", "signal"}:
+            raise InputError(src, where, "condition が必須です。任意の欄は line の parent、toggle の signal だけです")
+        if not fsm_table and ("signal" in row) != (row.get("kind") == "toggle"):
             raise InputError(src, f"{where}.signal", "toggle の目標には signal が必要で、他の目標には書けません")
         target_id = row["id"]
         if not isinstance(target_id, str) or not TARGET_ID.fullmatch(target_id):
@@ -318,7 +358,7 @@ def load(path: Path, display: str) -> Table:
         if target_id in ids:
             raise InputError(src, f"{where}.id", f"{target_id} が二度あります")
         kind = row["kind"]
-        if kind not in KINDS:
+        if not expression_table and not fsm_table and kind not in KINDS:
             raise InputError(src, f"{where}.kind", "line、branch、toggle のどれかです")
         arm = _text(row["arm"], src, f"{where}.arm", empty=True)
         if (kind == "line") != (arm == ""):
@@ -339,22 +379,51 @@ def load(path: Path, display: str) -> Table:
         if parent and kind != "line":
             raise InputError(src, f"{where}.parent", "parent は line の目標だけに書きます（分岐の向きは文の line の目標に従います）")
         signal = ""
-        if kind == "toggle":
+        if kind in ("toggle", "fsm"):
             signal = _text(row["signal"], src, f"{where}.signal")
             if not SIGNAL.match(signal):
+                if fsm_table:
+                    raise InputError(src, f"{where}.signal", "レジスタの名前（添字なし）が必要です")
                 # The bit is the arm's offset from the least significant bit, as the simulator counts it
                 # (review of U4a: an index names another bit in [0:7], and a byte has no range to see).
                 raise InputError(src, f"{where}.signal",
                                  "宣言の名前（添字なし）です。ビットは arm の番号（最下位ビットからの位置）で決まります")
+        ordinal = _int(row["ordinal"], src, f"{where}.ordinal", 0)
+        expression = None
+        if expression_table:
+            if ordinal >= len(terms.ARMS) or terms.ARMS[ordinal] != arm:
+                raise InputError(src, f"{where}.arm", "2項の論理式の ordinal と arm が一致しません")
+            if row["operator"] not in ("&&", "||"):
+                raise InputError(src, f"{where}.operator", "&& か || です")
+            expression = terms.Terms(row["operator"], _condition(row["left"], src, f"{where}.left"),
+                                     _condition(row["right"], src, f"{where}.right"))
+            if expression.four_state_only(ordinal) == ("condition" in row):
+                raise InputError(src, f"{where}.condition", "4値でだけ生じる結果に限り condition を省略します")
+        event = None
+        if fsm_table:
+            event = states.event(_text(row["initial"], src, f"{where}.initial"), arm, src, where)
+            if (event.destination is None) == ("condition" in row):
+                raise InputError(src, f"{where}.condition", "unknown と other に限り condition を省略します")
+        condition = _condition(row["condition"], src, f"{where}.condition") if "condition" in row else ""
         target = Target(target_id, kind, instance, _int(row["line"], src, f"{where}.line", 1),
                         _int(row["column"], src, f"{where}.column", 1),
-                        _int(row["ordinal"], src, f"{where}.ordinal", 0), arm,
-                        _condition(row["condition"], src, f"{where}.condition"), parent, signal)
+                        ordinal, arm, condition, parent, signal, expression, event)
         if target.key in keys_seen:
             raise InputError(src, where, "同じ点の目標が二度あります")
         ids.add(target_id)
         keys_seen.add(target.key)
         targets.append(target)
+    if expression_table or fsm_table:
+        groups: dict[tuple, list[Target]] = {}
+        for target in targets:
+            groups.setdefault(target.position, []).append(target)
+        for (_, line, column), group in groups.items():
+            if fsm_table:
+                events = [(t.ordinal, t.arm, t.event) for t in group if t.event]
+                if len({t.signal for t in group}) != 1 or not states.complete(events):
+                    raise InputError(src, "targets", f"行 {line} 列 {column} の同じレジスタの全状態・遷移が必要です")
+            elif len(group) != len(terms.ARMS) or len({t.expression for t in group}) != 1:
+                raise InputError(src, "targets", f"行 {line} 列 {column} の同じ論理式の全11点が必要です")
     by_id = {t.id: t for t in targets}
     for i, target in enumerate(targets):
         parent = by_id.get(target.parent) if target.parent else None
@@ -391,7 +460,7 @@ def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_
         raise InputError(src, "source_sha256", "計画の formal.source と違う DUT の対応表です。生成し直してください")
     blanked = rtl.blank(dut_text)
     for i, target in enumerate(table.targets):
-        if target.kind != "toggle":
+        if target.kind not in ("toggle", "fsm"):
             continue
         # The declaration at the point's position names the signal (its bit is the arm's offset).
         position = rtl.offset(dut_text, target.line, target.column)
@@ -441,7 +510,7 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str =
     check = Check()
     measured: dict[tuple[str, str, int, int, int], Any] = {}
     ambiguous = set()
-    arms: dict[tuple[str, int, int], set[int]] = {}
+    arms: dict[tuple[str, str, int, int], set[int]] = {}
     for point in code:
         inside = relative(point.instance, dut)
         if inside is None or point.count is None:
@@ -450,8 +519,8 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str =
         if key in measured:
             ambiguous.add(key)
         measured[key] = point
-        if point.kind == "branch":
-            arms.setdefault((inside, point.source[1], point.source[2]), set()).add(point.ordinal)
+        if point.kind in ("branch", "expression", "fsm"):
+            arms.setdefault((point.kind, inside, point.source[1], point.source[2]), set()).add(point.ordinal)
     lines = {t.position for t in table.targets if t.kind == "line"}
     for target in table.targets:
         point = measured.get(target.key)
@@ -471,16 +540,18 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str =
                        "番号のずれか、分岐の向きの取り違えです")
     by_statement: dict[tuple[str, int, int], list[Target]] = {}
     for target in table.targets:
-        if target.kind == "branch":
+        if target.kind in ("branch", "expression", "fsm"):
             by_statement.setdefault(target.position, []).append(target)
     for position, members in by_statement.items():
-        expected = arms.get(position, set())
+        expected = arms.get((members[0].kind, *position), set())
         given = {t.ordinal for t in members}
         problem = None
         if given != expected:
-            problem = (f"分岐文（行 {position[1]}、列 {position[2]}）の測定の arm は番号 {sorted(expected)} で、"
-                       f"対応表は {sorted(given)} です。すべての向き（暗黙の else を含む）が要ります")
-        elif position not in lines:
+            what = {"expression": "論理式", "fsm": "状態レジスタ", "branch": "分岐文"}[members[0].kind]
+            need = "すべての向き（暗黙の else を含む）が要ります" if members[0].kind == "branch" else "全点が要ります"
+            problem = (f"{what}（行 {position[1]}、列 {position[2]}）の測定の arm は番号 {sorted(expected)} で、"
+                       f"対応表は {sorted(given)} です。{need}")
+        elif members[0].kind == "branch" and position not in lines:
             problem = f"分岐文（行 {position[1]}、列 {position[2]}）自身の line の目標（文を実行する条件）がありません"
         if problem is not None:
             for target in members:
@@ -491,20 +562,19 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str =
         if failed:
             for target in members:
                 check.fail(target, *failed[0])
-    check.record = {"status": "FAILED" if check.problems else "CHECKED",
-                    "failed": sorted(check.problems)}
+    check.summarize()
     return check
 
 
-def monitor_source(dut_text: str, table: Table, clock: str, toggles: bool = True, *,
+def monitor_source(dut_text: str, table: Table, clock: str, simulation: bool = True, *,
                    after_first: frozenset[str] = frozenset()) -> tuple[str, int]:
     """The DUT with a cover property per target, and the line they are on.
 
     The covers go just before the ``endmodule`` of the table's top, on that
     line: no earlier or later line moves, so every point keeps its position.
-    Without ``toggles`` the toggle monitors and their shadow registers stay
-    out: the copy that the checkers search keeps the DUT's own states, so
-    that its witnesses replay on the DUT (U4a).
+    The simulation copy includes shadow registers for toggles and exact
+    four-state term counters. The searched copy (simulation=False) has only
+    binary goals and no shadow state (U4a/b).
     """
     text = rtl.blank(dut_text)  # A comment or a string may say "module" or "endmodule" too.
     found = re.search(rf"\bmodule\s+{re.escape(table.top)}\b", text)
@@ -514,21 +584,34 @@ def monitor_source(dut_text: str, table: Table, clock: str, toggles: bool = True
     covers = []
     if after_first:
         # This gate belongs only to the retry. Never use it for counts, structure or proof.
-        assert not toggles and after_first <= {t.label for t in table.toggles()}
+        assert not simulation and after_first <= {t.label for t in table.toggles()}
         covers.append(f"logic {AFTER_FIRST} = 1'b0; always_ff @(posedge {clock}) {AFTER_FIRST} <= 1'b1;")
     for t in table.targets:
+        if t.event and not t.searchable:
+            # The restricted machine has no X or catch-all destinations.
+            # check_counts requires zero observations of each such row.
+            continue
+        if t.expression:
+            if not simulation and not t.searchable:
+                continue
+            condition = t.expression.count(t.ordinal, t.condition) if simulation else t.condition
+            covers.append(f"{t.label}: cover property (@(posedge {clock}) ({condition}));")
+            if t.searchable:
+                violation = t.expression.violation(t.ordinal, t.condition, simulation=simulation)
+                covers.append(f"{DECISION_PREFIX}{t.id}: cover property (@(posedge {clock}) ({violation}));")
+            continue
         condition = f"{AFTER_FIRST} && ({t.condition})" if t.label in after_first else t.condition
         covers.append(f"{t.label}: cover property (@(posedge {clock}) ({condition}));")
     covers += [f"{DECISION_PREFIX}{s.id}: cover property (@(posedge {clock}) "
                f"({structure_condition(s, arms, parent)}));" for s, arms, parent in table.checks()]
-    covers += [toggle_monitor(t, clock) for t in table.toggles()] if toggles else []
+    covers += [toggle_monitor(t, clock) for t in table.shadowed()] if simulation else []
     covers = " ".join(covers)
     line = dut_text.count("\n", 0, end.start()) + 1
     return dut_text[:end.start()] + covers + " " + dut_text[end.start():], line
 
 
 def toggle_monitor(target: Target, clock: str) -> str:
-    """Shadow registers and the structure monitor of a toggle target (U4a).
+    """Shadow registers for a toggle or a state change (U4a, U4c).
 
     From the second edge on, ``unr_s_`` holds the target and ``unr_p_`` the
     bit at the edge before. The monitor holds when the target then did not
@@ -536,10 +619,15 @@ def toggle_monitor(target: Target, clock: str) -> str:
     edges. Before the second edge ``unr_v_`` is 0 and the monitor holds
     nowhere. The registers only watch: the DUT's own logic stays as it was.
     """
-    i, bit = target.id, target.bit
-    changed = f"!unr_p_{i} && ({bit})" if target.arm.startswith("rise") else f"unr_p_{i} && !({bit})"
+    i = target.id
+    if target.event:
+        before, after = target.event.observation(target.signal)
+        changed = f"unr_p_{i} && ({after})"
+    else:
+        before = target.bit
+        changed = f"!unr_p_{i} && ({before})" if target.arm.startswith("rise") else f"unr_p_{i} && !({before})"
     return (f"logic unr_v_{i} = 1'b0, unr_p_{i} = 1'b0, unr_s_{i} = 1'b0; "
-            f"always_ff @(posedge {clock}) begin unr_v_{i} <= 1'b1; unr_p_{i} <= ({bit}); "
+            f"always_ff @(posedge {clock}) begin unr_v_{i} <= 1'b1; unr_p_{i} <= ({before}); "
             f"unr_s_{i} <= (({target.condition}) != 1'b0); end "
             f"{DECISION_PREFIX}{i}: cover property (@(posedge {clock}) (unr_v_{i} && (unr_s_{i} != ({changed}))));")
 
@@ -622,7 +710,7 @@ def register_problem(target: Target, dut_text: str, top: str, clock: str) -> str
     return None
 
 
-def scope_problem(target: Target, dut_text: str, top: str) -> str | None:
+def scope_problem(target: Target, dut_text: str, top: str, clock: str = "") -> str | None:
     """Why a line or branch target's names may not be the statement's (the monitors read the module's names).
 
     The statement must be in a procedural block of the module ``top`` itself
@@ -640,6 +728,8 @@ def scope_problem(target: Target, dut_text: str, top: str) -> str | None:
     if item.kind not in rtl.PROCEDURAL:
         return (f"{target.line} 行の文は module {top} の直下の always や initial の中にありません（{item.kind} の中）。"
                 "監視は module の直下の名前を読むので、文の名前と違いえます")
+    if target.expression and (item.kind != "always_ff" or item.header != f"@ ( posedge {clock} )"):
+        return f"{target.line} 行の論理式は always_ff @(posedge {clock}) の中にありません"
     if module.declares(item):
         return (f"{target.line} 行の文を囲む {item.kind} のブロックが名前を宣言しています。"
                 "監視の条件は module の直下の名前を読むので、文の名前と違いえます")
@@ -739,6 +829,7 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
         for target in table.targets:
             check.fail(target, TARGET_COUNT_MISMATCH, "監視の回数を確かめられません: " + counts["message"])
         check.record["counts"] = counts
+        check.summarize()
         return
     for key, count in sorted(original.items(), key=repr):
         if monitored.get(key) != count:
@@ -752,6 +843,10 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
                target.ordinal, target.arm)
         count = original.get(key)
         got = successes.get(f"{dut}.{target.label}")
+        if target.starts_here and got is not None:
+            got += 1  # The declaration initializer is observed before the first edge.
+        if target.event and not target.searchable:
+            got = 0
         if count is None or got != count:
             counts["mismatches"].append({"target": target.id, "count": count, "monitor": got})
     by_id = table.by_id()
@@ -760,7 +855,9 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
         if got != 0:
             target_id = label[len(DECISION_PREFIX):]
             counts["decisions"] = counts.get("decisions", []) + [{"statement": target_id, "monitor": got}]
-            what = ("トグルの目標の条件が、そのビットの実際の変化と合いません" if by_id[target_id].kind == "toggle"
+            what = ("状態への進入・遷移の目標が実際の状態変化と合いません" if by_id[target_id].event else
+                    "式の目標が項の真理値表と合いません" if by_id[target_id].expression else
+                    "トグルの目標の条件が、そのビットの実際の変化と合いません" if by_id[target_id].kind == "toggle"
                     else "分岐文の向きが文の実行を網羅・排他していないか、文の条件が親の向きの条件と違います")
             for affected_id in sorted(affected):
                 check.fail(by_id[affected_id], DECISION_VIOLATED,
@@ -780,8 +877,7 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
                            f"{target.kind} の目標のどれかで、監視の成立回数と本体の count が違います"
                            "（生成器を不合格とし、その種類の目標を使いません）")
     check.record["counts"] = counts
-    check.record["status"] = "FAILED" if check.problems else "CHECKED"
-    check.record["failed"] = sorted(check.problems)
+    check.summarize()
 
 
 def dut_argument(plan: Any, run: Any) -> str:
@@ -791,6 +887,61 @@ def dut_argument(plan: Any, run: Any) -> str:
         if planned.path.resolve() == target:
             return recorded
     raise InputError(plan.display, "formal.source", "simulation.sources に formal.source がありません")
+
+
+def family(kind: str) -> str:
+    """Line and branch targets share the parent monitors and their evidence."""
+    return "statement" if kind in ("line", "branch") else kind
+
+
+def regenerate(table: Table, kind: str, source: bytes, work: Path) -> dict[str, Any]:
+    """Bind the terms to the original AST even when a wrong table agrees on every test trace.
+
+    Use only the user's executable, never a path or a command from the table.
+    Failure to reproduce the table withholds proofs, but replay still checks
+    a witness against the actual counter on the unmodified DUT.
+    """
+    tool = Path(os.environ.get("UNR_TARGETS", "")).absolute()
+    if not tool.is_file() or not os.access(tool, os.X_OK):
+        return {"status": "NOT_RUN", "problem": "再生成用の UNR_TARGETS が未指定か実行できません"}
+    work.mkdir()
+    (work / "dut.sv").write_bytes(source)
+    args = ["--" + kind, table.top, table.clock, "dut.sv"]
+    output = work / "table.json"
+    record: dict[str, Any] = {"status": "FAILED", "sha256": sha256_hex(tool.read_bytes())}
+    run = procs.run([str(tool), *args], work, MONITOR_TIMEOUT_S, output, work / "stderr.txt", ["unr-targets", *args])
+    record["execution"] = run.record()
+    if run.timed_out or run.returncode != 0:
+        record["problem"] = "元の DUT から対応表を再生成できません"
+        return record
+    try:
+        fresh = load(output, "再生成した対応表")
+    except InputError as error:
+        record["problem"] = str(error)
+        return record
+    record["table_sha256"] = fresh.sha256
+    if (fresh.generator, fresh.definitions, fresh.source_sha256, fresh.top, fresh.clock, fresh.default_parameters,
+        fresh.by_id()) != (table.generator, table.definitions, table.source_sha256, table.top, table.clock,
+                           table.default_parameters, table.by_id()):
+        record["problem"] = "元の DUT から再生成した対応表と、計画の対応表が一致しません"
+    else:
+        record["status"] = "CHECKED"
+    return record
+
+
+def _distinct_counts(table: Table, dut: str, runs: list[tuple[Any, ...]], failed: set[str]) -> dict[str, int]:
+    """Count different observations of usable targets. File names and unrelated points cannot add evidence."""
+    groups: dict[str, list[tuple]] = {}
+    for t in table.targets:
+        if t.id not in failed:
+            groups.setdefault(family(t.kind), []).append((*t.key, t.arm))
+    profiles: dict[str, set[tuple]] = {name: set() for name in groups}
+    for code in runs:
+        counts = {(p.kind, relative(p.instance, dut), *p.source[1:], p.ordinal, p.arm): p.count
+                  for p in code if p.count is not None}
+        for name, keys in groups.items():
+            profiles[name].add(tuple(counts[key] for key in keys))
+    return {name: len(values) for name, values in profiles.items()}
 
 
 def check(table: Table, prep: Any, simulator: Path, work: Path,
@@ -823,6 +974,9 @@ def check(table: Table, prep: Any, simulator: Path, work: Path,
                        **sub.record})
     result.record["runs"] = 1 + len(others)
     result.record["more_runs"] = others
+    result.record["distinct_counts"] = _distinct_counts(
+        table, plan.instance, [code, *(measured for _, _, measured in more)], set(result.problems))
+    result.summarize()
     return result
 
 

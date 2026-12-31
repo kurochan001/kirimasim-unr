@@ -39,7 +39,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import induction, modelgap
+from . import induction, modelgap, review
 from .certificates import TIMEOUT, VALID
 from .coverage import PointResult
 from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_OK, EXIT_UNDECIDED
@@ -476,6 +476,7 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
         # A code point is more than its instance: its place, ordinal and direction (U3c).
         point = {"source": row["source"]["coverage"], "ordinal": row["ordinal"], "arm": row["arm"]} \
             if "ordinal" in row else {}
+        regression = review.code_reference(row)
         result.append({
             "id": row["id"],
             "kind": row["kind"],
@@ -516,6 +517,7 @@ def candidates(outcomes: dict[str, dict[str, Any]], rows: list[dict[str, Any]], 
                 "note": "理由の分類、承認者、日時は人がレビューで書きます。manifest.json のハッシュも写してください",
             },
             "review": "PENDING",
+            **({"regress": regression} if regression is not None else {}),
             **extra.get("fields", {}),
         })
         if confirmation:

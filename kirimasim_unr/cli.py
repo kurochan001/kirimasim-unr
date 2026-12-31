@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import signal
 import sys
 import threading
 import traceback
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterator, Sequence
 
 from . import __version__
-from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_INTERRUPTED, UnrError
+from .errors import EXIT_FAILURE, EXIT_INPUT, EXIT_INTERRUPTED, EXIT_UNDECIDED, UnrError
 
 PROG = "kirimasim-unr"
 
@@ -58,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="kirimasim-regress の試行の out/。指定すると、出力先に回帰向けの formal.json"
                                       "（kirimasim-regress.formal/1）も書き、トレースのパスを DIR からの相対にします（U1d）。"
                                       "出力先は DIR の下に置きます")
+    audit = commands.add_parser("audit", help="人が記入した除外1件を解析と回帰の測定に照合します。除外は適用しません")
+    audit.add_argument("current", type=Path, help="現在の analyze の出力ディレクトリ")
+    audit.add_argument("--code", type=Path, required=True, help="kirimasim-regress の coverage/code.json")
+    audit.add_argument("--exclusion", type=Path, required=True, help="承認済みの除外1行を表す JSON ファイル")
+    audit.add_argument("--build", required=True, help="回帰で確認するビルド名")
     return parser
 
 
@@ -100,6 +107,11 @@ def _main(argv: Sequence[str] | None) -> int:
         return stop.code if isinstance(stop.code, int) else EXIT_INPUT
 
     try:
+        if options.command == "audit":
+            from .review import audit
+            result = audit(options.current, options.code, options.exclusion, options.build)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["status"] == "MATCHED" else EXIT_UNDECIDED
         if options.command == "analyze":
             executables = Executables(informal=options.informal, native=options.native,
                                       kirimasim=options.kirimasim, rerun_baseline=options.rerun_baseline,

@@ -26,14 +26,14 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 
 | すること | 対象 |
 |---|---|
-| 既達と未達に分ける（`scan`） | 名前付き `cover property`、行、分岐、トグル、式、FSM |
-| 到達例を探し、元の DUT で再生する（`analyze`） | 名前付き `cover property`。対応表があれば、行、分岐、レジスタのトグル |
+| 既達と未達に分ける（`scan`） | 名前付き `cover property`、行、分岐、トグル、式、FSM、名前と番号を指定した機能 bin・cross |
+| 到達例を探し、元の DUT で再生する（`analyze`） | 名前付き `cover property`。対応表があれば、行、分岐、レジスタのトグル、2項の短絡式、明示初期値のある FSM の一部 |
 | 到達不能を証明し、証明書を独立の検査器で確かめる（`analyze` と計画の `proof`） | 同じ |
 | 独自版の帰納的検査を加える（`proof.routes` の `induction`） | 1ビットの信号だけの設計 |
-| 行と分岐の対応表を作る（`unr-targets`） | トップの `always_ff` の中の文 |
+| コードの対応表を作る（`unr-targets`） | トップの `always_ff` の中の文。開発版 0.3 で式・FSM も選べます |
 | 回帰に渡す `formal.json` を書く（`--regress-out`） | `analyze` の結果 |
 
-`scan` は検証器を起動しません。`analyze` は、確かめた点を `REACHABLE` か `UNREACHABLE` に、決まらない点を `INCONCLUSIVE` にします。式と FSM の探索・証明、機能カバレッジの bin と cross は、これからの作業です。
+`scan` は検証器を起動しません。`analyze` は、確かめた点を `REACHABLE` か `UNREACHABLE` に、決まらない点を `INCONCLUSIVE` にします。[式と FSM の例](example-u4/README.md)で対象範囲と再現方法を確認できます。[機能 bin・cross](example-u5/README.md) は分類までです。
 
 ### 何を用意すれば動きますか？
 
@@ -116,6 +116,8 @@ U2 で2つの確認をします（U2b で実装済み）。1つは、仮定を�
 3. カバレッジの形と件数に矛盾がないか
 4. 計画の点がカバレッジのどの行に当たるか（種類・完全階層名・行・列がすべて一致するか）
 
+U5 で `bin` を明示した計画はインスタンスとビンの定義も照合し、必要回数に達した点を既達とします。下の図は `bin` を指定しない場合の流れです。
+
 そのうえで点を `HIT`、`MISS`、`NO_ATTEMPT`、`UNSUPPORTED`、`MAPPING_ERROR` に分け、出力先に `points.json`、`report.json`、`review-candidates.json`、`manifest.json` を書きます。
 
 ![scan が調べる順序。まず計画の形、シミュレーションの成立、カバレッジの形と件数を確かめ、どれかに不備があれば終了値2で出力先を作りません。次に計画の点を1つずつ上から順に調べます。bin や cross の点は UNSUPPORTED。同じ名前・種類の行がちょうど1つで、行・列も同じでなければ MAPPING_ERROR（ファイル番号だけの違いは警告にして先へ進みます）。cover sequence は UNSUPPORTED。cover property で successes が1以上なら HIT、attempts が1以上なら MISS で、どちらも判定は NOT_RUN（SCAN_ONLY）。attempts が0なら NO_ATTEMPT で、判定は NOT_RUN（NO_ATTEMPT）。コードの点（line、branch、toggle、expression、fsm）は、この流れの代わりに種類・インスタンス・行・列・番号で照合し、見つからないか方向（arm）が違えば MAPPING_ERROR、未計測の点は UNSUPPORTED、count が1以上なら HIT、0なら MISS。終了値は、MAPPING_ERROR があれば2、なければ NO_ATTEMPT か UNSUPPORTED があれば4、それ以外は0です。点ごとの問題があっても4つの JSON は書きます。](diagrams/scan-order.ja.svg)
@@ -150,7 +152,7 @@ U0 はその変更に気付けません。kirimasim の結果ファイルには�
 
 ### 警告 `UNSELECTED_MAY_INCLUDE_TARGET` が出ました
 
-計画で covergroup の bin や cross を選んだときに出ます。カバレッジの bin の行には、計画の完全階層名と照合できる欄がないので、U0 は対象がどの行に当たるかを決められません。その点は `UNSUPPORTED` にし、該当しそうな行は計画外の件数に残します。bin の照合の規則は U5 で決めます。
+従来の `label` だけで covergroup の bin や cross を選んだときに出ます。カバレッジの bin の行には、計画の完全階層名と照合できる欄がないので、U0 は対象がどの行に当たるかを決められません。その点は `UNSUPPORTED` にし、該当しそうな行は計画外の件数に残します。[U5 の計画](example-u5/plan.json)では、`bin` にインスタンス ID、番号、名前と必要回数を指定できます。
 
 ### どんな kirimasim の実行を受け付けますか？
 
@@ -255,7 +257,7 @@ UNR は手元だけで動き、外部のサービスにデータを送りませ�
 
 ### 除外はどこに、誰が記録しますか？
 
-人が kirimasim-regress の計画の `[[coverage.exclude]]` に、理由・根拠・承認者と一緒に書きます。UNR はレビュー候補に、写すための項目（点、適用範囲、根拠にした証拠の場所とハッシュなど）を添えますが、承認者の欄は書きません。候補の `exclude_draft` の書式は、回帰側と合わせて U5 で決めます。UNR は元のカバレッジのデータを書き換えず、除外を適用するのは kirimasim-regress です。
+人が kirimasim-regress の計画の `[[coverage.exclude]]` に、理由・根拠・承認者と一緒に書きます。UNR はレビュー候補に、写すための項目（点、適用範囲、根拠にした証拠の場所とハッシュなど）を添えますが、承認者の欄は書きません。開発版の [`audit`](example-u5/README.md) は、回帰のコードの測定、除外の1行、根拠とした解析、現在の解析を照合します。UNR は元のカバレッジのデータを書き換えず、除外を適用するのは kirimasim-regress です。
 
 ### 教材 `local-coverage-unreachable` とは何が違いますか？
 

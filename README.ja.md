@@ -46,11 +46,13 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 | 名前付き `cover property` | 対応 | 対応 | 経路 A と、任意の1ビット帰納的検査（経路 B） | U0〜U2c |
 | 行（手続き文）・分岐 | 対応 | 対応表で対応（U3b） | 対応表で対応（U3c、経路 A） | U3a〜U3c |
 | トグル（ビット別・方向別） | 対応 | 対応表で対応（U4a、レジスタ） | 対応表で対応（U4a、経路 A） | U4a |
-| 式・条件 | 対応（`code-3`。実出力の照合は[小回路](docs/example-u4/README.md#071-の実出力との照合)のみ） | 計画中 | 計画中 | U4b |
-| FSM の状態・遷移 | 対応（`code-4`。実出力の照合は同じ小回路のみ） | 計画中 | 計画中 | U4c |
-| 機能カバレッジの bin・cross | 計画中 | 計画中 | 計画中 | U5 |
+| 式・条件 | 対応（`code-3`） | 2項の論理積・論理和 | 2値で判定できる区分のみ | U4b |
+| FSM の状態・遷移 | 対応（`code-4`） | 初期値と通常の `case` を持つ内部レジスタ | 個別の状態と遷移 | U4c |
+| 機能カバレッジの bin・cross | インスタンス ID、名前と必要回数を指定した点 | 計画中 | 計画中 | U5 |
 
-`scan` は計画に書いた点を照合します。`MISS` はそのシミュレーションで一度もヒットしなかったという意味です。未達の行・分岐・トグルを `analyze` に渡すと、対応表がなければ `UNSUPPORTED`（`NO_FORMAL_TARGET`）になります。行と分岐は、計画に[生成器](tools/targets/README.md)か手書きで作った対応表（`code_targets`）を指定すれば、探索して到達例を元の DUT で再生でき（U3b）、計画に `proof` もあれば到達不能を証明して検査できます（U3c、[U3 の基準回路](docs/example-u3/README.md)）。証明した点を `UNREACHABLE` にするには、対応表の回数を2つ以上の実行で比べ（`code_target_runs`）、目標の構造の監視もすべて証明されている必要があります。トグルは、`always_ff @(posedge <clock>)` の nonblocking 代入だけで更新するレジスタを、同じ対応表で扱えます（U4a、`plan-toggle.json`）。入力、`assign` のネット、時刻スロットの途中で戻るパルスは `UNSUPPORTED` です。探索したものの結論が出ない場合は `INCONCLUSIVE`（undetermined、未決着）です。いずれも除外候補にはなりません。
+`scan` は計画に書いた点を照合します。`MISS` は機能カバレッジの bin・cross では必要回数 `at_least` に届かなかったこと、ほかの点では一度もヒットしなかったことを示します。未達の行・分岐・トグルを `analyze` に渡すと、対応表がなければ `UNSUPPORTED`（`NO_FORMAL_TARGET`）になります。行と分岐は、計画に[生成器](tools/targets/README.md)か手書きで作った対応表（`code_targets`）を指定すれば、探索して到達例を元の DUT で再生でき（U3b）、計画に `proof` もあれば到達不能を証明して検査できます（U3c、[U3 の基準回路](docs/example-u3/README.md)）。証明した点を `UNREACHABLE` にするには、対応表の回数を2つ以上の実行で比べ（`code_target_runs`）、目標の構造の監視もすべて証明されている必要があります。トグルは、`always_ff @(posedge <clock>)` の nonblocking 代入だけで更新するレジスタを、同じ対応表で扱えます（U4a、`plan-toggle.json`）。入力、`assign` のネット、時刻スロットの途中で戻るパルスは `UNSUPPORTED` です。探索したものの結論が出ない場合は `INCONCLUSIVE`（undetermined、未決着）です。いずれも除外候補にはなりません。
+
+[式](docs/example-u4/plan-expression.json)と [FSM](docs/example-u4/plan-fsm.json) の計画は `code_targets` に `kind` と `path` を指定します。証明の採用には環境変数 `UNR_TARGETS` で指定した生成器による再生成と照合が必要です。どの種類も、対象の測定回数が異なる実行を2つ以上用意します。従来のパスだけの指定は行・分岐・トグル用です。
 
 ### 開発計画と進捗
 
@@ -64,8 +66,8 @@ P12 K1 の `sources` と `--coverage-root` に対応しました。[ファイル
 | U1a〜U1d | 有界モデル検査で到達例を探し、元の DUT で再生する。独自版との比較、2つ目の例題、回帰への接続 | U1a（フォーク）、U1b（両方式の比較）、U1c（例題 L1）は完了。偽の検証器による試験と、実際の2つの検証器・kirimasim 0.6.1 の実行で試験済み。U1d（回帰向けの `formal.json`）は、回帰側の M8（2026年12月14日にマージ、0ff3547）の形式で実装 |
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。経路 B は1ビットの信号に対応し、目標の否定か人が書いた不変条件を独自版で追加検査。U2c は小規模な1ビット回路の証明書を取り込み、同じ検査を実施 |
 | U3a〜U3c | 行・分岐の目標生成、元の DUT での再生、証明の独立検査 | [行と分岐の分類](docs/example/plan-code.json)まで実装済み。U3a は、cover のない[基準回路](docs/example-u3/README.md)、対応表の例と負例、対応表の検査（測定との対応、監視を加えた再実行での回数）まで。U3b は、計画の対応表（`code_targets`）による探索と、元の DUT の `count` による再生まで。U3c は、監視を加えた DUT の証明と、目標と測定点の対応の検査（複数の実行での回数、構造の監視の証明）まで。本体と同じ slang を使う[生成器の試作](tools/targets/README.md)で基準回路と C01 を確認 |
-| U4a〜U4c | トグル、式・条件、FSM の順で解析を拡張 | U4a はレジスタのトグルの探索・再生・証明に対応。手書きの表と、本体の [`unr-targets --toggle`](tools/targets/README.md#本体の開発版-02)（開発版 0.2）の表を使えます。U4b・U4c は分類と[基準回路での再生試験](docs/notes/check-cov-2026-12-30.ja.md)まで |
-| U5 | 機能カバレッジと承認済み除外の受け渡し | 計画中。除外を適用するのは kirimasim-regress |
+| U4a〜U4c | トグル、式・条件、FSM の順で解析を拡張 | レジスタのトグルに加え、本体の生成器の開発版 0.3 で `--expression` と `--fsm` を追加。[基準回路と再現手順](docs/example-u4/README.md)で各11点の測定から再生・証明まで確認できます |
+| U5 | 機能カバレッジと承認済み除外の受け渡し | [名前付き bin・cross の分類と、除外1件を照合する `audit`](docs/example-u5/README.md) を実装。除外を適用するのは kirimasim-regress |
 
 段階ごとの開始条件と順序は[開発の優先順位](docs/development-priorities.ja.md)にあります。
 
@@ -201,7 +203,7 @@ python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/ind
 | `cp_10` | 深さ2では未達です。深さ3では両方式がサンプル2で到達し、シミュレーションでも `+drive` で1回成功しました。 | 到達例を元の DUT で再生し、テストに追加します。 |
 | `cp_11` | 深さ20でも両方式は未達です。上流の InFormal シェルでは IC3 が `unreachable` を返し、その証明書（不変条件 `!(hi && lo)`）を独立の検査器で確かめられました。 | U1 では未決着です。U2b で `UNREACHABLE` にしてレビュー候補を出します。仕様上も到達しない設計かは人がレビューします。 |
 
-この例で証明したのは、状態 `11` を指定した `cp_11` です。FSM の状態や遷移を自動で抽出して解析する機能は U4c の計画です。
+この例で証明したのは、状態 `11` を指定した `cp_11` です。状態と遷移のカウンターを直接調べる手順は [FSM の例](docs/example-u4/README.md)にあります。
 
 同じ分類を SBY と Verilator で行う教材が [lsi-verification-handbook の `local-coverage-unreachable`](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples/local-coverage-unreachable) にあります。UNR は分類の語彙をこの教材に合わせ、教材の回路を2つ目の例題（[例題 L1](docs/example-l1/README.md)）に使います。承認済みの除外を適用するのは [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) です。
 

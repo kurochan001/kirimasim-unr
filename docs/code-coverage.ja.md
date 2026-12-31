@@ -130,6 +130,7 @@ analyze を終えました（終了値 0）
 | イベント待ち（`@`）の行 | 作れません。時刻0にも数えます | できません |
 | `?:` の分岐 | 作れません。条件が X なら両側を数えることがあります | できません |
 | 下の階層のモジュール、generate の中の行・分岐・トグル | 作れません | できません。generate の中の `cover property` は[対応表なしで調べられます](user-guide.ja.md#cover-property-を調べる) |
-| 式（`expression`）、FSM（`fsm`） | 作れません | 分類だけです |
+| 2項の論理積・論理和 | `unr-targets --expression`（開発版 0.3） | [4値の回数を照合し、2値で判定できる区分を証明](example-u4/README.md) |
+| 初期値と通常の `case` を持つ状態レジスタ | `unr-targets --fsm`（開発版 0.3） | [各状態への進入と遷移を個別に検査](example-u4/README.md) |
 
-`unr-targets` が受け付ける式と文の一覧は[生成器の README](../tools/targets/README.md#範囲と検査)にあります。受け付けない構文が1つでもあると、終了値2でファイル全体を断ります。`assume`、`assert`、`cover property` も受け付けません（[手引きの回避策](user-guide.ja.md#リセットで初期化する設計)）。
+開発版 0.3 では、同じクロックの1サンプルで副作用のない `cover property` を回路に残せます。`assume`、`assert`、アクション付きの cover は扱いません。[生成器の README](../tools/targets/README.md)に対象範囲があります。

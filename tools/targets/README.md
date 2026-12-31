@@ -4,6 +4,12 @@
 
 **このツールは、2026年12月23日に本体へ移しました**（[D6](../../docs/development-priorities.ja.md)、本体の [`f612ba6`](https://github.com/kurochan001/kirimasim/commit/f612ba6e)）。それ以降の本体では、本体をビルドすると `build/<preset>/src/driver/unr-targets` ができます。そちらを使ってください。機能の追加も本体で行います。このディレクトリは、本体 0.7.1 以前と組み合わせるために、`unr-targets` を含む本体のリリースが出るまで残します。CMake は指定された本体のソースツリーから slang と SHA-256 の実装をビルドします。UNR の通常のインストールに C++ は不要です。
 
+## 本体の開発版 0.3
+
+式・FSM の再現例には kirimasim の [生成器の変更 e7898f629](https://github.com/kurochan001/kirimasim/commit/e7898f6292d1ab3faaee7bd23c8e3d1c9c9d3600) を含む版が必要です。生成器を引数なしで起動すると使い方に `--expression` と `--fsm` が表示されます。
+
+下の本体側のビルド手順を使います。`--expression` は毎回の立ち上がりで評価する2項の論理積・論理和、`--fsm` は初期値が明らかで通常の `case` の各項で定数を代入する内部レジスタが対象です。いずれも `always_ff @(posedge clk)` に限ります。副作用のない同じクロックの1サンプルの `cover property` は残せます。[例と実行手順](../../docs/example-u4/README.md)で実装範囲を確認できます。
+
 ## 本体の開発版 0.2
 
 本体の `release` プリセットを構成済みなら、UNR のルートから次のように実行できます。`generator.version` の先頭が `0.2/` の版です。通常の呼び出しで行・分岐（`code-1`）、`--toggle` でトグルだけ（`code-2`）を出力します。

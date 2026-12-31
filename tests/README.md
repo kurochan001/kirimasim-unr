@@ -1,4 +1,4 @@
-# U0〜U4 の試験
+# U0〜U5 の試験
 
 標準ライブラリの `unittest` だけを使います。リポジトリのルートで実行します。
 
@@ -10,6 +10,14 @@ python3 -m unittest discover -s tests -v   # 単体試験
 検証器もシミュレータも要りません。`analyze` の試験は、[tests/fakes](fakes) の偽のフォーク、偽の独自版、偽の kirimasim、偽の上流シェルと検査器を使います（下の「偽の検証器とシミュレータ」と「U2b の試験」）。
 
 各試験は一時ディレクトリに例題（`docs/example`）と[固定入力](fixtures/README.md)を複製して実行します。実行の前後で入力ファイルの SHA-256 が変わらないことも毎回検査します。リポジトリの `runs/` には書き込みません（`check.sh` の出力を除く）。
+
+## U5 の分類と回帰結果の照合
+
+[U5 の手順](../docs/example-u5/README.md)に沿って `KIRIMASIM`、`UNR_TARGETS`、`FORK`、`PROOF_TOOLS`、`NATIVE_VECTORS` と、ローカルの kirimasim-regress のルート `REGRESS` を指定します。
+
+- `test_u5.py` は C14 の3種類の入力と、4値・長さ0〜4の全341通りの入力列で8個のビンの回数と必要回数を確認します。インスタンスの取り違えや項目の欠落を含む負例もあります。
+- `test_review.py` は C05 で同じ行の別の分岐、集計と各本実行の不一致、証拠の改変などを検査します。実機試験は本体の出力を回帰側の集計処理で読み、試験用の除外1件の有無で保存と再読込後の要約を比べます。
+- `test_error_places.py` は本体がエラー箇所を出す版と出さない版の正常終了を受け入れ、エラー件数と矛盾した記録を拒否します。
 
 ## 独自版の開発版と共通試験の回路
 
@@ -108,7 +116,7 @@ export UNR_TARGETS_SOURCE="$PWD/../kirimasim/src/targets/producer.cpp"
 | S03 | `test_s03_one_selected_point_with_reversed_rows` | 1点だけ選び、行の順序を逆にしても同じ対応。計画外1件 |
 | S04 | `test_s04_zero_attempts_is_no_attempt_with_exit_4` | 試行0回は NO_ATTEMPT、終了4 |
 | S05 | `test_s05_vacuous_successes_are_a_miss_with_a_warning` | 空成功だけの点は MISS と警告。`vacuous` を差し引かない |
-| S06 | `test_s06_*`（3件） | bin、cross、cover sequence、未計測は計画外の件数だけが変わる。選んだら UNSUPPORTED、終了4。選んだ bin は計画外の件数に残り、警告が出る |
+| S06 | `test_s06_*`（3件） | 従来の `label` による bin・cross、cover sequence、未計測は計画外の件数だけが変わる。選んだら UNSUPPORTED、終了4。選んだ bin は計画外の件数に残り、警告が出る |
 | S07 | `test_s07_*`（5件） | 別インスタンスの同名点では対応が変わらない。行の削除、行・列のずれ、種類の違いは MAPPING_ERROR、終了2 |
 | S08 | `test_s08_*`（5件） | 計画の不備（13種）、重複キー、カウンターの範囲外・負・真偽値は終了2。入力と欄を示し、出力先を作らない |
 | S09 | `test_s09_*`（5件） | 終了理由、失敗、中断、別トップ、終了0のままのアサーション失敗、受理しないオプション（`-D`、未知の種類や重複のある `--code-coverage`、`--code-coverage` のない `--coverage-scope` など）、`--seed` と `seed` の不一致、別ディレクトリの同名ファイル、別の DUT は終了2。`--seed` と `--fail-on-error` は受理して記録する |
@@ -373,3 +381,18 @@ ls runs/s11-manual        # points.json だけ。manifest.json はない
 ```
 
 例題の `runs/example` が必要です（ない場合は `tests/fixtures/l0` の4ファイルを `runs/example` に複製します）。2026年12月13日に、同じ手順を外部から SIGINT を送って確かめました。
+
+## 式・状態の生成と証明用モデルの縮小
+
+本体の開発版 0.3 を使うときは上の環境変数のほかに `UNR_TARGETS` と `UNR_TARGETS_SOURCE` を指定します。テストは [U4 の例](../docs/example-u4/README.md)の計画を一時ディレクトリで実行します。
+
+```bash
+export UNR_TARGETS="$PWD/../kirimasim/build/release/src/driver/unr-targets"
+export UNR_TARGETS_SOURCE="$PWD/../kirimasim/src/targets/producer.cpp"
+PYTHONPATH=tests python3 -m unittest -v test_target_runs test_inventory test_u4b test_u4c
+```
+
+- `test_target_runs` は同じ測定をコピーした2回目と、追加の実行でだけ条件が外れる例を検査します。
+- `test_u4b` は論理積と論理和を代入と条件文に使い、0・1・X・Z の全組み合わせと乱数を流して全11点を照合します。測定だけでは見分けられない項の差し替えと再生成できない場合も検査します。
+- `test_u4c` は初期値、保持、上書き、X での偽側、数値順の状態、同じ回数の遷移を入れ替えた例を検査します。式と FSM はどちらも証明の有無による差と両検証器での初回到達時点を検査します。
+- `test_inventory` は縮小された証明モデルと、設計全体の入力・状態の情報を組み合わせる検査です。入力や仮定が欠けたときと、制限時間内に情報を取得できないときも候補が出ないことを確かめます。

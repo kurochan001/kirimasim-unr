@@ -1,6 +1,6 @@
 # 使い方の手引き：自分の設計で未達の点を調べる
 
-2026年12月30日 · [UNR とは何か](what-is-unr.ja.md) · [理由コード一覧](reasons.ja.md) · [行・分岐・トグルの調べ方](code-coverage.ja.md) · [FAQ](faq.ja.md) · [要求・動作仕様](spec.ja.md)
+2026年12月31日 · [UNR とは何か](what-is-unr.ja.md) · [理由コード一覧](reasons.ja.md) · [行・分岐・トグルの調べ方](code-coverage.ja.md) · [FAQ](faq.ja.md) · [要求・動作仕様](spec.ja.md)
 
 自分の RTL とテストベンチで未達になった点を、UNR で調べる手順です。小さなカウンター（[docs/example-counter](example-counter)）を例に、シミュレーションからレビューまでを順に進めます。載せた出力は、kirimasim 0.7.1、kirimasim-formal `8cc1215`、kirimasim-formal-native `350488c` で実際に得たものです。規則の詳細は[要求・動作仕様](spec.ja.md)にあり、この手引きと食い違うときは仕様が正です。
 
@@ -31,7 +31,7 @@
 |---|---|---|
 | Python 3.12 以降 | すべて | `python3 -m kirimasim_unr` で起動します。追加のパッケージは要りません |
 | [kirimasim](https://github.com/kurochan001/kirimasim) 0.7.1 | シミュレーション、再生 | `--kirimasim` か環境変数 `KIRIMASIM` |
-| `unr-targets` | 行・分岐、開発版 0.2 ではトグルの対応表も生成 | UNR には渡しません。0.7.1 と組み合わせるときは [tools/targets](../tools/targets/README.md) をビルドします。2026年12月23日以降の本体の `main` では、本体と一緒にビルドされます |
+| `unr-targets` | 行・分岐、0.2 からトグル、開発版 0.3 では式・FSM の対応表も生成 | 式・FSM の証明を採用するときは `UNR_TARGETS` に指定します。0.7.1 と組み合わせるときは [tools/targets](../tools/targets/README.md) をビルドします。2026年12月23日以降の本体の `main` では、本体と一緒にビルドされます |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal)（フォーク）の `kirimasim-formal` と `informal` | 探索、証明 | `--informal` か `FORK` に `kirimasim-formal` を指定します。`informal` は同じディレクトリに置きます |
 | [kirimasim-formal-native](https://github.com/kurochan001/kirimasim-formal-native)（独自版） | 探索（任意） | `--native` か `NATIVE`。使わないときは、計画の `backends` を `["informal"]` にします |
 | 証明書の検査器 | 証明 | `tools/build-proof-tools.sh DIR` で作り、`--proof-tools` か `PROOF_TOOLS` に `DIR` を指定します |
@@ -268,6 +268,8 @@ analyze を終えました（終了値 0）
 
 `evidence/` には波形とログが、`manifest.json` には実行ファイルの絶対パスが入ります。外に渡す前に確かめ、リポジトリにはコミットしないでください。
 
+レビュー後に人が記入した除外1件は、[`audit` の例](example-u5/README.md)に沿って回帰の測定と新旧の解析に照らせます。結果は照合だけに使い、承認と適用は別に行います。
+
 ## 条件を変えたときの答え
 
 同じ例で計画や引数を1か所ずつ変えると、答えは次のように変わりました。
@@ -371,11 +373,14 @@ generate ブロックの中の cover は、ブロックの名前も付けて書�
 
 ### targets
 
+[名前付きの bin と cross](example-u5/README.md) を分類する場合は `bin` と `simulation.source_names` を使います。実測が1回でも必要回数が2回なら `MISS` です。
+
 | 項目 | 対象 | 書くこと |
 |---|---|---|
 | `id` | すべて | 計画の中での名前。結果はこの名前で出ます |
 | `kind` | すべて | `cover-property`、`line`、`branch`、`toggle`、`expression`、`fsm` など |
-| `name` | すべて | cover は完全階層名、コードの点はインスタンスの完全階層名 |
+| `name` | すべて | cover は完全階層名、コードの点はインスタンスの完全階層名、bin は covergroup の型名 |
+| `bin` | bin・cross | インスタンス ID、点と bin の番号、ラベル、名前、必要回数 |
 | `source` | すべて | `[ファイル番号, 行, 列]`。カバレッジの値を写します |
 | `label` | cover | cover のラベル。generate の中なら `counts[2].cp` のように、`instance` から下の名前 |
 | `ordinal`、`arm` | コードの点 | 同じ位置の中の番号と、方向。カバレッジの値を写します |
@@ -387,14 +392,14 @@ generate ブロックの中の cover は、ブロックの名前も付けて書�
 | `line` | 空文字列 | 対応表があれば探索・証明 |
 | `branch` | `true`、`false`、`case` の項目の番号、`default` | 対応表があれば探索・証明 |
 | `toggle` | `rise@3`、`fall@3`（最下位から数えたビット3） | レジスタなら、対応表で探索・証明 |
-| `expression`、`fsm` | `true@0`、`state@0`、`arc@0-1` など | 分類だけ |
+| `expression`、`fsm` | `true@0`、`state@0`、`arc@0-1` など | [型とパスを指定した対応表で一部を解析](example-u4/README.md) |
 
 ### proof、code_targets、code_target_runs
 
 | 項目 | 書くこと |
 |---|---|
-| `code_targets` | 対応表のファイル |
-| `code_target_runs` | 回数を比べる2つ目以降の実行。`result` と `coverage` の組の一覧。同じ設計の実行に限ります |
+| `code_targets` | 対応表のファイル。式・FSM は `kind` と `path` を指定 |
+| `code_target_runs` | 回数を比べる2つ目以降の実行。`result` と `coverage` の組の一覧。同じ設計で対象の測定回数が異なる実行を用意します |
 | `proof.routes` | `["certificate"]`。1ビットの信号だけの設計では `"induction"` も足せます |
 | `proof.timeout_s` | 証明と検査の時間の制限（秒） |
 | `proof.invariants` | 点の `id` ごとの不変条件の式。`induction` を選んだときに使います |
@@ -409,6 +414,8 @@ generate ブロックの中の cover は、ブロックの名前も付けて書�
 | `--rerun-baseline` | 元のシミュレーションをやり直して照合します |
 | `--kirimasim`、`--informal`、`--native`、`--proof-tools` | 環境変数の代わりに実行ファイルを指定します |
 | `--regress-out DIR` | [kirimasim-regress](https://github.com/kurochan001/kirimasim-regress) が読む `formal.json` も書きます |
+
+`audit` は [U5 の手順](example-u5/README.md)で除外1件を照合します。結果は標準出力に JSON で書き、一致なら0、再確認が必要なら4を返します。以下は `scan` と `analyze` の終了値です。
 
 | 終了値 | 意味 | まず見るもの |
 |---:|---|---|

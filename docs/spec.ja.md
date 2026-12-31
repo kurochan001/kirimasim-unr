@@ -4,7 +4,7 @@
 
 **目的**　シミュレーションで未達の点ごとに、到達する入力列、到達不能の証明、または判断できない理由を提示します。証明とレビューを分け、根拠が不足する点をカバレッジの分母から落とさないことを最優先とします。
 
-この仕様で定める UNR のコマンド、ファイル形式、段階 U0〜U5 のうち、U0 の `scan`（[実装記録](../HANDOFF.md#u0-の実装記録2026年12月13日)）、U1a〜U1c の `analyze`（[実装記録](../HANDOFF.md#u1-の実装記録2026年12月14日)）、U2b の経路 A（証明書、[実装記録](../HANDOFF.md#u2b-の実装記録2026年12月14日)）、U3・U4 の入口（`scan` が行・分岐・トグルを読んで分類する。[実装記録](../HANDOFF.md#u3-の入口の実装記録2026年12月14日)）、対応表による行・分岐の U3a〜U3c とトグルの U4a は実装済みです。それ以外は開発予定です。既存のシミュレータと検証器で実測した範囲は第1節と再現例に記載します。0.1 からの変更点は[第9節](#9-改訂履歴)にまとめています。
+この仕様で定める UNR のコマンド、ファイル形式、段階 U0〜U5 のうち、U0 の `scan`（[実装記録](../HANDOFF.md#u0-の実装記録2026年12月13日)）、U1a〜U1c の `analyze`（[実装記録](../HANDOFF.md#u1-の実装記録2026年12月14日)）、U2b の経路 A（証明書、[実装記録](../HANDOFF.md#u2b-の実装記録2026年12月14日)）、U3・U4 の入口（`scan` が行・分岐・トグルを読んで分類する。[実装記録](../HANDOFF.md#u3-の入口の実装記録2026年12月14日)）、対応表による行・分岐の U3a〜U3c とトグルの U4a は実装済みです。開発版は[式・FSM の一部](example-u4/README.md)と [U5 の分類・除外の照合](example-u5/README.md)にも対応します。既存のシミュレータと検証器で実測した範囲は第1節と再現例に記載します。0.1 からの変更点は[第9節](#9-改訂履歴)にまとめています。
 
 ## 1. シリーズ内の責務と確認した版
 
@@ -65,10 +65,11 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `formal.assumption_roles` | U2b。仮定ごとの役割 `reset`（初期化）か `environment`（契約などの環境）。キーは `formal.assumptions` と過不足なく一致。`proof` があるときは必須（仮定がなければ `{}`） |
 | `formal.required` | U2b。必須の動作として、DUT の cover のラベルを重複なく並べる（generate ブロックや下の階層のものは、`simulation.instance` からの相対名）。省略時は空。仮定を使う証明では、役割によらず1つ以上が必要（PR-01。`reset` と書いた仮定が強すぎる場合も見つけるため） |
 | `formal.parameter_overrides` | U2b。シミュレーションのインスタンスのパラメーター上書きの申告。U2b は `{}`（上書きなし）だけを受理する。到達例の探索と再生が DUT の既定値で展開するため。省略は「申告なし」で、DUT に `parameter` があり、`kirimasim inspect` でも値の一致を確かめられなければ候補を出さない（PR-02、BMC-01 の照合）。`{}` と申告して `inspect` で値が違えば終了2 |
-| `code_targets` | U3b。省略可能。未達の行と分岐の目標を書いた対応表（`kirimasim-unr.targets/1`、第7節の U3a）のパス。計画の他の入力と別のファイルでなければならない。省略すると未達のコードの点は `NO_FORMAL_TARGET` |
+| `code_targets` | U3b。省略可能。行・分岐・トグルの対応表（`kirimasim-unr.targets/1`）のパス、または式・FSM の `kind` と対応表の `path` を持つオブジェクト（第7節）。計画の他の入力と別のファイルでなければならない。省略すると未達のコードの点は `NO_FORMAL_TARGET` |
 | `code_target_runs` | U3c。省略可能（`code_targets` があるときだけ）。対応表の回数を比べる、同じ設計の別の実行の `{"result", "coverage"}` の並び。計画の他の入力と別のファイルで、`design` が計画のカバレッジと同じでなければならない。コードの点を `UNREACHABLE` にするには、計画の実行と合わせて2つ以上の実行で回数を比べる必要がある（第7節の U3c） |
 | `proof` | U2b。省略可能な節。`routes`（`["certificate"]` または `["certificate", "induction"]`。後者だけ任意で対象 ID から不変条件の式への対応 `invariants`、証明書からの取り込み `import_invariants` を指定可能）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
 | `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。`label` は、generate ブロックの中の cover ではブロックの名前を前に付けて `counts[2].cp` のように書く（添字は整数、要素ごとに1つまで）。`name` は `simulation.instance` と `label` をつないだ名前と一致しなければならない。U3 のコードの点（`kind` が `line`、`branch`、`toggle`、`expression`、`fsm`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`、`toggle` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言なら空文字列）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
+| `targets[].bin` | U5。名前付き bin と cross を指定するときは対象の `label` に代えて `instance`（5整数の生成 ID）、`point`、`index`（`points[].bin`）、`label`、`name`、`at_least` を持つオブジェクトを指定。対象の `name` は `instances[].type`。`simulation.source_names` に対象ファイルの名前が必要 |
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
 
@@ -89,7 +90,8 @@ JSON の重複キー、未知の版・計画項目、必須項目の欠落、整
 | `successes > 0` | `HIT` | 到達済み。探索を省略し、同じ条件での到達不能証明と矛盾したら調査 |
 | `attempts > 0` かつ `successes = 0` | `MISS` | 未達候補。`vacuous` は別集計。空虚な成功だけなら警告 |
 | `attempts = 0` | `NO_ATTEMPT` | クロック、無効化、実行時間、計測設定を調査。除外不可 |
-| `cover-sequence`、bin、cross、`unmeasured` | `UNSUPPORTED` または計画外 | 種類別に件数と理由を残す。未計測・対象外を未達に数えない。選択した bin の扱いは表の下 |
+| U5 で明示した通常の bin・cross | `HIT` または `MISS` | `hits` が `at_least` 以上なら既達 |
+| `cover-sequence`、従来の bin・cross、`unmeasured` | `UNSUPPORTED` または計画外 | 種類別に件数と理由を残す。未計測・対象外を未達に数えない。選択した bin の扱いは表の下 |
 | 名前不明、同じラベルの別階層、行・列や種類の不一致 | `MAPPING_ERROR` | 当該点の解析とレビューを停止。ファイル番号だけの違いは IN-04 の警告 |
 
 U3 のコードの点は `count > 0` なら `HIT`、`count = 0` なら `MISS` です。`unmeasured` にある点（理由 `loop`、`constant-folded`、`initializer`、`continuous` など）を選んだ場合は `UNSUPPORTED`（理由 `UNMEASURED`）とし、未達に数えません。`toggle`（宣言の1ビットの1方向）も同じ規則で分類します（U4 の入口、2026年12月14日。本体が数えた回数をそのまま使います）。計画に使える対応表がない `MISS` は `analyze` で `UNSUPPORTED`（理由 `NO_FORMAL_TARGET`）とし、その点の検証器を起動しません。
@@ -99,7 +101,9 @@ U3 のコードの点は `count > 0` なら `HIT`、`count = 0` なら `MISS` �
 - `expression` は項の番号 i ごとに `true@i`、`false@i`、`true-masked@i`、`false-masked@i`、`unknown@i`、`skipped@i` の回数を別々に扱います。短絡で未評価なら `skipped` で、評価して偽だった `false` とは区別します。未計測の `constant` は項の番号だけ、`constant-folded`、`timing-control`、`no-instance` は空の arm です。
 - `fsm` は `state@0`、`state@other`、`state@unknown` のような状態と、`arc@0-1`、`arc@other` のような遷移を区別します。状態の値や項の番号は先頭のゼロのない符号なし10進数です。遷移の始点と終点は異なります。未計測は空の arm と `array`、`mixed`、`partial`、`computed`、`no-self`、`one-value`、`no-storage`、`no-instance` のいずれかの理由を持ちます。
 
-計画で選んだ bin・cross は `UNSUPPORTED` とします。カバレッジの bin の行には計画の完全階層名と照合できる欄がありません（covergroup のインスタンスは不透明な ID です）。そのため U0 は、対象がどの行に当たるかを特定せず、その行を計画外の件数に残します。対象と `report.json` には警告 `UNSELECTED_MAY_INCLUDE_TARGET` を出します。bin の照合の規則は U5 で決めます。
+`bin` を持たず `label` で選んだ bin・cross は `UNSUPPORTED` とします。カバレッジの bin の行には計画の完全階層名と照合できる欄がありません（covergroup のインスタンスは不透明な ID です）。そのため U0 は、対象がどの行に当たるかを特定せず、その行を計画外の件数に残します。対象と `report.json` には警告 `UNSELECTED_MAY_INCLUDE_TARGET` を出します。
+
+U5 の `bin` はインスタンス ID、点番号、ビン番号の組で1件を特定し、型、種類、ファイル名、行、列、点のラベル、ビン名、必要回数を照合します。インスタンス内の項目や通常ビンが欠ける場合、定義や番号に矛盾がある場合も `MAPPING_ERROR` です。cross は自身のカウンターを使い、他インスタンスと合算しません。default bin は `UNSUPPORTED`（`DEFAULT_BIN`）です。測定した回数と必要回数を残し、`point_key` と `model_key` に `bin` の全欄を含めます。現段階では未達の bin に対する `analyze` は `NO_FORMAL_TARGET` です。
 
 `attempts=0` で他の件数が正の場合や、`cover-property` で `successes` と `vacuous` の和が `attempts` を超える場合など、矛盾したカウンターは分類前に入力不備とします。`successes` と `vacuous` は別々のカウンターです。差し引きません。`cover-sequence` は `matches` を持ちます。`points[].hits` と `at_least` を使う bin では、一度の到達可能性と必要回数の達成は別の判定です。
 
@@ -336,6 +340,7 @@ U2 では、対象と仮定を含む同一モデルで、検査可能な帰納�
 - 証明が正しくても仕様上は到達すべき分岐なら RTL の不具合候補です。到達不能の理由を設計仕様、構成固定、環境制約、防御用の経路、RTL 不具合、検証条件不備、要調査に分類してレビューします。2値の証明は、故障や X の伝搬でだけ通る経路を対象にしません。防御用の経路は、除外の前に故障注入で確かめる必要がないかを判断します。
 - `review-candidates.json` は確認済みの証明を持ち矛盾のない点について、`point_key`、`model_key`、`run_key`、根拠ファイルのハッシュ、適用範囲、仮定、補助不変条件、確かめた範囲（PR-01 の経路）、判定、`review=PENDING` を保持します。不一致やエラーのある実行、基準再実行をしていない実行、パラメーターの一致を確認できない点から候補を出しません。U2b は候補にしない理由を点ごとの `withheld` に記録し（同じ実行のどこかに `ERROR`・`DISAGREEMENT`・`INCONSISTENT`・`MAPPING_ERROR` の判定か、終了値を上げた通知がある `RUN_HAS_PROBLEMS`、`BASELINE_NOT_RERUN`、DUT に `parameter` の語か `#(` があって、上書きなしの申告も `kirimasim inspect` による値の一致もない `PARAMETERS_UNCONFIRMED`、計画が必須とした cover の `REQUIRED_BEHAVIOUR`、下の `FOUR_STATE_GAP` と `UNINITIALIZED_STATE`）、判定は `UNREACHABLE` のまま残します。
 - U2b は、2値の証明が4値の動作を取りこぼすおそれを、まず証明のモデルと再生で機械的に見ます。点のモデル（Btor2）に DUT のポート（`formal.clock` と `formal.inputs`）でない自由な入力があるとき（InFormal は X・Z のリテラルを `informal_x_N`、未接続の信号を `<名前>_undriven` という自由な入力に置き換えます）と、同じ実行の他の点の再生が `FOUR_STATE_DIFFERENCE` か `WITNESS_NEEDS_INITIAL_STATE` を見つけたときは `FOUR_STATE_GAP`。モデルに初期値（`init`）のない状態があり、`reset` の役割の仮定がないときは `UNINITIALIZED_STATE`。初期値のない状態の一覧は、候補の `uninitialized_states` にも書き、レビューで確かめます。どれも、`idle` では未達で `+drive` では4値のシミュレーションが到達する cover を、シェルが到達不能と証明する例（`tests/fixtures/u2b`）で確かめました。`reset` の役割の仮定があるときは、初期値のない状態を基準再実行の波形で、クロックの各立ち上がりの直前に読みます。どれかの状態が初めて X でなくなった立ち上がり（リセットが効いた時点）から試験の終わりまでに、X・Z の状態があれば、リセットがその状態を決めていないので `UNINITIALIZED_STATE` とします。試験が後でその状態に値を入れても同じです（その前に X が伝わりうるため）。波形にない状態、InFormal が作った状態（`$past` の `informal_past_N` など）、どの状態も決まらない試験、波形が読めないかクロックの立ち上がりがない場合も、確かめられないので `UNINITIALIZED_STATE` です。結果は点の `proof.states_after_reset` と候補の `states_after_reset` に記録します（2026年12月14日に追加。`tests/fixtures/u2b/xgap_reset.sv`）。
+- 証明のモデルを目標・仮定に関係する範囲まで縮小する版では、入力や初期値のない状態がモデルから消えることがあります。計画のポートが欠けるか、どのポートも目標・仮定から参照されている場合、同じ `informal` の `lower` で設計全体の入力・状態を別に調べ、両方で見つけた注意点を残します。設計全体のモデルには cover がないため、履歴の依存は仮定からだけ追加します。同じ実行の `--emit-svmeta` が記録した設計名とモデル全体の SHA-256 も照合します。結果と証拠を `inventory`、`inventory.btor2`、`inventory.svmeta.json` に記録し、調べられなければ `FOUR_STATE_GAP` で候補を保留します。証明書と照合するモデルは当該目標の元のファイルのままです。
 - ただし、証明が依存しない `informal_past_N` は、上の2つの `UNINITIALIZED_STATE` の対象から外します（2026年12月24日に追加）。InFormal は DUT のすべてのアサーションの `$past`、`|=>`、`##` のためにこのレジスタを作り、どの点のモデルにも入れます。点のモデルで、目標（`bad`）と仮定（`constraint`）から、式の引数と、状態の初期値・次の値を最後までたどり、行き着かないものだけを外します。仮定が読むものは外しません。DUT のレジスタは、行き着かなくても外しません。定義のない節点があってたどれないモデルでは、何も外しません。InFormal は式を簡約せずにモデルに書くので、`$past(x) ^ $past(x)` のように値に影響しない読み方も依存として残ります（`test_history_of_a_property` で確かめます）。外した状態は、点の `proof.unrelated_states` と候補の `unrelated_states` に記録します。`uninitialized_states` にも、これまでどおり残します。
 - 2値のモデルは、RTL をクロックごとの等式として読みます。シミュレーションはプロセスを順に実行するので、X のリテラルも未接続の信号もない RTL でも値が違うことがあります。`UNREACHABLE` の点が1つでもあれば、`analyze` は再生用の kirimasim に DUT だけを `--dump-sir=1` で展開させ、その出力を次の表に照らします。1つでも見つかれば、その実行の `UNREACHABLE` の点をすべて `FOUR_STATE_GAP` で候補にしません。判定は変えません。見つけたものがどの点に影響するかは調べません（2026年12月23日に追加）。
 
@@ -464,6 +469,20 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 6. 候補の `checked_scope` には、目標の条件（次の値の式）と、信号が立ち上がりの時刻スロットでだけ変わることを生成器と文字列の検査に頼ったことを書きます。証拠には試験を流した写しと、トグルの監視の証明書が入ります。
 7. 監視はモジュールの末尾に書くので、条件の名前はモジュールの直下の名前として読まれます。そのため行と分岐の目標も、点の文と、`parent` をたどった文が、`formal.top` のモジュールの直下の手続きのブロック（`always` の類、`initial`、`final`）の中にあり、そのブロックが自分の名前を宣言していなければ使います。それ以外（generate の構文、関数、タスクの中の文、名前を宣言するブロックの中の文）の点は `UNSUPPORTED`（`SCOPE_NOT_SUPPORTED`）で、探しません（U4a の独立レビュー）。
 
+**U4b・U4c の実装（2026年12月31日、生成器の開発版 0.3）**
+
+[式と FSM の例](example-u4/README.md)のように、計画の `code_targets` に `{"kind":"expression","path":"…"}` または `{"kind":"fsm","path":"…"}` を指定します。1計画で生成する目標は1種類です。測定時は式と FSM を同時に選べます。表の `definitions` は式が `code-3`、FSM が `code-4` です。従来のパスだけの指定は行・分岐・トグルに使います。
+
+- **式**　`--expression` はトップの `always_ff` で毎回評価される `if` の条件かノンブロッキング代入の右辺の、2項の論理積・論理和を扱います。位置ごとに全11点を要求し、同じ `left`、`right`、`operator` を照合します。両項の真偽が既知なら探索条件を数え、その他は4値の真理値表で数えます。短絡で未評価の右項と、評価して偽の右項は別の測定点です。X・Z でだけ発生する3点には `condition` がなく、未達なら `FOUR_STATE_ONLY` です。残り8点では、探索条件と独立に作った真理値表の不一致を監視し、その証明書も検査します。片方の項が未知でも起こり得るマスクと右項の決定は、2値の証明だけでは候補を出しません。
+- **FSM**　`--fsm` は同じクロックの `always_ff` で、明示した通常の `case` の各項の中で全体に既知の定数を代入する内部レジスタを扱います。初期値と各代入先が項目の値に含まれること、初期値・幅・宣言名が全点で一致することを確かめます。表の `signal` は宣言名、`initial` は幅付き10進定数です。保持は0回で、初期状態は最初に1回加算します。立ち上がりごとに最後に有効となる代入で次状態を求め、前後の値が異なるときだけ進入先と遷移を数えます。実際に観測した前後の状態と目標の一致は、U4a と同じく別の写しで証明します。クロック間でも変わり得る信号は `FSM_NOT_EDGE_SAMPLED` です。`unknown`、`other` の区分は実測0回を要求し、探索対象外の `FSM_UNCLASSIFIED` とします。
+- **共通**　表の対象となる全点を本体の実測回数と比較します。1点でも異なるとその種類を不合格にします。U3・U4 を通じて、同じ種類の有効な点のうち少なくとも1点で異なる回数を観測することも証明の採用条件です。行・分岐は構造の監視を共有するため一緒に扱います。式と FSM は、環境変数 `UNR_TARGETS` の実行ファイルで元の DUT から表を再生成し、版・各点・条件まで確認します。再生成に失敗した場合は `MAPPING_NOT_PROVEN` で保留します。到達例の再生には元のカウンターを使います。
+
+### U5 の回帰結果との照合（開発版）
+
+ソース名のあるコードの候補には、回帰の測定点の種類・識別子・集計対象かを `regress` に残します。識別子は種類、インスタンス、ソース名、行、列、`ordinal`、`arm` の配列から M3c と同じ方法で算出します。位置が変わらなくても証明条件が変われば再確認が必要です。
+
+[`audit`](example-u5/README.md) は外部の除外1行、レビュー時と現在の `analyze`、回帰の `coverage/code.json` を読みます。除外の `evidence` からレビュー時の出力一覧をハッシュで特定し、両方で証拠と測定点の一致、独立検査済みの候補、3つのキー、ツールと測定条件を確認します。回帰の全体実行で同じビルド、設計、版、点の集計と加算対象の各実測が0回なら `MATCHED`（終了0）、確認できなければ `RECHECK`（終了4）を標準出力に JSON で返します。この処理は承認や除外の適用を行いません。`evidence` の書式は提案です。
+
 ## 8. 運用と受け入れ
 
 初期版は信頼できるローカル入力で動作させます。外部サービスやクラウドへの送信は行いません。実行ログや波形には非公開 RTL の情報が含まれるので、作業ディレクトリに限定します。再現に必要な版、サンプル数、時間制限、実行時間、対象数、結果別の件数は記録します。性能目標値は実測後に設定します。
@@ -474,6 +493,7 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 
 | 版 | 日付 | 変更 |
 |---|---|---|
+| 0.2 追記 | 2026年12月31日 | 第7節に U4b・U4c の対象と照合方法、PR-02 に証明用モデルを縮小する版の入力・状態の検査、IN-01・IN-03 と第7節に U5 の分類・照合を追記 |
 | 0.2 追記 | 2026年12月30日 | `--single-unit` と enum 入力の再生、対応表の `default_parameters` の照合、U4a の目標生成を追記 |
 | 0.2 追記 | 2026年12月30日 | BMC-02 に階層名とメモリー要素の照合、アサーションの診断、初期値に依存する仮定と `unknown_reads` の扱いを追記。U4a にリセットを仮定したトグルの再探索を追記 |
 | 0.2 追記 | 2026年12月24日 | generate ブロックの中のプロパティを、`counts[2].cp` のような相対名で扱う（[#2](https://github.com/kurochan001/kirimasim-unr/issues/2)）。IN-01 の `label`、`formal.assumptions`、`formal.required`、BMC-01 の報告の照合、PR-01 の Tcl と既達の cover の検査が対象。対象にできるのは `formal.top` の generate ブロックの cover だけで、下の階層のものは `SCOPE_NOT_SUPPORTED`。終了値、キー、計画の形式の版は変えていない |

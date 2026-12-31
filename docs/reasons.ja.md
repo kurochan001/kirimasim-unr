@@ -40,7 +40,9 @@
 | `SOURCE_MISMATCH` | `MAPPING_ERROR` | 2 | ファイル、行、列のどれかが違います | 新しいカバレッジから `source` を写し直す |
 | `ARM_MISMATCH` | `MAPPING_ERROR` | 2 | 位置と番号は合いますが、方向が違います | `ordinal` と `arm` を組で写し直す |
 | `DUPLICATE_NAME` | `MAPPING_ERROR` | 2 | 当てはまる行が2つ以上あります | 名前の重複をなくす。ファイルが違うだけなら `source_names` を書く |
-| `UNSUPPORTED_KIND` | `UNSUPPORTED` | 4 | `cover sequence`、bin、cross など、扱わない種類です | 未達のまま残す |
+| `BIN_DEFINITION_MISMATCH` | `MAPPING_ERROR` | 2 | bin の型、名前、必要回数や項目の一覧が合いません | 同じ実行の `instances` と `points` を確認する |
+| `DEFAULT_BIN` | `UNSUPPORTED` | 4 | default bin は割合の分母に入りません | ヒット数は参考にする |
+| `UNSUPPORTED_KIND` | `UNSUPPORTED` | 4 | `cover sequence` や `bin` を指定しない従来の bin・cross などです | [名前と番号を指定できる bin](example-u5/README.md) は計画を更新する |
 | `UNMEASURED` | `UNSUPPORTED` | 4 | kirimasim が数えない点です（宣言の初期化など） | `message` にある kirimasim の理由を見る |
 
 ## 対応範囲の外
@@ -49,7 +51,10 @@
 
 | 理由 | 意味 | 次にすること |
 |---|---|---|
-| `NO_FORMAL_TARGET` | コードの点に対応表がないか、対応表にその点がありません | `unr-targets` で対応表を作る。式・FSM の点と `always_comb` の中の点は対象外 |
+| `NO_FORMAL_TARGET` | コードの点に対応表がないか、対応表にその点がありません。機能 bin・cross は分類までです | `unr-targets` で対応表を作る。式・FSM は[種類を明示した計画](example-u4/README.md)を使う。`always_comb` 内の点は対象外 |
+| `FOUR_STATE_ONLY` | 式の項の区分が X・Z のあるときだけ成立します | 4値シミュレーションで確認する |
+| `FSM_UNCLASSIFIED` | 状態・遷移の `unknown` または `other` です | 初期値と実際の状態の変化を波形で調べる |
+| `FSM_NOT_EDGE_SAMPLED` | 状態レジスタが立ち上がりの間に変わる可能性があります | レジスタの宣言位置と全代入のイベントを確認する |
 | `SOURCE_NOT_SELF_CONTAINED` | DUT が `` `include `` で別のファイルを読みます | 1つのファイルにまとめる |
 | `SOURCE_NOT_IN_DUT` | 点が `formal.source` とは別のファイルにあります | DUT のファイルにある点を選ぶ |
 | `CLOCK_NOT_SUPPORTED` | `posedge clk` 以外のイベントで動く部分があります。非同期リセットも含みます。generate の中の cover では、ブロックの中に `clk` という名前の宣言があるか、ないと確かめられないときも出ます | 対応外。同期リセットの設計なら、クロックを名前で書いているか確かめる |
@@ -121,7 +126,7 @@
 | `PROOF_TIMEOUT` | `INCONCLUSIVE` | 4 | 上流シェルが時間内に終わりません | 同じ |
 | `NO_CERTIFICATE` | `INCONCLUSIVE` | 4 | 到達不能という答えに、検査できる証明書がありません | 答えだけでは使いません。フォークの版を確かめる |
 | `CERTIFICATE_CHECK_TIMEOUT` | `INCONCLUSIVE` | 4 | 証明書の検査が時間内に終わりません | `proof.timeout_s` を延ばす |
-| `MAPPING_NOT_PROVEN` | `INCONCLUSIVE` | 4 | 目標の証明はできましたが、目標が測定点を正しく表すことを確かめきれません | `message` にある欠けた条件を満たす。多くは `code_target_runs` を足すと解決します（[錨](code-coverage.ja.md#錨目標の証明を点の判定に使う条件)） |
+| `MAPPING_NOT_PROVEN` | `INCONCLUSIVE` | 4 | 目標の証明はできましたが、目標が測定点を正しく表すことを確かめきれません | `message` にある欠けた条件を満たす。測定回数が異なる `code_target_runs` を用意する。式・FSM は `UNR_TARGETS` を設定して再生成の成否も確認する（[錨](code-coverage.ja.md#錨目標の証明を点の判定に使う条件)） |
 | `REQUIRED_NOT_CONFIRMED` | `INCONCLUSIVE` | 4 | 必須の cover か既達の cover に、仮定の下で到達することを確かめられません | 時間を延ばす。cover が仮定と合っているか調べる |
 | `OVERCONSTRAINED` | `INCONSISTENT` | 2 | 必須の cover が、仮定の下で到達不能です | 仮定を弱める |
 | `PROOF_AGAINST_WITNESS`、`PROOF_AGAINST_SIMULATION` | `DISAGREEMENT` | 3 | 到達例か既達の記録があるのに、証明は到達不能を示しました | 証拠を残し、モデルの違いを調べる |

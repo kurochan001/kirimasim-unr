@@ -6,6 +6,7 @@ This only tests the selected inputs, initial state, bench and seed.
 """
 
 import argparse
+from dataclasses import replace
 from itertools import product
 import json
 import os
@@ -44,6 +45,9 @@ def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four
         # This diagnostic sweep can still find the shortest real stimulus
         # exposing the difference. Even an empty sweep must report it.
         report["catalog"] = {"status": "MISMATCH", "message": str(error)}
+    model = replace(model, sampling=report["catalog"].get("sampling", {}))
+    if model.sampling.get("line_sites"):
+        report["sample_lines"] = {"trials": 0, "edges": 0, "calls": 0, "skipped": 0}
     limits = {p.target.id: p.bin_row.ref.at_least for p in prep.points if p.target.id in selected}
     for length in range(depth + 1):
         for word in product(alphabet, repeat=length * bits):
@@ -53,8 +57,13 @@ def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four
             record = {"directory": trial.name, "stimulus": stimulus, "edges": length}
             report["trials"] += 1
             try:
-                actual, wave, _ = binsearch.measure(model, simulator, stimulus, length, trial)
+                actual, wave, execution = binsearch.measure(model, simulator, stimulus, length, trial)
                 _, expected = binsearch.sample_counts(model, wave, pattern)
+                if "sample_lines" in report:
+                    totals = report["sample_lines"]
+                    totals["trials"] += 1
+                    for key in ("edges", "calls", "skipped"):
+                        totals[key] += execution["sample_lines"][key]
             except replay.Finding as error:
                 report["failure"] = {**record, "reason": error.reason, "message": error.message}
                 return report

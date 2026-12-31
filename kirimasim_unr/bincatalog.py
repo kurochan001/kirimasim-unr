@@ -144,6 +144,9 @@ def check(simulator: Path, prep: Prepared, spec: BinSearch, directory: Path) -> 
     args = ["--state=4", f"--top={prep.plan.top}", "--dump-sir=1"]
     if "--single-unit" in prep.run.args:
         args.append("--single-unit")
+    # Instrumentation changes the design digest and the instruction index
+    # of a constructor. Reproduce the measured design before resolving either.
+    args.extend(a for a in prep.run.args if a.startswith(("--code-coverage=", "--coverage-scope=")))
     args.extend(prep.run.sources)
     path = directory / "catalog.sir"
     record = {"status": "UNAVAILABLE"}

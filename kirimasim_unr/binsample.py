@@ -76,6 +76,10 @@ def _sites(design: dict, instance: tuple[int, ...]) -> tuple[list, dict[int, dic
     _require(proc["kind"] == "Initial")
     blocks = proc["blocks"]
     new = blocks[block]["instrs"][index]  # already checked by the constructor reader
+    # Only after resolving the construction site in the original instruction
+    # stream may we ignore passive counters for the control-flow checks.
+    if design.get("codeKinds"):
+        blocks = [dict(b, instrs=[x for x in b["instrs"] if x["op"] != "code.hit"]) for b in blocks]
     instructions = [x for b in blocks for x in b["instrs"]]
     save, = [x for x in instructions if x["op"] == "store"
              and x["operands"][1] == {"": "temp", "id": new["result"]}]
@@ -125,7 +129,7 @@ def _inputs(design: dict, ports: dict[int, str], inputs: list) -> tuple[dict[int
     return signals, signals | equal
 
 
-def _pulse(design: dict, blocks: list, entry: dict, path: set[int], high: int) -> dict:
+def _pulse(design: dict, owner: dict, blocks: list, entry: dict, path: set[int], high: int) -> dict:
     """Inspect the clock driver's pulse separately from the sampling predicates.
 
     An active or inactive sample rejoins at high. The clock must start
@@ -137,7 +141,7 @@ def _pulse(design: dict, blocks: list, entry: dict, path: set[int], high: int) -
         clock = _slot(rise["operands"][0])
         writers = [p for p in design["processes"] if any(w["slot"] == clock for w in p["writes"])]
         init, = [p for p in writers if p["kind"] == "StaticInit"]
-        _require(len(writers) == 2 and any(p["blocks"] is blocks for p in writers))
+        _require(len(writers) == 2 and any(p is owner for p in writers))
         first, = init["blocks"]
         start, ret = first["instrs"]
         _require(start["op"] == "store" and _slot(start["operands"][0]) == clock and ret["op"] == "ret"
@@ -303,7 +307,7 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     write = blocks[high]["instrs"][0]
     _require(write["op"] == "store" and ports[_slot(write["operands"][0])] == clock
              and _number(design, write["operands"][1]) == 1)
-    pulse = _pulse(design, blocks, blocks[begin], visited, high)
+    pulse = _pulse(design, design["processes"][instance[1]], blocks, blocks[begin], visited, high)
     if split is None:
         return {"status": "CHECKED", **direct, "clock_write": _position(write), "pulse": pulse}
 
@@ -316,6 +320,41 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
         common = [key for key in selected if left[key] == right[key]]
     return {"status": "UNAVAILABLE", "message": "単一の採取箇所ではないため分岐ごとの採取を別に記録しました",
             "paths": {**split, "clock_write": _position(write), "pulse": pulse, "common": common}}
+
+
+def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
+    """Bind each call and clock store to the counter immediately preceding it.
+
+    A line counter at sample() counts calls, including a call on an inactive
+    covergroup. It cannot by itself show that a bin was sampled or hit.
+    """
+    paths = sampling.get("paths")
+    site = paths or sampling
+    _require(site["pulse"]["status"] == "CHECKED")
+    places = {"rise": site["clock_write"], "fall": site["pulse"]["low_write"]}
+    if paths:
+        places.update({arm: paths[arm]["sample"] for arm in ("then", "else") if paths[arm]})
+    else:
+        places["call"] = site["sample"]
+    _require(len({tuple(p) for p in places.values()}) == len(places))
+    found = {}
+    for block in owner["blocks"]:
+        code = block["instrs"]
+        for hit, instruction in zip(code, code[1:]):
+            if hit["op"] != "code.hit" or len(hit["operands"]) != 1:
+                continue
+            arg, = hit["operands"]
+            point = design["codePoints"][_number(design, arg, 32)]
+            if point["kind"] != "line" or point["reason"]:
+                continue
+            for key, position in places.items():
+                if _position(point) != position:
+                    continue
+                op = "store" if key in ("rise", "fall") else "load"
+                _require(instruction["op"] == op and _position(instruction) == position and key not in found)
+                found[key] = {"source": position, "instance": point["instance"], "ordinal": point["ordinal"]}
+    _require(found.keys() == places.keys())
+    return found
 
 
 def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
@@ -340,4 +379,10 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
         if condition != dict(spec.conditions[key]):
             raise InputError(prep.plan.display, f"bin_search.conditions.{key}",
                              f"展開した採取条件 {condition} と一致しません")
+    if "line" in prep.run.code_kinds:
+        try:
+            result["line_sites"] = _line_sites(design, design["processes"][instance[1]], result)
+        except UNSUPPORTED:
+            # The code coverage scope can omit the testbench.
+            result["line_sites"] = None
     return result

@@ -419,9 +419,13 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                     if sha256_hex(file.path.read_bytes()) != file.sha256:
                         raise InputError(plan.display, "simulation.sources", f"照合中に {file.text} が変わりました")
             if bins and targets:
+                catalog = None
+                if bins.spec.conditions and "line" in prep.run.code_kinds:
+                    catalog = bincatalog.check(simulator, prep, bins.spec, rerun.directory)
+                    bins = replace(bins, sampling=catalog.get("sampling", {}))
                 rerun.record["bin_search"] = binsearch.check_baseline(bins, rerun.directory)
                 if bins.spec.conditions:
-                    rerun.record["bin_search"]["catalog"] = bincatalog.check(
+                    rerun.record["bin_search"]["catalog"] = catalog or bincatalog.check(
                         simulator, prep, bins.spec, rerun.directory)
         except BaseException:
             if rerun:

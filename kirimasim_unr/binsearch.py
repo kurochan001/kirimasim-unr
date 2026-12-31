@@ -67,6 +67,7 @@ class Model:
     spec: BinSearch
     source: bytes
     goals: dict[str, Goal]
+    sampling: dict[str, Any] = field(default_factory=dict)
 
     @property
     def labels(self) -> set[str]:
@@ -155,7 +156,56 @@ def measure(model: Model, simulator: Path, stimulus: str, edges: int,
                 or row.weight != original.bin_row.weight):
             raise _failure(f"{key} の bin を元の測定と照合できません", "REPLAY_MISMATCH")
         hits[key] = row.hits
-    return hits, wave, execution.record()
+    record = execution.record()
+    if model.sampling.get("line_sites"):
+        record["sample_lines"] = check_sample_lines(model, measured, wave)
+    return hits, wave, record
+
+
+def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd) -> dict[str, Any]:
+    """Compare call-site and clock-write counts with independent pre-edge values.
+
+    These are statement executions, not successful bins. An inactive
+    covergroup can receive a call. An absent arm makes no call at all.
+    """
+    plan, sampling = model.prep.plan, model.sampling
+    if measured.design != model.prep.coverage.design or measured.sources != model.prep.coverage.sources:
+        raise _failure("採取の行と元の測定で設計かファイル名が異なります", "REPLAY_MISMATCH")
+    edges = replay.rising_edges(wave, plan.instance, plan.clock)
+    sites = sampling["line_sites"]
+    expected = dict.fromkeys(sites, len(edges))
+    if "paths" in sampling:
+        (signal, wanted), = sampling["paths"]["if_true"].items()
+        variables = [v for v in wave.scope_vars(tuple(plan.instance.split("."))) if v.name == signal]
+        width = next((p.width for p in plan.inputs if p.name == signal), 1)
+        if len(variables) != 1 or variables[0].width != width:
+            raise _failure(f"採取の分岐条件 {signal} を特定できません", "REPLAY_SIGNAL_MISSING")
+        taken = 0
+        for edge in edges:
+            bits = wave.value_before(variables[0].code, edge)
+            if bits is None:
+                raise _failure(f"時刻 {edge} の直前の {signal} がありません")
+            # An unknown comparison takes the else path, even for !signal.
+            if bits == f"{wanted:0{width}b}":
+                taken += 1
+        if "then" in sites:
+            expected["then"] = taken
+        if "else" in sites:
+            expected["else"] = len(edges) - taken
+    observed = {}
+    for key, site in sites.items():
+        rows = [p for p in measured.code or () if p.kind == "line" and p.instance == site["instance"]
+                and p.source == tuple(site["source"]) and p.ordinal == site["ordinal"] and p.arm == ""]
+        if (len(rows) != 1 or rows[0].count is None or not rows[0].source_name or not measured.sources
+                or measured.sources[site["source"][0]] != rows[0].source_name):
+            raise _failure(f"採取の {key} に対応する行を特定できません", "REPLAY_MISMATCH")
+        observed[key] = rows[0].count
+        if observed[key] != expected[key]:
+            raise _failure(f"採取の {key} の実測 {observed[key]} 回と波形から求めた {expected[key]} 回が違います",
+                           "REPLAY_MISMATCH")
+    calls = sum(v for k, v in observed.items() if k in ("then", "else", "call"))
+    return {"status": "CHECKED", "edges": len(edges), "calls": calls,
+            "skipped": len(edges) - calls, "counts": observed}
 
 
 def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict[str, str]:
@@ -215,7 +265,13 @@ def check_baseline(model: Model, directory: Path) -> dict[str, Any]:
         if key in counts and row and counts[key] != row.hits:
             raise InputError(plan.display, "bin_search", f"基準再実行で {key} の実測 {row.hits} 回と"
                              f"立ち上がり直前の条件の {counts[key]} 回が異なります")
-    return {"edges": edges, "hits": counts}
+    result = {"edges": edges, "hits": counts}
+    if model.sampling.get("line_sites"):
+        try:
+            result["sample_lines"] = check_sample_lines(model, model.prep.coverage, wave)
+        except Finding as error:
+            raise InputError(plan.display, "bin_search", f"基準再実行で {error.message}") from None
+    return result
 
 
 def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple[list[dict], dict[str, int]]:
@@ -271,7 +327,9 @@ def check(model: Model, target_id: str, simulator: Path, witness: Witness, direc
             if hits[key] != count:
                 raise _failure(f"{edges} 回の再生で {key} の実測 {hits[key]} 回と条件の {count} 回が異なります",
                                "REACH_TIME_MISMATCH")
+        lines = execution.pop("sample_lines", None)
         runs.append({"edges": edges, "directory": path.name, "execution": execution, "hits": hits,
+                     **({"sample_lines": lines} if lines else {}),
                      "states": states, "assert_failures": []})
     if runs[0]["states"] != runs[1]["states"][:-1]:
         raise _failure("2回の再生で共通部分の波形か該当する bin が変わりました", "REPLAY_MISMATCH")

@@ -5,6 +5,8 @@ initial process. Recognize one direct call, or inspect the two paths of
 an if before the clock write. Only compare a predicate across alternatives
 when both paths call sample with the same predicate. Separately recognize
 a low-initialized clock with one high/low pulse around the active site.
+Several distinct handles may each receive one call in an uninterrupted
+sequence before that pulse. Resolve them by construction site and flow.
 Keep the waveform and real counter checks even for a successful match.
 """
 
@@ -269,6 +271,15 @@ def _jump(blocks: list, index: int) -> int:
     return target["id"]
 
 
+def _clock_after(design: dict, ports: dict[int, str], clock: str, owner: int, blocks: list,
+                 begin: int, visited: set[int], high: int) -> tuple[list[int], dict]:
+    write = blocks[high]["instrs"][0]
+    _require(write["op"] == "store" and ports[_slot(write["operands"][0])] == clock
+             and _number(design, write["operands"][1]) == 1)
+    pulse = _pulse(design, design["processes"][owner], blocks, blocks[begin], visited, high)
+    return _position(write), pulse
+
+
 def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list,
           selected: dict[str, tuple[int, int]]) -> dict:
     blocks, sites = _sites(design, instance)
@@ -304,12 +315,9 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
             visited.add(end)
             split[arm] = call
 
-    write = blocks[high]["instrs"][0]
-    _require(write["op"] == "store" and ports[_slot(write["operands"][0])] == clock
-             and _number(design, write["operands"][1]) == 1)
-    pulse = _pulse(design, design["processes"][instance[1]], blocks, blocks[begin], visited, high)
+    position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
     if split is None:
-        return {"status": "CHECKED", **direct, "clock_write": _position(write), "pulse": pulse}
+        return {"status": "CHECKED", **direct, "clock_write": position, "pulse": pulse}
 
     # Preserve the single-site result. A path comparison is separate evidence
     # and cannot substitute for a pulse check or a replay on the actual bench.
@@ -319,7 +327,35 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
         left, right = split["then"]["conditions"], split["else"]["conditions"]
         common = [key for key in selected if left[key] == right[key]]
     return {"status": "UNAVAILABLE", "message": "単一の採取箇所ではないため分岐ごとの採取を別に記録しました",
-            "paths": {**split, "clock_write": _position(write), "pulse": pulse, "common": common}}
+            "paths": {**split, "clock_write": position, "pulse": pulse, "common": common}}
+
+
+def _sequence(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict) -> dict:
+    """Require one direct call per distinct handle, with no intervening code."""
+    body, = {instance[1] for instance in groups}
+    calls = {}
+    visited = set()
+    for instance, items in groups.items():
+        blocks, sites = _sites(design, instance)
+        (entry, sample), = sites.items()
+        terms, region, end = _call(design, ports, blocks, entry, sample, items)
+        _require(not visited.intersection(region) and end not in region)
+        visited.update(region)
+        conditions = {key: terms[pair] for key, pair in selected[instance].items()}
+        calls[entry] = end, {"instance": list(instance), "sample": _position(sample), "conditions": conditions}
+
+    # The plan's order and the construction order do not determine execution order.
+    begin, = calls.keys() - {end for end, _ in calls.values()}
+    high = begin
+    ordered = []
+    while high in calls:
+        high, call = calls.pop(high)
+        ordered.append(call)
+    _require(not calls and high not in visited)
+    position, pulse = _clock_after(design, ports, clock, body, blocks, begin, visited, high)
+    _require(pulse["status"] == "CHECKED")
+    return {"status": "UNAVAILABLE", "message": "複数のインスタンスの連続した採取を呼び出し順に記録しました",
+            "sequence": {"status": "CHECKED", "calls": ordered, "clock_write": position, "pulse": pulse}}
 
 
 def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
@@ -329,11 +365,13 @@ def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
     covergroup. It cannot by itself show that a bin was sampled or hit.
     """
     paths = sampling.get("paths")
-    site = paths or sampling
+    site = paths or sampling.get("sequence") or sampling
     _require(site["pulse"]["status"] == "CHECKED")
     places = {"rise": site["clock_write"], "fall": site["pulse"]["low_write"]}
     if paths:
         places.update({arm: paths[arm]["sample"] for arm in ("then", "else") if paths[arm]})
+    elif "sequence" in sampling:
+        places.update({f"call_{i}": call["sample"] for i, call in enumerate(site["calls"])})
     else:
         places["call"] = site["sample"]
     _require(len({tuple(p) for p in places.values()}) == len(places))
@@ -359,22 +397,28 @@ def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
 
 def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     try:
-        instance, = groups
+        instance = next(iter(groups))
         widths = {i.name: i.width for i in prep.plan.inputs}
         ports = _ports(design, prep.plan.instance, widths)
         rows = {p.target.id: p.bin_row for p in prep.points if p.bin_row}
-        selected = {}
+        selected = {group: {} for group in groups}
         for key, terms in spec.conditions.items():
             ref = rows[key].ref
-            _require(ref.instance == instance and all(name in ports.values() for name, _ in terms))
-            selected[key] = ref.point, ref.index
-        result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected)
+            _require(all(name in ports.values() for name, _ in terms))
+            selected[ref.instance][key] = ref.point, ref.index
+        if len(groups) == 1:
+            result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance])
+        else:
+            result = _sequence(design, ports, prep.plan.clock, groups, selected)
     except UNSUPPORTED:
         return {"status": "UNAVAILABLE", "message": "直結ポートの採取条件と、単一の採取箇所の直後のクロック代入を確認できません"}
     paths = result.get("paths")
-    conditions = result["conditions"] if not paths else {
-        key: paths["then"]["conditions"][key] for key in paths["common"]
-    }
+    if "sequence" in result:
+        conditions = {k: v for call in result["sequence"]["calls"] for k, v in call["conditions"].items()}
+    elif paths:
+        conditions = {key: paths["then"]["conditions"][key] for key in paths["common"]}
+    else:
+        conditions = result["conditions"]
     for key, condition in conditions.items():
         if condition != dict(spec.conditions[key]):
             raise InputError(prep.plan.display, f"bin_search.conditions.{key}",

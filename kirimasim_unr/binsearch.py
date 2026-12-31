@@ -203,9 +203,10 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
         if observed[key] != expected[key]:
             raise _failure(f"採取の {key} の実測 {observed[key]} 回と波形から求めた {expected[key]} 回が違います",
                            "REPLAY_MISMATCH")
-    calls = sum(v for k, v in observed.items() if k in ("then", "else", "call"))
+    calls = sum(v for k, v in observed.items() if k not in ("rise", "fall"))
+    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else 1
     return {"status": "CHECKED", "edges": len(edges), "calls": calls,
-            "skipped": len(edges) - calls, "counts": observed}
+            "skipped": len(edges) * per_edge - calls, "counts": observed}
 
 
 def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict[str, str]:

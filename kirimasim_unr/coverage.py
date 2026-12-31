@@ -248,7 +248,13 @@ def check_result(plan: Plan, result: InputFile, coverage: InputFile) -> Simulati
     for i, (arg, planned) in enumerate(zip(sources, plan.sources)):
         _same_file(src, "ソース", arg, cwd, planned.path, f"simulation.sources[{i}]")
 
-    if "single-unit" in options and plan.sources[0].path.resolve() != plan.formal_source.path.resolve():
+    if plan.formal_sources:
+        if ("single-unit" in options) != (plan.compilation == "single-unit"):
+            raise InputError(src, "args", "コンパイル単位が formal.compilation と一致しません")
+        for arg, source in zip(sources, plan.formal_sources):
+            if (Path(arg) if cwd is None else cwd / arg).resolve() != source.path.resolve():
+                raise InputError(src, "args", "ソースのパスが formal.sources と一致しません")
+    elif "single-unit" in options and plan.sources[0].path.resolve() != plan.formal_source.path.resolve():
         raise InputError(src, "args", "--single-unit では DUT を先頭のソースにしてください")
     root = Path(options.get("coverage-root", "."))
     dut_name = ""
@@ -260,6 +266,8 @@ def check_result(plan: Plan, result: InputFile, coverage: InputFile) -> Simulati
             pass  # Outside the root: kirimasim writes the empty string.
         except (OSError, RuntimeError) as error:
             raise InputError(src, "args", f"--coverage-root を解決できません（{error}）") from None
+    if plan.formal_sources and not dut_name:
+        raise InputError(src, "args", "複数ファイルでは親のソースを --coverage-root の下に置いてください")
     return SimulationRun(
         tool=dict(tool),
         seed=seed,

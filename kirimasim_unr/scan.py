@@ -11,7 +11,8 @@ import platform
 from dataclasses import dataclass
 from typing import Any
 
-from . import __version__
+from . import __version__, targets as tables
+from .errors import InputError
 from .coverage import (
     MAPPING_ERROR,
     NO_ATTEMPT,
@@ -54,6 +55,16 @@ class Prepared:
     # Instances that a testbench bind adds inside the DUT, by path (kirimasim inspect, analyze only).
     bound: tuple[str, ...] = ()
     input_aliases: tuple[tuple[str, str], ...] = ()  # Input typedefs confirmed by both elaborations.
+    multi_table: tables.Table | None = None
+
+    @property
+    def dut_files(self) -> list[InputFile]:
+        return self.sources[:len(self.plan.formal_sources)] if self.plan.formal_sources else [self.dut]
+
+    def staged_sources(self, parent: bytes) -> tuple[tuple[str, bytes], ...]:
+        """Keep file boundaries and order. Never use a user path as an evidence destination."""
+        return tuple(("dut.sv", parent) if i == self.plan.top_index else (f"source-{i}.sv", item.data)
+                     for i, item in enumerate(self.dut_files))
 
     @property
     def inputs(self) -> list[InputFile]:
@@ -81,8 +92,26 @@ def prepare(plan_text: str) -> Prepared:
     run = check_result(plan, result, coverage_file)
     coverage = check_coverage(coverage_file)
     check_code_selection(run, coverage, f"カバレッジ {coverage_file.text}")
+    multi_table = None
+    if plan.formal_sources:
+        assert plan.code_targets and plan.compilation
+        ordered = tuple((s.text, s.sha256) for s in sources[:len(plan.formal_sources)])
+        if ordered[plan.top_index][1] != dut.sha256:
+            raise InputError(plan.display, "formal.source", "読み込み中に親のソースが変わりました")
+        identity = tables.SourceSet(ordered, plan.compilation, plan.top_index)
+        multi_table = tables.load(plan.code_targets.path, plan.code_targets.text, source_set=identity)
+        if multi_table.top != plan.formal_top or multi_table.clock != plan.clock:
+            raise InputError(plan.display, "code_targets", "対応表の親またはクロックが計画と違います")
+        names = plan.source_names if plan.source_names is not None else coverage.sources
+        if (not coverage.sources or coverage.sources.count(run.dut_name) != 1
+                or not names or names.count(run.dut_name) != 1 or any(
+                    t.source[0] >= len(names) or names[t.source[0]] != run.dut_name for t in plan.targets)):
+            raise InputError(plan.display, "targets", "測定の sources で親のファイル名を一意に照合できません")
+        if any(p.instance == plan.instance and p.source_name != run.dut_name for p in coverage.code or ()):
+            raise InputError(plan.display, "targets", "親の測定点が formal.source と一致しません")
     points, unselected = classify(plan, coverage, run.dut_name)
-    return Prepared(plan_text, plan, result, coverage_file, sources, dut, run, coverage, points, unselected)
+    return Prepared(plan_text, plan, result, coverage_file, sources, dut, run, coverage, points, unselected,
+                    multi_table=multi_table)
 
 
 def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict[str, Any]]:
@@ -93,7 +122,7 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
         p_key = (point_key(prep.coverage.design, target.kind, target.name, row.source,
                            target.ordinal, target.arm, target.bin_ref)
                  if row else None)
-        m_key = model_key(prep.plan, target, [prep.dut.sha256])
+        m_key = model_key(prep.plan, target, [f.sha256 for f in prep.dut_files])
         r_key = (run_key(p_key, m_key, command, prep.input_hashes, prep.plan.canonical_sha256, tools,
                          prep.plan) if p_key else None)
         rows.append({
@@ -124,6 +153,7 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
 def simulation_record(prep: Prepared) -> dict[str, Any]:
     run = prep.run
     return {
+        **({"dut": prep.multi_table.source_set.record()} if prep.multi_table and prep.multi_table.source_set else {}),
         "tool": run.tool,
         "seed": run.seed,
         "options": list(run.options),
@@ -167,6 +197,9 @@ def run_scan(plan_text: str, out_text: str, argv: list[str]) -> ScanOutcome:
     documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,
                                 simulation_record(prep))
     manifest = manifest_base(COMMAND, argv, prep, exit_code)
+    if prep.multi_table:
+        manifest["inputs"].append({"role": "code-targets", "path": prep.multi_table.display,
+                                   "sha256": prep.multi_table.sha256})
 
     out.create()
     publish(out, documents, manifest)

@@ -51,6 +51,7 @@ def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
         hint = {"before_posedge": plan.bin_search.terms(target.id)}
     return digest({
         "key": "model",
+        **plan.source_layout,
         "version": KEY_VERSION,
         "dut_sources": dut_sha256,
         "top": plan.formal_top,
@@ -106,6 +107,7 @@ def search_key(plan: Plan, dut_sha256: list[str], backend: str, tools: dict[str,
     """
     return digest({
         "key": "search",
+        **plan.source_layout,
         "version": KEY_VERSION,
         "dut_sources": dut_sha256,
         "top": plan.formal_top,

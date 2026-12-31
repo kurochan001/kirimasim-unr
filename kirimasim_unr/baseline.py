@@ -36,7 +36,7 @@ def _fail(message: str) -> InputError:
 
 
 def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
-          coverage: dict[str, Any], wave_scope: str | None = None) -> Baseline:
+          coverage: dict[str, Any], wave_scope: str | None = None, *, check_args: bool = False) -> Baseline:
     """Repeat the run; raise InputError (exit 2) when it does not reproduce the inputs.
 
     With ``wave_scope`` (the DUT instance), the run also writes ``wave.vcd`` of
@@ -70,6 +70,8 @@ def rerun(simulator: Path, args: tuple[str, ...], cwd: Path | None, seed: int,
             raise _fail(f"結果ファイルかカバレッジを読めません（{error}）。stderr を確かめてください") from None
         if not successful_rerun(result, execution.returncode):
             raise _fail(f"正常な完走を確認できません（終了値 {execution.returncode}）。結果とエラー件数を確認してください")
+        if check_args and result.get("args") != new_args:
+            raise _fail("再実行の引数が一致しません。入力順とコンパイル単位を確認できません")
         if type(result.get("seed")) is not int or result["seed"] != seed:
             raise _fail(f"seed が {result.get('seed')!r} で、元の実行の {seed} と違います")
         differences = [key for key in COMPARED if new.get(key) != coverage.get(key)]

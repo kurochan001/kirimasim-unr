@@ -74,6 +74,8 @@ from .jsonutil import U32, U64, JsonError, load_json_strict, sha256_hex
 from .plan import TABLE_KINDS, TOGGLE_ARM
 
 SCHEMA = "kirimasim-unr.targets/1"
+MULTI_SCHEMA = "kirimasim-unr.targets/2"
+MULTI_VERSION = "0.5/multi-file/"
 KINDS = TABLE_KINDS
 DEFINITIONS = ("code-1", "code-2", "code-3", "code-4")
 TARGET_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
@@ -154,6 +156,19 @@ class Target:
 
 
 @dataclass(frozen=True)
+class SourceSet:
+    """Identity supplied by the plan and input bytes. Table paths are never opened."""
+
+    ordered: tuple[tuple[str, str], ...]
+    compilation: str
+    top_index: int
+
+    def record(self) -> dict[str, Any]:
+        return {"sources": [{"path": path, "sha256": sha} for path, sha in self.ordered],
+                "compilation": self.compilation}
+
+
+@dataclass(frozen=True)
 class Table:
     display: str
     sha256: str
@@ -165,9 +180,11 @@ class Table:
     targets: tuple[Target, ...]
     data: bytes = field(default=b"", repr=False)  # The file as read, for the evidence.
     default_parameters: dict[str, str] = field(default_factory=dict)
+    source_set: SourceSet | None = None
 
     def record(self) -> dict[str, Any]:
-        return {"sha256": self.sha256, "generator": dict(self.generator), "definitions": self.definitions,
+        return {**(self.source_set.record() if self.source_set else {}),
+                "sha256": self.sha256, "generator": dict(self.generator), "definitions": self.definitions,
                 "targets": len(self.targets)}
 
     def by_id(self) -> dict[str, Target]:
@@ -305,7 +322,7 @@ def _with_children(generator: dict[str, str]) -> bool:
     return generator["name"] == "unr-targets" and generator["version"].startswith(CHILD_VERSION)
 
 
-def load(path: Path, display: str) -> Table:
+def load(path: Path, display: str, *, source_set: SourceSet | None = None) -> Table:
     """Read and check the form of a table (exit 2 when it is malformed)."""
     src = f"対応表 {display}"
     try:
@@ -316,10 +333,11 @@ def load(path: Path, display: str) -> Table:
         doc = load_json_strict(data)
     except JsonError as error:
         raise InputError(src, None, f"JSON として読めません（{error}）") from None
-    if isinstance(doc, dict) and doc.get("schema") == "kirimasim-unr.targets/2":
+    if source_set is None and isinstance(doc, dict) and doc.get("schema") == MULTI_SCHEMA:
         raise InputError(src, "schema", "複数ファイルの対応表 targets/2 は、単一の formal.source を使う計画では"
                          "解析できません。元のファイル順とコンパイル単位で unr-targets --check-table を使ってください")
-    keys = {"schema", "generator", "definitions", "top", "source_sha256", "clock", "targets"}
+    keys = {"schema", "generator", "definitions", "top", "clock", "targets"}
+    keys.update(("sources", "compilation") if source_set else ("source_sha256",))
     if not isinstance(doc, dict) or set(doc) - {"default_parameters"} != keys:
         raise InputError(src, None, "必須の欄は " + "、".join(sorted(keys)) + " で、任意の欄は default_parameters です")
     defaults = doc.get("default_parameters", {})
@@ -327,8 +345,9 @@ def load(path: Path, display: str) -> Table:
             not SIGNAL.fullmatch(name) or not isinstance(bits, str) or not re.fullmatch("[01]{1,64}", bits)
             for name, bits in defaults.items())):
         raise InputError(src, "default_parameters", "パラメーター名ごとに幅1〜64の2進文字列を指定してください")
-    if doc["schema"] != SCHEMA:
-        raise InputError(src, "schema", f"{SCHEMA} ではありません")
+    schema = MULTI_SCHEMA if source_set else SCHEMA
+    if doc["schema"] != schema:
+        raise InputError(src, "schema", f"{schema} ではありません")
     generator = doc["generator"]
     if not isinstance(generator, dict) or set(generator) != {"name", "version"}:
         raise InputError(src, "generator", "name と version だけを持つオブジェクトが必要です")
@@ -338,7 +357,16 @@ def load(path: Path, display: str) -> Table:
     children = _with_children(generator)
     if children and doc["definitions"] != "code-1":
         raise InputError(src, "definitions", "--with-children は code-1 の行・分岐専用です")
-    source_sha256 = doc["source_sha256"]
+    if source_set:
+        for key, expected in source_set.record().items():
+            if doc[key] != expected:
+                raise InputError(src, key, "DUT のファイル名・順序・SHA-256 またはコンパイル単位が計画と違います")
+        if (doc["definitions"] != "code-1" or generator["name"] != "unr-targets"
+                or not generator["version"].startswith(MULTI_VERSION)):
+            raise InputError(src, "generator", "複数ファイルは unr-targets --top-only の code-1 専用です")
+        source_sha256 = source_set.ordered[source_set.top_index][1]
+    else:
+        source_sha256 = doc["source_sha256"]
     if not isinstance(source_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
         raise InputError(src, "source_sha256", "DUT のソースの SHA-256（16進の小文字64桁）が必要です")
     rows = doc["targets"]
@@ -350,10 +378,14 @@ def load(path: Path, display: str) -> Table:
     expression_table = doc["definitions"] == "code-3"
     fsm_table = doc["definitions"] == "code-4"
     row_keys = {"id", "kind", "instance", "line", "column", "ordinal", "arm"}
+    if source_set:
+        row_keys.add("source_index")
     for i, row in enumerate(rows):
         where = f"targets[{i}]"
         if not isinstance(row, dict) or not row_keys <= set(row):
             raise InputError(src, where, "必須の欄は " + "、".join(sorted(row_keys)) + " です")
+        if source_set and (type(row["source_index"]) is not int or row["source_index"] != source_set.top_index):
+            raise InputError(src, f"{where}.source_index", "入力順で数えた親モジュールのファイル番号と違います")
         if expression_table:
             fields = row_keys | {"left", "right", "operator"}
             if row["kind"] != "expression" or not fields <= set(row) <= fields | {"condition"}:
@@ -461,7 +493,7 @@ def load(path: Path, display: str) -> Table:
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", value):
             raise InputError(src, name, "識別子が必要です")
     return Table(display, sha256_hex(data), generator, doc["definitions"], top, clock, source_sha256,
-                 tuple(targets), data, defaults)
+                 tuple(targets), data, defaults, source_set)
 
 
 def check_table(table: Table, formal_top: str, clock: str, dut_sha256: str, dut_text: str) -> None:
@@ -547,7 +579,7 @@ def check_mapping(table: Table, code: tuple[Any, ...], dut: str, dut_name: str =
             # targets/1 carries no file names. Never let a later row replace
             # another file's counts in a proof, even when scan can tell them apart.
             check.fail(target, "DUPLICATE_NAME", f"対応表の {target.id} が複数のファイルの点に一致します")
-        elif point.source_name and point.source_name != dut_name:
+        elif (table.source_set or point.source_name) and (not dut_name or point.source_name != dut_name):
             check.fail(target, "SOURCE_MISMATCH", f"対応表の {target.id} の位置が formal.source と違います")
         elif point.arm != target.arm:
             check.fail(target, ARM_MISMATCH,
@@ -789,12 +821,16 @@ class MonitorRun:
 
 
 def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_arg: str, monitored: str,
-                 work: Path) -> MonitorRun:
+                 work: Path, *, identify: bool = False) -> MonitorRun:
     """Run the test again with the DUT source replaced by the monitored copy (written to ``work``)."""
     work.mkdir(parents=True)
     (work / "dut.sv").write_text(monitored, encoding="utf-8")
-    new_args = []
+    # The monitored file lives outside the original coverage root. Give it
+    # its own root so that its points have a verifiable nonempty file name.
+    new_args = [f"--coverage-root={work}"] if identify else []
     for arg in args:
+        if identify and arg.startswith("--coverage-root="):
+            continue
         if arg == dut_arg:
             arg = str(work / "dut.sv")
         elif arg.startswith("--coverage="):
@@ -802,7 +838,8 @@ def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_a
         elif arg.startswith("--result="):
             arg = f"--result={work / 'result.json'}"
         new_args.append(arg)
-    display = ["kirimasim", *("<monitors>/dut.sv" if a == str(work / "dut.sv")
+    display = ["kirimasim", *("--coverage-root=<monitors>" if identify and a.startswith("--coverage-root=")
+                              else "<monitors>/dut.sv" if a == str(work / "dut.sv")
                               else "--coverage=<monitors>/coverage.json" if a.startswith("--coverage=")
                               else "--result=<monitors>/result.json" if a.startswith("--result=")
                               else a for a in new_args)]
@@ -816,7 +853,8 @@ def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_a
     except (OSError, JsonError) as error:
         record["problem"] = f"監視を加えた実行の結果ファイルかカバレッジを読めません（{error}）"
         return MonitorRun(work, record, None)
-    if not successful_rerun(result, execution.returncode):
+    if (not successful_rerun(result, execution.returncode)
+            or (identify and result.get("args") != new_args)):
         record["problem"] = "監視を加えた実行が正常に完走しませんでした"
     if not isinstance(coverage, dict) or not isinstance(coverage.get("code"), dict):
         record["problem"] = "監視を加えた実行のカバレッジにコードの点がありません"
@@ -824,12 +862,20 @@ def run_monitors(simulator: Path, args: tuple[str, ...], cwd: Path | None, dut_a
     return MonitorRun(work, record, coverage)
 
 
-def _monitor_counts(coverage: dict[str, Any], labels: set[str]) -> tuple[dict[tuple, int], dict[str, int]]:
+def _monitor_counts(coverage: dict[str, Any], labels: set[str],
+                    parent: str = "") -> tuple[dict[tuple, int], dict[str, int]]:
     """Never pick the last of two rows whose file numbers cannot be compared across runs."""
     code, directives = coverage.get("code"), coverage.get("directives")
     points = code.get("points") if isinstance(code, dict) else None
     if not isinstance(points, list) or not isinstance(directives, list):
         raise ValueError("code.points または directives が配列ではありません")
+    def check_parent(row: dict[str, Any]) -> None:
+        names, source = coverage.get("sources"), row.get("source")
+        if (not isinstance(names, list) or names.count("dut.sv") != 1
+                or not isinstance(source, list) or len(source) != 3 or type(source[0]) is not int
+                or source[0] != names.index("dut.sv")):
+            raise ValueError("監視付きの測定で親のファイル名を確認できません")
+
     measured = {}
     for i, row in enumerate(points):
         source = row.get("source") if isinstance(row, dict) else None
@@ -838,6 +884,8 @@ def _monitor_counts(coverage: dict[str, Any], labels: set[str]) -> tuple[dict[tu
                 or any(not isinstance(row.get(k), str) for k in ("kind", "instance", "arm"))
                 or type(row.get("count")) is not int or not 0 <= row["count"] <= U64):
             raise ValueError(f"code.points[{i}] の識別子または回数が不正です")
+        if parent and row["instance"] == parent:
+            check_parent(row)
         key = (row["kind"], row["instance"], source[1], source[2], row["ordinal"], row["arm"])
         if key in measured:
             raise ValueError(f"code.points[{i}] と同じ位置・番号・向きの点が複数あります")
@@ -847,6 +895,8 @@ def _monitor_counts(coverage: dict[str, Any], labels: set[str]) -> tuple[dict[tu
         if not isinstance(row, dict) or not isinstance(row.get("name"), str) or row["name"] not in labels:
             continue
         name, count = row["name"], row.get("successes")
+        if parent:
+            check_parent(row)
         if name in successes:
             raise ValueError(f"監視 {name} の行が複数あります")
         if row.get("kind") != "cover-property" or type(count) is not int or not 0 <= count <= U64:
@@ -867,7 +917,7 @@ def check_counts(table: Table, check: Check, code: tuple[Any, ...], dut: str, ru
         if len(original) != sum(p.count is not None for p in code):
             raise ValueError("元の測定に同じ位置・番号・向きの点が複数あります")
         labels = {f"{dut}.{t.label}" for t in table.targets} | {f"{dut}.{n}" for n in table.monitor_labels()}
-        monitored, successes = _monitor_counts(run.coverage, labels)
+        monitored, successes = _monitor_counts(run.coverage, labels, dut if table.source_set else "")
     except ValueError as error:
         counts["status"] = "NOT_RUN"
         counts["message"] = str(error)
@@ -987,6 +1037,31 @@ def regenerate(table: Table, kind: str, source: bytes, work: Path) -> dict[str, 
     return record
 
 
+def _check_source_set(table: Table, plan: Any, work: Path) -> dict[str, Any]:
+    """Require the producer to reproduce the exact bytes with the plan's ordered paths."""
+    tool = Path(os.environ.get("UNR_TARGETS", "")).absolute()
+    if not tool.is_file() or not os.access(tool, os.X_OK):
+        raise InputError(table.display, "generator", "複数ファイルの照合には UNR_TARGETS が必要です")
+    work.mkdir()
+    saved = work / "table.json"
+    saved.write_bytes(table.data)
+    flags = ["--top-only"]
+    if plan.compilation == "single-unit":
+        flags.append("--single-unit")
+    modes = table.generator["version"].removeprefix(MULTI_VERSION)
+    for option in ("with-properties", "skip-conditional"):
+        if modes.startswith(option + "/"):
+            flags.append("--" + option)
+            modes = modes.removeprefix(option + "/")
+    args = [*flags, plan.formal_top, plan.clock, *(s.text for s in plan.formal_sources)]
+    run = procs.run([str(tool), f"--check-table={saved}", *args], plan.path.parent, MONITOR_TIMEOUT_S,
+                    work / "stdout.txt", work / "stderr.txt", ["unr-targets", "--check-table=<table>", *args])
+    if run.timed_out or run.returncode != 0:
+        raise InputError(table.display, "targets", "元の全ファイルからの再生成と対応表が一致しません")
+    return {"status": "CHECKED", "sha256": sha256_hex(tool.read_bytes()), "execution": run.record(),
+            "table_sha256": table.sha256}
+
+
 def _distinct_counts(table: Table, dut: str, runs: list[tuple[Any, ...]], failed: set[str]) -> dict[str, int]:
     """Count different observations of usable targets. File names and unrelated points cannot add evidence."""
     groups: dict[str, list[tuple]] = {}
@@ -1017,6 +1092,8 @@ def check(table: Table, prep: Any, simulator: Path, work: Path,
     check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
     code = prep.coverage.code or ()
     result = check_mapping(table, code, plan.instance, prep.run.dut_name)
+    if table.source_set:
+        result.record["regeneration"] = _check_source_set(table, plan, work.parent / "regenerated")
     if table.with_children:
         # Two siblings can have identical coordinates and counts. Bind every
         # path and condition to the elaboration before inserting monitors.
@@ -1026,14 +1103,15 @@ def check(table: Table, prep: Any, simulator: Path, work: Path,
             raise InputError(table.display, "targets", reproduced["problem"])
         result.record["regeneration"] = reproduced
     monitored, line = monitor_source(dut_text, table, plan.clock)
-    run = run_monitors(simulator, prep.run.args, prep.run.directory, dut_argument(plan, prep.run), monitored, work)
+    run = run_monitors(simulator, prep.run.args, prep.run.directory, dut_argument(plan, prep.run), monitored, work,
+                       identify=bool(table.source_set))
     result.record["monitor"] = dict(run.record, line=line)
     check_counts(table, result, code, plan.instance, run, line)
     others = []
     for n, (name, simulation, measured) in enumerate(more, 2):
         sub = check_mapping(table, measured, plan.instance, simulation.dut_name)
         sub_run = run_monitors(simulator, simulation.args, simulation.directory, dut_argument(plan, simulation),
-                               monitored, work.parent / f"{work.name}-{n}")
+                               monitored, work.parent / f"{work.name}-{n}", identify=bool(table.source_set))
         check_counts(table, sub, measured, plan.instance, sub_run, line)
         for target_id, (reason, message) in sub.problems.items():
             result.problems.setdefault(target_id, (reason, f"{name} の実行で: {message}"))

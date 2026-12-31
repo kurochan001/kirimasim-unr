@@ -84,7 +84,7 @@ class Search:
     """One checker's run and what it says about each searched point."""
 
     backend: Backend
-    executable: Path
+    executable: Path | None
     run: BackendRun | None = None
     problem: Problem | None = None
     evidence: str = ""
@@ -122,7 +122,8 @@ class Generated:
         goal = self.goals.get(point_id)
         if goal is None:
             return None
-        return CodeGoal(goal.kind, goal.instance, goal.line, goal.column, goal.ordinal, goal.arm, (goal.kind,))
+        return CodeGoal(goal.kind, goal.instance, goal.line, goal.column, goal.ordinal, goal.arm, (goal.kind,),
+                        "dut.sv" if self.table.source_set else "")
 
 
 def _label(point: PointResult, generated: Generated | None) -> str:
@@ -227,6 +228,17 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     code_points: list[PointResult] = []
     clocks = screen.check_clocks(dut_text, plan.clock)
     partial = screen.check_self_contained(dut_text)
+    if plan.formal_sources:
+        for file in prep.dut_files:
+            try:
+                text = file.data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise InputError(file.text, None, "UTF-8 として読めません") from None
+            clocks = clocks or screen.check_clocks(text, plan.clock)
+            if screen.check_self_contained(text):
+                partial = f"{file.text} が `include で計画にないテキストを読み込むおそれがあります"
+            if any(token in text for token in ("`__FILE__", "`line")):
+                partial = f"{file.text} のファイル名や行番号を変更せずに再生できません"
     for point in prep.points:
         if point.scan != MISS:
             outcomes[point.target.id] = _scan_outcome(point)
@@ -299,7 +311,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             targets = []
         else:
             bins = binsearch.build(prep, dut_text, targets)
-    if code_points:
+    if code_points or prep.multi_table:
         generated = _generated(prep, dut_text, code_points, outcomes)
         targets += [p for p in code_points if p.target.id in generated.goals]
 
@@ -308,12 +320,16 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     searches: list[Search] = []
     tools: dict[str, Any] = {"kirimasim-unr": __version__, "simulator": prep.run.tool}
     shell = check_tools = inductor = None
-    if targets:
-        for name in plan.backends:
+    if targets or plan.formal_sources:
+        for name in (plan.backends if targets else ()):
             backend = backends.BACKENDS[name]
-            searches.append(Search(backend, _checker(backend, executables)))
+            executable = None if plan.formal_sources and name != "native" else _checker(backend, executables)
+            searches.append(Search(backend, executable))
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（再生用）")
         for search in searches:
+            if search.executable is None:
+                tools[search.backend.name] = {}
+                continue
             files = [search.executable] + [search.executable.parent / c for c in search.backend.companions]
             tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
         tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
@@ -331,10 +347,12 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                 tools["proof"]["induction"] = sha256_hex(inductor.read_bytes())
 
     inspection = None
-    if targets:
+    if targets or plan.formal_sources:
         # kirimasim inspect (P8 M1): the plan against the simulated instance and the DUT alone.
         assert simulator is not None
         inspection = design.inspect(simulator, plan, prep.run)
+        if plan.formal_sources and not inspection.checked:
+            raise InputError(plan.display, "formal.sources", "複数ファイルの DUT の階層を確認できません")
         prep = replace(prep, bound=inspection.bound, input_aliases=inspection.input_aliases)
         _check_required(plan, _covers(prep))
         if bins and not inspection.checked and inspection.unsupported is None:
@@ -358,7 +376,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             targets = [p for p in targets if p.target.id not in generated.goals]
             generated = None
 
-    if generated is not None and any(p.target.id in generated.goals for p in targets):
+    # Even if all selected points were hit, verify the multi-file inputs and counts.
+    check_multi = prep.multi_table and not partial and not clocks and inspection and not inspection.unsupported
+    if generated is not None and (check_multi or any(p.target.id in generated.goals for p in targets)):
         # The table against the measurement and a re-run with the monitors (U3a), before any search.
         assert simulator is not None and inspection is not None
         generated.work = tables.temporary_directory()
@@ -380,13 +400,24 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     if executables.rerun_baseline and simulator is None:
         simulator = _executable(executables.kirimasim, "KIRIMASIM", "--kirimasim", "kirimasim（基準再実行用）")
     rerun = None
-    if executables.rerun_baseline:
+    if executables.rerun_baseline or plan.formal_sources:
         assert simulator is not None
         original = load_json(prep.coverage_file.data, f"カバレッジ {prep.coverage_file.text}")
         # Compare invariants or explicit bin conditions with the DUT's waveform.
         try:
             rerun = baseline.rerun(simulator, prep.run.args, prep.run.directory, prep.run.seed, original,
-                                   plan.instance if (plan.proof or bins) and targets else None)
+                                   plan.instance if (plan.proof or bins) and targets else None,
+                                   check_args=bool(plan.formal_sources))
+            if plan.formal_sources:
+                if generated:
+                    for i, (_, run, _, _, coverage) in enumerate(generated.more, 2):
+                        extra = baseline.rerun(simulator, run.args, run.directory, run.seed,
+                                               load_json(coverage.data, coverage.text), check_args=True)
+                        baseline.move_into(extra, rerun.directory / f"run-{i}")
+                        rerun.record.setdefault("more_runs", []).append(dict(extra.record, evidence=f"run-{i}/"))
+                for file in prep.sources:
+                    if sha256_hex(file.path.read_bytes()) != file.sha256:
+                        raise InputError(plan.display, "simulation.sources", f"照合中に {file.text} が変わりました")
             if bins and targets:
                 rerun.record["bin_search"] = binsearch.check_baseline(bins, rerun.directory)
                 if bins.spec.conditions:
@@ -503,7 +534,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     documents = build_documents(COMMAND, exit_code, rows, prep.points, prep.unselected,
                                 simulation_record(prep), outcomes, {"analysis": analysis}, review)
     conditions = {"executables": {
-        **{s.backend.name: str(s.executable) for s in searches},
+        **{s.backend.name: str(s.executable) for s in searches if s.executable is not None},
         "kirimasim": str(simulator) if simulator else None,
         **({"informal_shell": str(shell), "proof_tools": str(check_tools.directory)} if check_tools else {}),
         **({"induction": str(inductor)} if inductor else {}),
@@ -714,12 +745,27 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         model_path, model_sha, monitors = generated.path, sha256_hex(generated.source), generated.labels()
     elif bins:
         model_path, model_sha, monitors = out.path / binsearch.SOURCE, sha256_hex(bins.source), bins.labels
-    key = search_key(plan, [model_sha], backend.name, tools[backend.name])
+    staged = ()
+    if plan.formal_sources:
+        assert generated is not None and generated.path is not None
+        staged = prep.staged_sources(generated.source)
+    hashes = [sha256_hex(data) for _, data in staged] if staged else [model_sha]
+    key = search_key(plan, hashes, backend.name, tools[backend.name])
     evidence = out.path / "evidence" / key
     evidence.mkdir(parents=True)
     search.evidence = f"evidence/{key}/"
-    run = backends.run(backend, search.executable, plan.formal_top, plan.depth, model_path,
-                       evidence, plan.timeout_s, plan.native_budget if backend.name == "native" else None)
+    if search.executable is None:
+        run = BackendRun(backend, evidence / backend.name, problem=Problem(
+            "UNSUPPORTED", "MULTIPLE_SOURCES_UNSUPPORTED", EXIT_UNDECIDED,
+            "この検証器では複数ファイルのコンパイル単位を保持できません"))
+    else:
+        for name, data in staged:
+            write_file(evidence / name, data)
+        run = backends.run(backend, search.executable, plan.formal_top, plan.depth, model_path,
+                           evidence, plan.timeout_s, plan.native_budget if backend.name == "native" else None,
+                           sources=tuple(name for name, _ in staged), compilation=plan.compilation)
+        if staged and any((evidence / name).read_bytes() != data for name, data in staged):
+            run.problem = Problem("ERROR", "INPUT_CHANGED", EXIT_FAILURE, "探索中に DUT が変わりました")
     search.run = run
     problem = run.problem
     copied = run.directory / "design.sv"
@@ -746,6 +792,9 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
     analysis["backends"][backend.name] = summary
     _write_json(evidence / "invocation.json", {
         "backend": backend.name,
+        **({"compilation": plan.compilation, "sources": [
+            {"path": file.text, "staged": name, "original_sha256": file.sha256, "sha256": sha}
+            for file, (name, _), sha in zip(prep.dut_files, staged, hashes, strict=True)]} if staged else {}),
         "execution": run.execution.record() if run.execution else None,
         "executables": tools[backend.name],
         "timeout_s": plan.timeout_s,
@@ -777,6 +826,8 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
         assumptions=frozenset(plan.assumptions),
         version=__version__,
         enum_inputs=replay.enum_inputs(dut_text, prep.input_aliases),
+        sources=prep.staged_sources(prep.dut.data) if staged else (),
+        compilation=plan.compilation,
     )
     for point in targets:
         target = point.target
@@ -897,7 +948,7 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
     """Read the plan's target table and find the target of each missed code point (U3b)."""
     plan = prep.plan
     assert plan.code_targets is not None
-    table = tables.load(plan.code_targets.path, plan.code_targets.text)
+    table = prep.multi_table or tables.load(plan.code_targets.path, plan.code_targets.text)
     tables.check_table(table, plan.formal_top, plan.clock, prep.dut.sha256, dut_text)
 
     def check_kinds(kinds: tuple[str, ...]) -> None:
@@ -924,6 +975,10 @@ def _generated(prep: Prepared, dut_text: str, points: list[PointResult],
                                                 "（code_target_runs には同じ設計の別の実行を書きます）")
         if measured.code is None:
             raise InputError(display, "code", "--code-coverage を付けていない実行です")
+        if plan.formal_sources and (not measured.sources or measured.sources.count(run.dut_name) != 1
+                                    or any(p.instance == plan.instance and p.source_name != run.dut_name
+                                           for p in measured.code)):
+            raise InputError(display, "sources", "追加測定で親のファイル名を一意に照合できません")
         check_kinds(measured.code_kinds)
         more.append((result_file.text, run, measured, result_input, coverage_input))
     by_key = {t.key: t for t in table.targets}

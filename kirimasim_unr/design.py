@@ -87,15 +87,17 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
     queries: dict[str, Any] = {}
     documents: dict[str, Any] = {}
     unit = ["--single-unit"] if "--single-unit" in run.options else []
+    sources = plan.formal_sources or (plan.formal_source,)
+    dut_options = [f"--top={plan.formal_top}", *(unit if plan.formal_sources else [])]
     calls = {
         # The simulated instance, as the original run elaborated it.
         "simulation": ([f"--top={plan.top}", *unit, *run.sources, f"--instance={plan.instance}", "--depth=all"],
                        [f"--top={plan.top}", *unit, *run.sources, f"--instance={plan.instance}", "--depth=all"],
                        run.directory),
         # The DUT alone, as the checkers and the replay elaborate it.
-        "dut": ([f"--top={plan.formal_top}", str(plan.formal_source.path), f"--instance={plan.formal_top}",
+        "dut": ([*dut_options, *(str(s.path) for s in sources), f"--instance={plan.formal_top}",
                  "--depth=all"],
-                [f"--top={plan.formal_top}", plan.formal_source.text, f"--instance={plan.formal_top}",
+                [*dut_options, *(s.text for s in sources), f"--instance={plan.formal_top}",
                  "--depth=all"], None),
     }
     for name, (args, shown, cwd) in calls.items():
@@ -129,6 +131,17 @@ def _inspect(simulator: Path, plan: Plan, run: SimulationRun, work: Path) -> Ins
     simulated_tree = _tree(documents["simulation"], plan.instance, f"{source}（simulation）")
     alone_tree = _tree(documents["dut"], plan.formal_top, f"{source}（dut）")
     simulated, alone = simulated_tree[""], alone_tree[""]
+    if plan.formal_sources:
+        root_file = _file(alone, work)
+        if root_file is None or root_file.resolve() != plan.formal_source.path.resolve():
+            raise InputError(plan.display, "formal.source", "親モジュールの定義を確認できません（kirimasim inspect）")
+        known = {s.path.resolve() for s in plan.formal_sources}
+        for name, node in alone_tree.items():
+            left = _file(simulated_tree.get(name, {}), run.directory or work)
+            right = _file(node, work)
+            if left is None or right is None or left.resolve() != right.resolve() or right.resolve() not in known:
+                raise InputError(plan.display, "formal.sources",
+                                 f"{name or plan.formal_top} の定義元が一致しません（kirimasim inspect）")
     if simulated.get("definition") != plan.formal_top:
         raise InputError(plan.display, "formal.top",
                          f"simulation.instance {plan.instance} は {simulated.get('definition')!r} のインスタンスで、"

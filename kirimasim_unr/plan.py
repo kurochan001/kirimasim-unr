@@ -209,6 +209,20 @@ class Plan:
     native_budget: NativeBudget | None = None
     code_target_kind: str | None = None
     bin_search: BinSearch | None = None
+    # Opt in explicitly. formal.source still identifies the file containing the top.
+    formal_sources: tuple[PlanFile, ...] = ()
+    compilation: str | None = None
+
+    @property
+    def top_index(self) -> int:
+        return self.formal_sources.index(self.formal_source) if self.formal_sources else 0
+
+    @property
+    def source_layout(self) -> dict[str, Any]:
+        if not self.formal_sources:
+            return {}
+        return {"compilation": self.compilation, "paths": [s.text for s in self.formal_sources],
+                "top_index": self.top_index}
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -271,12 +285,26 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         "formal",
         ("top", "source", "clock", "edge", "initial", "inputs", "assumptions", "depth", "backends",
          "timeout_s"),
-        ("assumption_roles", "required", "parameter_overrides", "native_budget", "native_antecedents"),
+        ("assumption_roles", "required", "parameter_overrides", "native_budget", "native_antecedents",
+         "sources", "compilation"),
     )
     formal_top = _identifier(formal["top"], display, "formal.top")
     formal_source = _plan_file(formal["source"], display, "formal.source", base)
     if not any(os.path.samefile(formal_source.path, s.path) for s in sources):
         raise InputError(display, "formal.source", "simulation.sources に含まれる DUT のファイルではありません")
+    formal_sources: tuple[PlanFile, ...] = ()
+    compilation = formal.get("compilation")
+    if "sources" in formal or "compilation" in formal:
+        ordered = require_list(formal.get("sources"), display, "formal.sources")
+        if compilation not in ("file-units", "single-unit"):
+            raise InputError(display, "formal.compilation", "file-units か single-unit を指定してください")
+        formal_sources = sources[:len(ordered)]
+        if len(ordered) < 2 or ordered != [s.text for s in formal_sources]:
+            raise InputError(display, "formal.sources", "simulation.sources の先頭から同じ順で DUT の2ファイル以上が必要です")
+        if formal_source not in formal_sources:
+            raise InputError(display, "formal.source", "formal.sources に親モジュールのファイルが必要です")
+        if any(s.text.startswith(("-", "+", "@")) for s in formal_sources):
+            raise InputError(display, "formal.sources", "オプションと区別できるパスを指定してください")
     clock = _fixed(formal["clock"], display, "formal.clock", "clk")
     edge = _fixed(formal["edge"], display, "formal.edge", "posedge")
     initial = _fixed(formal["initial"], display, "formal.initial", "declared_or_free")
@@ -356,6 +384,11 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
                         + [(f"code_target_runs[{i}].{name}", f) for i, pair in enumerate(runs)
                            for name, f in zip(("result", "coverage"), pair)])
 
+    if formal_sources and (code_targets is None or code_target_kind or proof or assumptions or required
+                           or any(t.kind not in ("line", "branch") or t.name != instance for t in targets)):
+        raise InputError(display, "formal.sources",
+                         "複数ファイルは親の行・分岐の code_targets による探索専用です。仮定・必須の cover・証明は扱えません")
+
     return Plan(
         display=display,
         path=path,
@@ -368,6 +401,8 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         sources=sources,
         formal_top=formal_top,
         formal_source=formal_source,
+        formal_sources=formal_sources,
+        compilation=compilation,
         clock=clock,
         edge=edge,
         initial=initial,

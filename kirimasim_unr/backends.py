@@ -133,11 +133,20 @@ class BackendRun:
 
 
 def run(backend: Backend, executable: Path, top: str, depth: int, source: Path, evidence: Path,
-        timeout_s: int, native_budget: NativeBudget | None = None) -> BackendRun:
+        timeout_s: int, native_budget: NativeBudget | None = None, *,
+        sources: tuple[str, ...] = (), compilation: str | None = None) -> BackendRun:
     """Run one checker into ``evidence/<backend>`` and check what it wrote."""
     directory = evidence / backend.name
     argv = [str(executable), top, str(depth), str(source), str(directory)]
     display = [backend.command, top, str(depth), "<formal.source>", backend.name]
+    if sources:
+        assert backend.name == "native" and compilation in ("file-units", "single-unit")
+        argv[3] = display[3] = sources[0]
+        flags = ["--single-unit"] if compilation == "single-unit" else []
+        for name in sources[1:]:
+            flags.extend(["--source", name])
+        argv += flags
+        display += flags
     if native_budget:
         assert backend.name == "native"
         argv += native_budget.arguments()
@@ -146,6 +155,10 @@ def run(backend: Backend, executable: Path, top: str, depth: int, source: Path, 
     result.execution = procs.run(argv, evidence, timeout_s, evidence / "stdout.txt",
                                  evidence / "stderr.txt", display)
     result.problem = _check(result, top, depth)
+    if sources and result.report and (result.problem is None or result.problem.verdict == "INCONSISTENT"):
+        if result.report.get("sources") != list(sources) or result.report.get("compilation") != compilation:
+            result.problem = Problem("UNSUPPORTED", "SOURCE_SET_UNCONFIRMED", EXIT_UNDECIDED,
+                                     "検証器が読んだファイルの順序・コンパイル単位を確認できません")
     unsafe = remove_unsafe(directory)
     if unsafe:
         result.problem = Problem(

@@ -264,6 +264,7 @@ class CodeGoal:
     ordinal: int
     arm: str
     kinds: tuple[str, ...]
+    source_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -277,13 +278,21 @@ class ReplayContext:
     assumptions: frozenset[str]
     version: str
     enum_inputs: dict[str, str] = field(default_factory=dict)
+    sources: tuple[tuple[str, bytes], ...] = ()
+    compilation: str | None = None
 
 
 def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path,
             code: CodeGoal | None = None) -> ReplayRun:
     tb = testbench_name(ctx.formal_top)
     directory.mkdir()
-    (directory / "dut.sv").write_bytes(ctx.dut_bytes)
+    sources = ctx.sources or (("dut.sv", ctx.dut_bytes),)
+    for name, data in sources:
+        (directory / name).write_bytes(data)
+    if ctx.enum_inputs and ctx.compilation == "file-units":
+        raise Finding("UNSUPPORTED", "REPLAY_UNIT_MISMATCH", EXIT_UNDECIDED,
+                      "列挙型の入力の再生には単一コンパイル単位が必要です")
+    single_unit = ctx.compilation == "single-unit" or ctx.enum_inputs
     (directory / "tb.sv").write_text(
         testbench(tb, ctx.formal_top, ctx.clock, witness, edges, ctx.version, ctx.dut_text, ctx.enum_inputs),
         encoding="utf-8")
@@ -292,11 +301,14 @@ def _replay(ctx: ReplayContext, witness: Witness, edges: int, directory: Path,
     measure = [f"--code-coverage={','.join(code.kinds)}"] if code is not None else []
     argv = [f"--top={tb}", "--state=4", "--fail-on-error", f"-Wno-{UNCONNECTED_OUTPUT}", *measure, "--wave=wave.vcd",
             "--coverage=coverage.json", "--result=result.json",
-            *(["--single-unit"] if ctx.enum_inputs else []), "dut.sv", "tb.sv"]
+            *(["--single-unit"] if single_unit else []), *(name for name, _ in sources), "tb.sv"]
     run = ReplayRun(edges, directory)
     run.execution = procs.run([str(ctx.simulator), *argv], directory, REPLAY_TIMEOUT_S,
                               directory / "stdout.txt", directory / "stderr.txt", ["kirimasim", *argv])
     _check_replay(ctx, run, tb, witness)
+    if ctx.sources and (run.result.get("args") != argv or any(
+            (directory / name).read_bytes() != data for name, data in sources)):
+        raise _error("REPLAY_FAILED", "再生のファイル・引数が元の入力と一致しません")
     return run
 
 
@@ -647,6 +659,13 @@ def _code_count(run: ReplayRun, tb: str, goal: CodeGoal) -> int:
         raise Finding("MAPPING_ERROR", "REPLAY_POINT_AMBIGUOUS", EXIT_INPUT,
                       f"再生のカバレッジに {where} が {len(found)} 個あります。元の測定点を1つに対応付けられません")
     row = found[0]
+    if goal.source_name:
+        names, source = run.coverage.get("sources"), row["source"]
+        if (not isinstance(names, list) or names.count(goal.source_name) != 1
+                or any(type(x) is not int for x in source) or type(row["ordinal"]) is not int
+                or source[0] != names.index(goal.source_name)):
+            raise Finding("MAPPING_ERROR", "REPLAY_SOURCE_MISMATCH", EXIT_INPUT,
+                          f"再生の {where} のソースが親のファイルと一致しません")
     if row.get("arm") != goal.arm:
         raise Finding("MAPPING_ERROR", "REPLAY_ARM_MISMATCH", EXIT_INPUT,
                       f"再生の {where} の向きが {row.get('arm')!r} で、元の測定点の {goal.arm!r} と違います")

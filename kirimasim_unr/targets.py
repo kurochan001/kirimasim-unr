@@ -316,6 +316,9 @@ def load(path: Path, display: str) -> Table:
         doc = load_json_strict(data)
     except JsonError as error:
         raise InputError(src, None, f"JSON として読めません（{error}）") from None
+    if isinstance(doc, dict) and doc.get("schema") == "kirimasim-unr.targets/2":
+        raise InputError(src, "schema", "複数ファイルの対応表 targets/2 は、単一の formal.source を使う計画では"
+                         "解析できません。元のファイル順とコンパイル単位で unr-targets --check-table を使ってください")
     keys = {"schema", "generator", "definitions", "top", "source_sha256", "clock", "targets"}
     if not isinstance(doc, dict) or set(doc) - {"default_parameters"} != keys:
         raise InputError(src, None, "必須の欄は " + "、".join(sorted(keys)) + " で、任意の欄は default_parameters です")

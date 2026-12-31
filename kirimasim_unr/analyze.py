@@ -21,6 +21,10 @@ DUT, where the point's own count must first rise at the witness's sample.
 With a proof (U3c) the shell proves the monitored copy: a code point is
 unreachable only when its target's certificate and those of the structure
 monitors from its statement up to a root statement are checked.
+
+With bin_search (U5), the checker searches explicit conditions sampled
+before each edge. The original testbench measures the candidate input and
+its prefix. No certificate or exclusion is derived from these conditions.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, backends, baseline, certificates, design, induction, modelgap, proof, regress, replay
-from . import screen, simcheck, unreachable
+from . import bincatalog, binsearch, screen, simcheck, unreachable
 from . import targets as tables
 from .backends import Backend, BackendRun, Problem
 from .coverage import (HIT, MAPPING_ERROR, MISS, NO_ATTEMPT, UNSUPPORTED, InputFile, PointResult, check_code_selection,
@@ -125,6 +129,8 @@ def _label(point: PointResult, generated: Generated | None) -> str:
     """The cover the checkers search for a point: its own, or the generated target's."""
     if point.target.label is not None:
         return point.target.label
+    if point.bin_row is not None:
+        return binsearch.label(point.target)
     assert generated is not None
     return generated.goals[point.target.id].label
 
@@ -227,6 +233,14 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             continue
         if point.bin_row is not None:
             row = point.bin_row
+            spec = plan.bin_search
+            if spec and (point.target.id in spec.conditions or point.target.id in spec.crosses):
+                if partial or clocks:
+                    reason = "SOURCE_NOT_SELF_CONTAINED" if partial else "CLOCK_NOT_SUPPORTED"
+                    outcomes[point.target.id] = _outcome("UNSUPPORTED", reason, EXIT_UNDECIDED, partial or clocks)
+                else:
+                    targets.append(point)
+                continue
             outcomes[point.target.id] = _outcome(
                 "UNSUPPORTED", "NO_FORMAL_TARGET", EXIT_UNDECIDED,
                 f"{row.ref.label} の bin {row.ref.name} は {row.hits}/{row.ref.at_least} 回です。"
@@ -271,6 +285,20 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             continue
         targets.append(point)
     generated = None
+    bins = None
+    if plan.bin_search and targets:
+        mapped = plan.bin_search.conditions.keys() | plan.bin_search.crosses.keys()
+        empty = {p.target.id for p in prep.points if p.empty_item is not None}
+        missing = any(p.target.id in mapped and p.scan == MAPPING_ERROR for p in prep.points)
+        broken_cross = any(key not in empty and empty.intersection(members)
+                           for key, members in plan.bin_search.crosses.items())
+        if missing or broken_cross:
+            for point in targets:
+                outcomes[point.target.id] = _outcome("MAPPING_ERROR", "BIN_DEFINITION_MISMATCH", EXIT_INPUT,
+                                                     "探索条件に含まれる bin と元の測定を照合できません")
+            targets = []
+        else:
+            bins = binsearch.build(prep, dut_text, targets)
     if code_points:
         generated = _generated(prep, dut_text, code_points, outcomes)
         targets += [p for p in code_points if p.target.id in generated.goals]
@@ -289,6 +317,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             files = [search.executable] + [search.executable.parent / c for c in search.backend.companions]
             tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
         tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
+        if bins:
+            tools["bin_search"] = {"sha256": sha256_hex(bins.source)}
         if generated is not None:
             tools["code_targets"] = {"sha256": generated.table.sha256, "generator": dict(generated.table.generator),
                                      "runs": [{"result": r.sha256, "coverage": c.sha256}
@@ -307,7 +337,12 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         inspection = design.inspect(simulator, plan, prep.run)
         prep = replace(prep, bound=inspection.bound, input_aliases=inspection.input_aliases)
         _check_required(plan, _covers(prep))
-        if inspection.unsupported is not None:
+        if bins and not inspection.checked and inspection.unsupported is None:
+            for point in targets:
+                outcomes[point.target.id] = _outcome("UNSUPPORTED", "BIN_INSTANCE_UNCONFIRMED", EXIT_UNDECIDED,
+                                                     "kirimasim inspect で元の回路のインスタンスを確認できません")
+            targets = []
+        elif inspection.unsupported is not None:
             reason, message = inspection.unsupported
             for point in targets:
                 outcomes[point.target.id] = _outcome("UNSUPPORTED", reason, EXIT_UNDECIDED, message)
@@ -346,11 +381,18 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     if executables.rerun_baseline:
         assert simulator is not None
         original = load_json(prep.coverage_file.data, f"カバレッジ {prep.coverage_file.text}")
-        # With a proof, the re-run also writes a waveform of the DUT to check the invariants against.
+        # Compare invariants or explicit bin conditions with the DUT's waveform.
         try:
             rerun = baseline.rerun(simulator, prep.run.args, prep.run.directory, prep.run.seed, original,
-                                   plan.instance if plan.proof is not None and targets else None)
+                                   plan.instance if (plan.proof or bins) and targets else None)
+            if bins and targets:
+                rerun.record["bin_search"] = binsearch.check_baseline(bins, rerun.directory)
+                if bins.spec.conditions:
+                    rerun.record["bin_search"]["catalog"] = bincatalog.check(
+                        simulator, prep, bins.spec, rerun.directory)
         except BaseException:
+            if rerun:
+                shutil.rmtree(rerun.directory, ignore_errors=True)
             if generated is not None and generated.work is not None:
                 tables.remove(generated.work)
             raise
@@ -381,12 +423,23 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
         analysis["inspect"] = dict(inspection.record, evidence=unreachable.INSPECT_EVIDENCE)
     if targets:
         assert simulator is not None
+        if bins:
+            path = out.path / binsearch.SOURCE
+            path.parent.mkdir(parents=True)
+            write_file(path, bins.source)
+            analysis["bin_search"] = {"source": binsearch.SOURCE, "sha256": sha256_hex(bins.source),
+                                      "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
+                                      "mapping": plan.data["bin_search"], "proof": False}
         for search in searches:
-            _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated)
+            _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated, bins=bins)
             if generated is not None and "reset" in plan.assumption_roles.values():
                 _retry_toggles(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated)
         for point in targets:
             outcomes[point.target.id] = _decide(point, searches, plan.depth)
+            if bins:
+                goal = bins.goals[point.target.id]
+                outcomes[point.target.id]["bin_target"] = {
+                    "label": binsearch.label(point.target), "condition": goal.condition, "at_least": goal.threshold}
         if generated is not None:
             _decision_violations(generated, targets, outcomes)
     if generated is not None:
@@ -643,7 +696,8 @@ def _retry_toggles(prep: Prepared, out: OutputDirectory, search: Search, targets
 
 def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[PointResult], dut_text: str,
             simulator: Path, tools: dict[str, Any], run_keys: dict[str, str | None],
-            analysis: dict[str, Any], generated: Generated | None = None, *, after_first: bool = False) -> None:
+            analysis: dict[str, Any], generated: Generated | None = None, *, after_first: bool = False,
+            bins: binsearch.Model | None = None) -> None:
     """Run one checker and decide what it says about each target (``search.points``).
 
     With generated targets, the checker searches the monitored copy of the DUT;
@@ -654,6 +708,8 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
     model_path, model_sha, monitors = plan.formal_source.path, prep.dut.sha256, set()
     if generated is not None and generated.path is not None:
         model_path, model_sha, monitors = generated.path, sha256_hex(generated.source), generated.labels()
+    elif bins:
+        model_path, model_sha, monitors = out.path / binsearch.SOURCE, sha256_hex(bins.source), bins.labels
     key = search_key(plan, [model_sha], backend.name, tools[backend.name])
     evidence = out.path / "evidence" / key
     evidence.mkdir(parents=True)
@@ -740,11 +796,13 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
             record["check"] = check
             if code is not None:
                 source = (0, code.line, code.column)
+            elif point.bin_row is not None:
+                source = point.bin_row.source
             else:
                 assert point.directive is not None
                 source = point.directive.source
             outcome = _check_witness(ctx, run, prop, label, source, out.path / check, plan, code,
-                                     after_first=after_first)
+                                     after_first=after_first, bin_goal=(bins, target.id) if bins else None)
             record["witness"] = "REPLAYED" if outcome["verdict"] == "REACHABLE" else outcome["reason"]
             if problem is not None and outcome["exit_code"] in (EXIT_OK, EXIT_UNDECIDED):
                 outcome = _outcome(problem.verdict, problem.reason, problem.exit_code, problem.message)
@@ -784,7 +842,8 @@ def _search(prep: Prepared, out: OutputDirectory, search: Search, targets: list[
 
 def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], label: str,
                    source: tuple[int, int, int], point_dir: Path, plan: Any,
-                   code: CodeGoal | None = None, *, after_first: bool = False) -> dict[str, Any]:
+                   code: CodeGoal | None = None, *, after_first: bool = False,
+                   bin_goal: tuple[binsearch.Model, str] | None = None) -> dict[str, Any]:
     backend = run.backend
     point_dir.mkdir(parents=True)
     record: dict[str, Any] = {"backend": backend.name, "label": label, "sample": prop["sample"]}
@@ -807,11 +866,20 @@ def _check_witness(ctx: ReplayContext, run: BackendRun, prop: dict[str, Any], la
             raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
                           "独自版の到達例が不定な値や実行順序に依存しています（unknown_reads）。"
                           "入力だけで再現できる到達例としては使いません")
-        record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay", code))
-        what = "初めて成り立つ" if code is None else f"{code.kind} の点の count が初めて増える"
-        outcome = _outcome("REACHABLE", "WITNESS_REPLAYED", EXIT_OK,
-                           f"{backend.name} の到達例を元の DUT で再生し、サンプル {prop['sample']} で"
-                           f"{what}ことを確かめました")
+        if bin_goal:
+            model, key = bin_goal
+            record.update(binsearch.check(model, key, ctx.simulator, witness, point_dir / "replay"))
+            message = (f"{backend.name} の到達例を元のテストベンチで再生し、サンプル {witness.sample} で "
+                       f"{key} が初めて {model.goals[key].threshold} 回に達しました")
+            outcome = _outcome("REACHABLE", "WITNESS_REPLAYED", EXIT_OK, message,
+                               bin_replay={"backend": backend.name, "stimulus": record["stimulus"],
+                                           "edges": witness.sample + 1, **record["reach_time"]})
+        else:
+            record.update(replay_witness(ctx, witness, label, source[1], source[2], point_dir / "replay", code))
+            what = "初めて成り立つ" if code is None else f"{code.kind} の点の count が初めて増える"
+            outcome = _outcome("REACHABLE", "WITNESS_REPLAYED", EXIT_OK,
+                               f"{backend.name} の到達例を元の DUT で再生し、サンプル {prop['sample']} で"
+                               f"{what}ことを確かめました")
     except Finding as finding:
         outcome = _outcome(finding.verdict, finding.reason, finding.exit_code, finding.message)
     record["verdict"] = {k: outcome[k] for k in ("verdict", "reason", "exit_code")}
@@ -1292,6 +1360,10 @@ def summary_lines(report: dict[str, Any]) -> list[str]:
             state = ("レビュー候補" if row.get("candidate") else
                      "候補にしない: " + "、".join(w["code"] for w in row.get("withheld", [])))
             lines.append(f"  {row['id']}: UNREACHABLE（{row['reason']}）{state}")
+        elif row["verdict"] == "REACHABLE" and "bin_replay" in row:
+            hit = row["bin_replay"]
+            lines.append(f"  {row['id']}: REACHABLE（{hit['before']} → {hit['through']} 回）"
+                         f" +stim={hit['stimulus']} +edges={hit['edges']}")
         elif row["verdict"] not in ("NOT_RUN", "REACHABLE") or row["reason"] == "NO_ATTEMPT":
             detail = f": {row['message']}" if row.get("message") else ""
             lines.append(f"  {row['id']}: {row['verdict']}（{row['reason']}）{detail}")

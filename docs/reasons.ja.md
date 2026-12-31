@@ -43,7 +43,7 @@
 | `BIN_DEFINITION_MISMATCH` | `MAPPING_ERROR` | 2 | bin の型、名前、必要回数や項目の一覧が合いません | 同じ実行の `instances` と `points` を確認する |
 | `DEFAULT_BIN` | `UNSUPPORTED` | 4 | default bin は割合の分母に入りません | ヒット数は参考にする |
 | `UNSUPPORTED_KIND` | `UNSUPPORTED` | 4 | `cover sequence` や `bin` を指定しない従来の bin・cross などです | [名前と番号を指定できる bin](example-u5/README.md) は計画を更新する |
-| `UNMEASURED` | `UNSUPPORTED` | 4 | kirimasim が数えない点です（宣言の初期化など） | `message` にある kirimasim の理由を見る |
+| `UNMEASURED` | `UNSUPPORTED` | 4 | kirimasim が数えない点です（宣言の初期化、ビンが残らない項目の `no-bins` など） | `message` にある kirimasim の理由を見る |
 
 ## 対応範囲の外
 
@@ -51,7 +51,8 @@
 
 | 理由 | 意味 | 次にすること |
 |---|---|---|
-| `NO_FORMAL_TARGET` | コードの点に対応表がないか、対応表にその点がありません。機能 bin・cross は分類までです | `unr-targets` で対応表を作る。式・FSM は[種類を明示した計画](example-u4/README.md)を使う。`always_comb` 内の点は対象外 |
+| `BIN_INSTANCE_UNCONFIRMED` | 元の測定のインスタンスと DUT 単独の情報を照合できません | `kirimasim inspect` の実行結果と [U5 の再生手順](example-u5/README.md)を確認する |
+| `NO_FORMAL_TARGET` | コードの点に対応表がないか、対応表にその点がありません。機能 bin・cross に探索条件がありません | 機能 bin は[探索条件](example-u5/plan-search.json)を指定する。コードの点は `unr-targets` で対応表を作る。式・FSM は[種類を明示した計画](example-u4/README.md)を使う。`always_comb` 内の点は対象外 |
 | `FOUR_STATE_ONLY` | 式の項の区分が X・Z のあるときだけ成立します | 4値シミュレーションで確認する |
 | `FSM_UNCLASSIFIED` | 状態・遷移の `unknown` または `other` です | 初期値と実際の状態の変化を波形で調べる |
 | `FSM_NOT_EDGE_SAMPLED` | 状態レジスタが立ち上がりの間に変わる可能性があります | レジスタの宣言位置と全代入のイベントを確認する |

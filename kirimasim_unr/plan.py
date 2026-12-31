@@ -116,6 +116,19 @@ class Target:
 
 
 @dataclass(frozen=True)
+class BinSearch:
+    """U5. Explicit hints for the checker. The original covergroup decides the hits."""
+
+    stimulus_width: int
+    conditions: dict[str, tuple[tuple[str, int], ...]]
+    crosses: dict[str, tuple[str, ...]]
+
+    def terms(self, target_id: str) -> tuple[tuple[str, int], ...]:
+        # Keep both terms even for a contradictory cross (q and !q).
+        return tuple(term for key in self.crosses.get(target_id, (target_id,)) for term in self.conditions[key])
+
+
+@dataclass(frozen=True)
 class FormalInput:
     name: str
     width: int
@@ -195,6 +208,7 @@ class Plan:
     source_names: tuple[str, ...] | None = None
     native_budget: NativeBudget | None = None
     code_target_kind: str | None = None
+    bin_search: BinSearch | None = None
 
     def environment(self) -> tuple[str, ...]:
         return tuple(a for a in self.assumptions if self.assumption_roles.get(a) == "environment")
@@ -222,7 +236,8 @@ def load_plan(path_text: str) -> Plan:
 
 
 def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
-    require_object(data, display, None, ("schema", "simulation", "formal", "targets"), ("proof", "code_targets", "code_target_runs"))
+    require_object(data, display, None, ("schema", "simulation", "formal", "targets"),
+                   ("proof", "code_targets", "code_target_runs", "bin_search"))
     if data["schema"] != PLAN_SCHEMA:
         raise InputError(
             display, "schema", f"未知の版 {data['schema']!r} です（{PLAN_SCHEMA} だけを受理します）"
@@ -294,6 +309,13 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
     overrides = _overrides(formal["parameter_overrides"], display) if "parameter_overrides" in formal else None
 
     targets = _targets(data["targets"], display, instance)
+    bin_search = None
+    if "bin_search" in data:
+        if (proof is not None or "code_targets" in data or any(t.bin_ref is None for t in targets)):
+            raise InputError(display, "bin_search", "探索専用です。bin を明記した対象だけを指定し、proof と code_targets は外してください")
+        if not inputs:
+            raise InputError(display, "formal.inputs", "+stim による bin の再生には入力が必要です")
+        bin_search = _bin_search(data["bin_search"], display, targets, clock, depth, inputs)
     if proof is not None:
         unknown = proof.invariants.keys() - {t.id for t in targets}
         if unknown:
@@ -364,7 +386,58 @@ def _check_plan(display: str, path: Path, sha: str, data: Any) -> Plan:
         code_target_runs=tuple(runs),
         source_names=names,
         native_budget=native_budget,
+        bin_search=bin_search,
     )
+
+
+def _bin_search(value: Any, src: str, targets: tuple[Target, ...], clock: str, depth: int,
+                inputs: tuple[FormalInput, ...]) -> BinSearch:
+    field = "bin_search"
+    require_object(value, src, field, ("sample", "stimulus_width", "conditions"), ("crosses",))
+    _fixed(value["sample"], src, "bin_search.sample", "before_posedge")
+    bits = sum(i.width for i in inputs)
+    width = require_uint(value["stimulus_width"], src, "bin_search.stimulus_width",
+                         minimum=depth * bits, limit=MAX_INPUT_WIDTH)
+    if width % bits:
+        raise InputError(src, "bin_search.stimulus_width", f"1サンプルの入力幅 {bits} の倍数にしてください")
+    by_id = {t.id: t for t in targets}
+    widths = {item.name: item.width for item in inputs}
+    points = require_object(value["conditions"], src, "bin_search.conditions", (), allow_unknown=True)
+    if not points:
+        raise InputError(src, "bin_search.conditions", "探索する coverpoint の bin がありません")
+    conditions = {}
+    for key, terms in points.items():
+        where = join("bin_search.conditions", key)
+        if key not in by_id or by_id[key].kind != "coverpoint-bin":
+            raise InputError(src, where, "計画の coverpoint-bin の ID ではありません")
+        require_object(terms, src, where, (), allow_unknown=True)
+        if not terms or clock in terms:
+            raise InputError(src, where, "クロックを除く DUT の信号に対する条件を指定してください")
+        checked = []
+        for name, number in sorted(terms.items()):
+            _identifier(name, src, where)
+            limit = (1 << min(widths.get(name, 1), 64)) - 1
+            checked.append((name, require_uint(number, src, join(where, name), limit=limit)))
+        conditions[key] = tuple(checked)
+    crosses = {}
+    for key, members in require_object(value.get("crosses", {}), src, "bin_search.crosses", (),
+                                       allow_unknown=True).items():
+        where = join("bin_search.crosses", key)
+        if key not in by_id or by_id[key].kind != "cross-bin":
+            raise InputError(src, where, "計画の cross-bin の ID ではありません")
+        cross = by_id[key]
+        assert cross.bin_ref is not None
+        require_list(members, src, where)
+        if len(members) < 2 or any(type(m) is not str or m not in conditions for m in members):
+            raise InputError(src, where, "conditions にある異なる coverpoint の bin を順に2個以上指定してください")
+        refs = [by_id[m].bin_ref for m in members]
+        if (any(by_id[m].name != cross.name for m in members)
+                or any(ref.instance != cross.bin_ref.instance for ref in refs)
+                or len({ref.point for ref in refs}) != len(refs)
+                or cross.bin_ref.name != "<" + ",".join(ref.name for ref in refs) + ">"):
+            raise InputError(src, where, "cross のインスタンス、項目または bin 名の並びと一致しません")
+        crosses[key] = tuple(members)
+    return BinSearch(width, conditions, crosses)
 
 
 def source_names(value: Any, display: str, field: str) -> tuple[str, ...]:

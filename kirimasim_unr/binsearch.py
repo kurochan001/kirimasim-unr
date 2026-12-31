@@ -1,0 +1,284 @@
+"""Bounded search for explicitly mapped functional bins (U5, C14).
+
+Conditions are search hints. Only the original bench can attest to the
+instance, sampling event and hit count. Check its measurements on both
+sides of the witness, including the empty prefix for sample zero. No
+proof or exclusion follows from a miss of these generated covers.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+from . import coverage, procs, replay, rtl, vcd
+from .errors import EXIT_FAILURE, EXIT_UNDECIDED, InputError
+from .jsonutil import JsonError, load_json_strict, sha256_hex
+from .plan import BinSearch, PlanFile, Target
+from .replay import Finding, Witness
+from .scan import Prepared
+
+PREFIX = "unr_bin_"
+SOURCE = "evidence/bins/search.sv"
+
+
+def label(target: Target) -> str:
+    return f"{PREFIX}{target.index}"
+
+
+@dataclass(frozen=True)
+class Goal:
+    target: Target
+    terms: tuple[tuple[str, int], ...]
+    threshold: int
+    widths: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def counter(self) -> str:
+        return f"{PREFIX}count_{self.target.index}"
+
+    @property
+    def condition(self) -> str:
+        return " && ".join(f"({name} == {self.widths[name]}'d{value})" if self.widths.get(name, 1) > 1
+                           else name if value else f"!{name}" for name, value in self.terms)
+
+    def monitor(self, clock: str) -> list[str]:
+        # A cover sees the state *before* the update. Count only earlier
+        # samples, saturating at at_least - 1. No state for a single hit.
+        hit = f"({self.condition})"
+        lines = []
+        if self.threshold > 1:
+            width = (self.threshold - 1).bit_length()
+            size = f" [{width - 1}:0]" if width > 1 else ""
+            last = f"{width}'d{self.threshold - 1}"
+            update = "1'b1" if width == 1 else f"{self.counter} + {width}'d1"
+            lines += [f"logic{size} {self.counter} = {width}'d0;",
+                      f"always_ff @(posedge {clock}) if ({hit} && ({self.counter} != {last})) "
+                      f"{self.counter} <= {update};"]
+            hit = f"({self.counter} == {last}) && {hit}"
+        lines.append(f"{label(self.target)}: cover property (@(posedge {clock}) ({hit}));")
+        return lines
+
+
+@dataclass(frozen=True)
+class Model:
+    prep: Prepared
+    spec: BinSearch
+    source: bytes
+    goals: dict[str, Goal]
+
+    @property
+    def labels(self) -> set[str]:
+        return {label(g.target) for g in self.goals.values()}
+
+
+def build(prep: Prepared, text: str, points: list[coverage.PointResult]) -> Model:
+    plan = prep.plan
+    spec = plan.bin_search
+    assert spec is not None
+    # An item with no bins has no counter to predict or to compare.
+    empty = {p.target.id for p in prep.points if p.empty_item is not None}
+    spec = replace(spec, conditions={k: v for k, v in spec.conditions.items() if k not in empty},
+                   crosses={k: v for k, v in spec.crosses.items() if k not in empty})
+    try:
+        module = rtl.Module(text, plan.formal_top)
+    except rtl.ReadError as error:
+        raise InputError(plan.display, "bin_search", str(error)) from None
+    words = {word for word, _ in module.tokens[module.header[0]:module.last]}
+    if any(word.startswith(PREFIX) for word in words):
+        raise InputError(plan.display, "bin_search", f"DUT の名前が探索用の接頭辞 {PREFIX} と衝突します")
+    for key, terms in spec.conditions.items():
+        for name, _ in terms:
+            if name not in words:
+                raise InputError(plan.display, f"bin_search.conditions.{key}", f"DUT に {name} がありません")
+    goals = {}
+    lines = []
+    widths = {item.name: item.width for item in plan.inputs}
+    for point in points:
+        target = point.target
+        assert point.bin_row is not None
+        goal = Goal(target, spec.terms(target.id), point.bin_row.ref.at_least, widths)
+        goals[target.id] = goal
+        lines.extend(goal.monitor(plan.clock))
+    end = module.tokens[module.last][1]
+    source = text[:end] + "\n".join(lines) + "\n" + text[end:]
+    return Model(prep, spec, source.encode(), goals)
+
+
+def _failure(message: str, reason: str = "REPLAY_FAILED") -> Finding:
+    return Finding("ERROR", reason, EXIT_FAILURE, message)
+
+
+def measure(model: Model, simulator: Path, stimulus: str, edges: int,
+            directory: Path) -> tuple[dict[str, int], vcd.Vcd, dict]:
+    """Use the measured run's arguments, seed, directory and unchanged sources."""
+    directory.mkdir()
+    prep, spec = model.prep, model.spec
+    run = prep.run
+    result_path, cov_path, wave_path = (directory / name for name in ("result.json", "coverage.json", "wave.vcd"))
+    args = [a for a in run.args if not a.startswith(("--coverage=", "--result=", "+stim=", "+edges="))]
+    args = [f"--wave-scope={prep.plan.instance}", *args, f"+stim={stimulus}", f"+edges={edges}"]
+    outputs = [f"--coverage={cov_path}", f"--result={result_path}", f"--wave={wave_path}"]
+    display = ["kirimasim", "--coverage=coverage.json", "--result=result.json", "--wave=wave.vcd", *args]
+    execution = procs.run([str(simulator), *outputs, *args], run.directory or directory, replay.REPLAY_TIMEOUT_S,
+                          directory / "stdout.txt", directory / "stderr.txt", display)
+    if execution.timed_out:
+        raise _failure(f"{edges} 回の再生が時間内に終わりませんでした")
+    try:
+        result = load_json_strict(result_path.read_bytes())
+        if (not coverage.successful_rerun(result, execution.returncode)
+                or type(result.get("seed")) is not int or result["seed"] != run.seed
+                or result.get("args") != outputs + args or "first_error" in result
+                or not isinstance(result.get("files"), dict) or result["files"].get("waveforms") != [str(wave_path)]):
+            raise _failure(f"{edges} 回の再生で同じ引数・種での正常終了を確認できません")
+        replay.check_diagnostics(result, (directory / "stderr.txt").read_text(encoding="utf-8", errors="replace"))
+        file = coverage.read_input("coverage", "再生", PlanFile(str(cov_path), cov_path))
+        if not coverage.verify_coverage_digest(result, str(cov_path), file.sha256):
+            raise _failure("再生のカバレッジに対応する SHA-256 がありません")
+        measured = coverage.check_coverage(file)
+        coverage.check_code_selection(run, measured, f"再生 {edges}")
+        wave = vcd.parse(wave_path.read_text(encoding="utf-8"))
+        changed = any(sha256_hex(s.path.read_bytes()) != s.sha256 for s in prep.sources)
+    except (OSError, UnicodeDecodeError, JsonError, InputError, vcd.VcdError) as error:
+        raise _failure(f"再生の結果・カバレッジ・波形を確かめられません（{error}）") from None
+    if measured.design != prep.coverage.design or measured.sources != prep.coverage.sources or changed:
+        raise _failure("元の測定と再生で設計かソースが異なります", "REPLAY_MISMATCH")
+    points, _ = coverage.classify(prep.plan, measured)
+    hits = {}
+    for point, original in zip(points, prep.points, strict=True):
+        key = point.target.id
+        if key not in spec.conditions and key not in spec.crosses:
+            continue
+        row = point.bin_row
+        if (row is None or original.bin_row is None or row.bins != original.bin_row.bins
+                or row.weight != original.bin_row.weight):
+            raise _failure(f"{key} の bin を元の測定と照合できません", "REPLAY_MISMATCH")
+        hits[key] = row.hits
+    return hits, wave, execution.record()
+
+
+def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict[str, str]:
+    variables = wave.scope_vars(tuple(model.prep.plan.instance.split(".")))
+    widths = {item.name: item.width for item in model.prep.plan.inputs}
+    codes = {}
+    names = {name for terms in model.spec.conditions.values() for name, _ in terms}
+    if include_inputs:
+        names.update(widths)
+    for name in sorted(names):
+        matches = [var for var in variables if var.name == name]
+        width = widths.get(name, 1)
+        if len(matches) != 1 or matches[0].width != width:
+            raise _failure(f"条件の {name} を幅 {width} の信号に特定できません", "REPLAY_SIGNAL_MISSING")
+        codes[name] = matches[0].code
+    return codes
+
+
+def _active(spec: BinSearch, values: dict[str, str | None]) -> set[str]:
+    """A cross uses this sample's hits, even before a member's own threshold."""
+    known = {name: int(bits, 2) for name, bits in values.items() if bits and not set(bits) - {"0", "1"}}
+    hits = {key for key, terms in spec.conditions.items() if all(known.get(n) == b for n, b in terms)}
+    return hits | {key for key, members in spec.crosses.items() if all(m in hits for m in members)}
+
+
+def sample_counts(model: Model, wave: vcd.Vcd, inputs: str | None = None) -> tuple[int, dict[str, int]]:
+    """Count the hints on a four-state waveform, optionally checking the unpadded input bits."""
+    plan, spec = model.prep.plan, model.spec
+    counts = dict.fromkeys((*spec.conditions, *spec.crosses), 0)
+    edges = replay.rising_edges(wave, plan.instance, plan.clock)
+    codes = _codes(model, wave, include_inputs=inputs is not None)
+    observed = []
+    for edge in edges:
+        values = {name: wave.value_before(code, edge) for name, code in codes.items()}
+        if None in values.values():
+            raise _failure(f"時刻 {edge} の直前の値がありません")
+        if inputs is not None:
+            observed.extend(values[i.name] for i in plan.inputs)
+        # An X or Z matches neither binary value. Witnesses below are stricter.
+        for key in _active(spec, values):
+            counts[key] += 1
+    if inputs is not None and "".join(observed) != inputs:
+        raise _failure("入力列か立ち上がり回数が指定と異なります", "REPLAY_MISMATCH")
+    return len(edges), counts
+
+
+def check_baseline(model: Model, directory: Path) -> dict[str, Any]:
+    """A bad hint can hide a witness. Test it on the original stimulus as well."""
+    plan = model.prep.plan
+    try:
+        wave = vcd.parse((directory / "wave.vcd").read_text(encoding="utf-8"))
+        edges, counts = sample_counts(model, wave)
+    except (OSError, UnicodeDecodeError, vcd.VcdError, Finding) as error:
+        raise InputError(plan.display, "bin_search", f"基準再実行の波形を確認できません（{error}）") from None
+    for point in model.prep.points:
+        key, row = point.target.id, point.bin_row
+        if key in counts and row and counts[key] != row.hits:
+            raise InputError(plan.display, "bin_search", f"基準再実行で {key} の実測 {row.hits} 回と"
+                             f"立ち上がり直前の条件の {counts[key]} 回が異なります")
+    return {"edges": edges, "hits": counts}
+
+
+def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple[list[dict], dict[str, int]]:
+    """Check real DUT signals and independently reconstruct each shadow counter."""
+    plan = model.prep.plan
+    spec = model.spec
+    counters = {g.counter: g for g in model.goals.values() if g.threshold > 1}
+    signals = [(name, width) for name, width in witness.signals if name not in counters]
+    prefix = replace(witness, sample=edges - 1, signals=signals, rows=witness.rows[:edges])
+    states = replay.match_states(wave, plan.top, plan.clock, prefix, instance=plan.instance)
+    if states.problem:
+        raise states.problem
+    if states.initial_unknown:
+        raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
+                      f"到達例の初期値を照合できません（{', '.join(states.initial_unknown)}）")
+    # The native trace may omit combinational signals such as an output
+    # port. Take the values of all hint terms directly from the DUT wave.
+    codes = _codes(model, wave)
+    counts = dict.fromkeys((*spec.conditions, *spec.crosses), 0)
+    for t, row in enumerate(states.rows):
+        for counter, goal in counters.items():
+            value = witness.rows[t].get(counter)
+            if value is not None:
+                expected = min(counts[goal.target.id], goal.threshold - 1)
+                if value != format(expected, f"0{(goal.threshold - 1).bit_length()}b"):
+                    raise _failure(f"サンプル {t} で {counter} が実測と違います", "REPLAY_MISMATCH")
+        values = {name: wave.value_before(code, row["time"]) for name, code in codes.items()}
+        if any(not v or set(v) - {"0", "1"} for v in values.values()):
+            raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
+                          f"サンプル {t} で bin の条件に X または Z があります")
+        row["values"].update(values)
+        active = _active(spec, values)
+        row["hits"] = sorted(active)
+        for key in active:
+            counts[key] += 1
+    return states.rows, counts
+
+
+def check(model: Model, target_id: str, simulator: Path, witness: Witness, directory: Path) -> dict[str, Any]:
+    plan = model.prep.plan
+    goal = model.goals[target_id]
+    # One word per edge, most significant sample first. Each port's bits
+    # are already in declaration order, including ascending packed ranges.
+    word = "".join(row[i.name] for row in witness.rows for i in plan.inputs)
+    stimulus = word.ljust(model.spec.stimulus_width, "0")
+    directory.mkdir()
+    runs = []
+    for edges in (witness.sample, witness.sample + 1):
+        path = directory / f"replay-{edges}"
+        hits, wave, execution = measure(model, simulator, stimulus, edges, path)
+        states, predicted = _samples(model, wave, witness, edges)
+        for key, count in predicted.items():
+            if hits[key] != count:
+                raise _failure(f"{edges} 回の再生で {key} の実測 {hits[key]} 回と条件の {count} 回が異なります",
+                               "REACH_TIME_MISMATCH")
+        runs.append({"edges": edges, "directory": path.name, "execution": execution, "hits": hits,
+                     "states": states, "assert_failures": []})
+    if runs[0]["states"] != runs[1]["states"][:-1]:
+        raise _failure("2回の再生で共通部分の波形か該当する bin が変わりました", "REPLAY_MISMATCH")
+    before, through = (run["hits"][target_id] for run in runs)
+    if (before, through) != (goal.threshold - 1, goal.threshold):
+        raise _failure(f"{target_id} の再生で {before} → {through} 回です。必要な {goal.threshold} 回に"
+                       "初めて達した時点と一致しません", "REACH_TIME_MISMATCH")
+    return {"testbench_top": plan.top, "instance": plan.instance, "stimulus": stimulus, "replays": runs,
+            "reach_time": {"before": before, "through": through, "at_least": goal.threshold},
+            "assert_failures": []}

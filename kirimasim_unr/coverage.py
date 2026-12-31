@@ -402,6 +402,20 @@ class BinRow:
 
 
 @dataclass(frozen=True)
+class EmptyItem:
+    """functional-1 no-bins identifies an item, never a particular bin."""
+
+    index: int
+    instance: tuple[int, ...]
+    point: int
+    group: str
+    kind: str
+    label: str
+    source: tuple[int, int, int]
+    at_least: int
+
+
+@dataclass(frozen=True)
 class Coverage:
     design: str
     directives: tuple[Directive, ...]
@@ -413,6 +427,7 @@ class Coverage:
     sources: tuple[str, ...] | None = None
     bins: tuple[BinRow, ...] = ()
     incomplete_groups: frozenset[tuple[int, ...]] = frozenset()
+    empty_items: tuple[EmptyItem, ...] = ()
 
 
 def _incomplete_groups(doc: dict, bins: list[BinRow]) -> frozenset[tuple[int, ...]]:
@@ -508,6 +523,7 @@ def _coverage_document(doc: Any, src: str) -> Coverage:
         point_kinds[kind] += 1
 
     unmeasured_kinds: Counter = Counter()
+    empty_items = []
     for i, row in enumerate(require_list(doc["unmeasured"], src, "unmeasured")):
         field_name = f"unmeasured[{i}]"
         require_object(row, src, field_name,
@@ -515,6 +531,10 @@ def _coverage_document(doc: Any, src: str) -> Coverage:
                         "reason"), allow_unknown=True)
         kind = _bin_row(row, src, field_name, instances, UNMEASURED_KINDS, names)
         require_text(row["reason"], src, join(field_name, "reason"))
+        if row["reason"] == "no-bins" and row["bins"] == 0:
+            group = tuple(row["instance"])
+            empty_items.append(EmptyItem(i, group, row["point"], instances[group], kind, row["label"],
+                                         tuple(row["source"]), row["at_least"]))
         unmeasured_kinds[kind] += 1
 
     directives: list[Directive] = []
@@ -540,7 +560,7 @@ def _coverage_document(doc: Any, src: str) -> Coverage:
 
     code, code_kinds, code_scopes = _check_code(doc["code"], src, names) if "code" in doc else (None, (), ())
     return Coverage(design, tuple(directives), point_kinds, unmeasured_kinds, code, code_kinds, code_scopes,
-                    names, tuple(bins), _incomplete_groups(doc, bins))
+                    names, tuple(bins), _incomplete_groups(doc, bins), tuple(empty_items))
 
 
 def _check_code(value: Any, src: str, names: tuple[str, ...] | None
@@ -669,6 +689,7 @@ class PointResult:
     detail: str | None = None
     code: CodePoint | None = None  # The matched row of a code target.
     bin_row: BinRow | None = None
+    empty_item: EmptyItem | None = None
 
 
 def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[PointResult], dict[str, Counter]]:
@@ -677,6 +698,7 @@ def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[P
     matched: set[int] = set()
     matched_code: set[int] = set()
     matched_bins: set[int] = set()
+    matched_empty: set[int] = set()
     for target in plan.targets:
         # An old plan knows the source of a point directly in the DUT, but not
         # the file of an arbitrary child. Never index the command-line sources.
@@ -691,12 +713,15 @@ def classify(plan: Plan, coverage: Coverage, dut_name: str = "") -> tuple[list[P
             matched_code.add(result.code.index)
         if result.bin_row is not None:
             matched_bins.add(result.bin_row.index)
+        if result.empty_item is not None:
+            matched_empty.add(result.empty_item.index)
         results.append(result)
     code = [r for r in coverage.code or () if r.index not in matched_code]
     unselected = {
         "directives": Counter(d.kind for d in coverage.directives if d.index not in matched),
         "points": coverage.point_kinds - Counter(coverage.bins[i].kind for i in matched_bins),
-        "unmeasured": Counter(coverage.unmeasured_kinds),
+        "unmeasured": coverage.unmeasured_kinds - Counter(e.kind for e in coverage.empty_items
+                                                          if e.index in matched_empty),
         "code": Counter(r.kind for r in code if r.count is not None),
         "code_unmeasured": Counter(r.kind for r in code if r.count is None),
     }
@@ -738,6 +763,16 @@ def _classify_bin(target: Target, coverage: Coverage, expected: str) -> PointRes
     matching = [row for row in coverage.bins if row.ref.key == ref.key]
     where = f"{target.name} の {ref.label} の bin {ref.name}"
     if not matching:
+        empty = [e for e in coverage.empty_items if e.instance == ref.instance and e.point == ref.point]
+        if len(empty) == 1 and ref.instance not in coverage.incomplete_groups:
+            item = empty[0]
+            if (item.group == target.name and item.kind == target.kind and item.label == ref.label
+                    and item.at_least == ref.at_least and coverage.sources
+                    and coverage.sources[item.source[0]] == expected and item.source[1:] == target.source[1:]):
+                return PointResult(target, UNSUPPORTED, UNMEASURED, empty_item=item,
+                                   detail=f"{where} は項目に測定する bin がありません（no-bins）")
+            return PointResult(target, MAPPING_ERROR, "BIN_DEFINITION_MISMATCH",
+                               detail=f"{where} と未計測の項目の定義が異なります")
         return PointResult(target, MAPPING_ERROR, NOT_FOUND, detail=f"カバレッジに {where} がありません")
     if len(matching) != 1:
         return PointResult(target, MAPPING_ERROR, DUPLICATE_NAME, detail=f"{where} と同じインスタンス・番号の行が複数あります")

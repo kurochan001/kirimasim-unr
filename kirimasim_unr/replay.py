@@ -320,6 +320,17 @@ def _count(doc: dict, *keys: str) -> int:
     return value
 
 
+def check_diagnostics(result: dict, stderr: str) -> None:
+    """Check elaboration before interpreting a waveform or a counter."""
+    if _count(result, "diagnostics", "errors"):
+        raise _error("REPLAY_FAILED", "再生でエラボレーションのエラーがありました")
+    if _count(result, "diagnostics", "warnings"):
+        if UNCONNECTED in stderr:
+            raise _plan_mismatch("再生で未接続の入力ポートの警告が出ました。formal.inputs に書き漏らした"
+                                 "入力があります（stderr.txt）")
+        raise _error("REPLAY_WARNINGS", "再生で警告が出ました（stderr.txt）。警告0の再生だけを根拠にします")
+
+
 def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str, witness: Witness) -> None:
     execution = run.execution
     assert execution is not None
@@ -337,13 +348,7 @@ def _check_replay(ctx: ReplayContext, run: ReplayRun, tb: str, witness: Witness)
             raise _plan_mismatch(f"計画の入力 {missing.group(1)} が DUT のポートにありません")
         raise _error("REPLAY_FAILED", f"再生がシミュレーションまで進みませんでした（{result.get('stage')!r}: "
                                       f"{first.get('message', '')}）")
-    if _count(result, "diagnostics", "errors"):
-        raise _error("REPLAY_FAILED", "再生でエラボレーションのエラーがありました")
-    if _count(result, "diagnostics", "warnings"):
-        if UNCONNECTED in stderr:
-            raise _plan_mismatch("再生で未接続の入力ポートの警告が出ました。formal.inputs に書き漏らした"
-                                 "入力があります（stderr.txt）")
-        raise _error("REPLAY_WARNINGS", "再生で警告が出ました（stderr.txt）。警告0の再生だけを根拠にします")
+    check_diagnostics(result, stderr)
     end = result.get("end")
     if not isinstance(end, dict) or end.get("reason") != "finish":
         raise _error("REPLAY_FAILED", "再生が $finish で終わっていません")
@@ -479,8 +484,8 @@ def _initial_assumption(ctx: ReplayContext, run: ReplayRun, witness: Witness, tb
 # ---------------------------------------------------------- matching and time
 
 
-def _rising_edges(wave: vcd.Vcd, tb: str, clock: str) -> list[int]:
-    clocks = [v for v in wave.scope_vars((tb,)) if v.name == clock]
+def rising_edges(wave: vcd.Vcd, tb: str, clock: str) -> list[int]:
+    clocks = [v for v in wave.scope_vars(tuple(tb.split("."))) if v.name == clock]
     if len(clocks) != 1:
         raise _error("REPLAY_FAILED", f"再生の波形にクロック {tb}.{clock} がありません")
     code = clocks[0].code
@@ -522,14 +527,17 @@ class StateMatch:
 
 
 def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness, *,
-                 write_only: frozenset[str] = frozenset()) -> StateMatch:
+                 write_only: frozenset[str] = frozenset(), instance: str | None = None) -> StateMatch:
     """Compare every witness signal at every sample with the replay (spec BMC-02.3).
 
     An x or z at sample 0 is kept aside: when a reset overwrites the free
     initial value, the rest of the replay still matches the witness. Later
     differences are classified by their first occurrence.
     """
-    edges = _rising_edges(wave, tb, clock)
+    # U5 replays the original bench. Its clock can have a different name
+    # above the instance, so read the DUT's own clock port in that case.
+    edges = rising_edges(wave, instance or tb, clock)
+    scope = tuple(instance.split(".")) if instance else (tb, INSTANCE)
     if len(edges) != witness.sample + 1:
         raise _error("REPLAY_FAILED", f"再生の立ち上がりが {len(edges)} 回で、{witness.sample + 1} 回ではありません")
     # Keep scope components separate. A leaf called "u.q" is not q under u.
@@ -539,7 +547,7 @@ def match_states(wave: vcd.Vcd, tb: str, clock: str, witness: Witness, *,
     signals = {}
     for name, width in witness.signals:
         wire = witness.word_probes.get(name)
-        path = (tb, wire) if wire else (tb, INSTANCE, *name.split("."))
+        path = (tb, wire) if wire else (*scope, *name.split("."))
         found = paths.get(path, [])
         if not found:
             raise _error("REPLAY_SIGNAL_MISSING", f"再生の波形に {'.'.join(path)} がありません（{name}）")

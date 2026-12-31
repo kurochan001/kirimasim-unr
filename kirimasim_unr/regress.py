@@ -83,6 +83,11 @@ def _check(target_id: str, outcome: dict[str, Any], out: Path, base: Path, depth
         return dict(entry, status="reached", depth=depth, engine=name, **_seconds(seconds, name),
                     trace=trace.resolve().relative_to(base).as_posix())
     if reason == "NOT_REACHED_WITHIN_DEPTH":
+        # A manual bin condition may miss samples of the real covergroup.
+        # Even a complete search of that hint cannot satisfy a regression's
+        # "unreached" rule on the measured bin. Replay attests only to hits.
+        if "bin_target" in outcome:
+            return dict(entry, status="unknown")
         name = next((n for n, r in records.items() if r.get("status") == "NOT_REACHED"), None)
         if name is None:
             return dict(entry, status="unknown")

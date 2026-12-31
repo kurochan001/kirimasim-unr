@@ -69,6 +69,7 @@ U0〜U2 は P12 の完了を待たずに進められます。2026年12月13日�
 | `code_target_runs` | U3c。省略可能（`code_targets` があるときだけ）。対応表の回数を比べる、同じ設計の別の実行の `{"result", "coverage"}` の並び。計画の他の入力と別のファイルで、`design` が計画のカバレッジと同じでなければならない。コードの点を `UNREACHABLE` にするには、計画の実行と合わせて2つ以上の実行で回数を比べる必要がある（第7節の U3c） |
 | `proof` | U2b。省略可能な節。`routes`（`["certificate"]` または `["certificate", "induction"]`。後者だけ任意で対象 ID から不変条件の式への対応 `invariants`、証明書からの取り込み `import_invariants` を指定可能）と、上流シェルの時間制限 `timeout_s`（1以上の整数秒。外からは2倍と5秒で止める。証明書の検査器の1回の呼び出しにも同じ値を使う） |
 | `targets[]` | 空を拒否。各点の一意な `id`、`kind`、完全階層の `name`、元の `source` 3整数、フォーマル用 `label` を指定。`label` は、generate ブロックの中の cover ではブロックの名前を前に付けて `counts[2].cp` のように書く（添字は整数、要素ごとに1つまで）。`name` は `simulation.instance` と `label` をつないだ名前と一致しなければならない。U3 のコードの点（`kind` が `line`、`branch`、`toggle`、`expression`、`fsm`）は `label` の代わりに `ordinal`（同じ種類・インスタンス・位置の中の番号）と `arm`（`line` は空文字列、`branch` は `true`・`false`・case の項目の番号・`default`、`toggle` は `rise@<ビット>`・`fall@<ビット>`、未計測の宣言なら空文字列）を持ち、`name` はインスタンスの完全階層名（`simulation.instance` かその下）とする |
+| `bin_search` | U5 開発版。未達の機能 bin を調べる任意の探索条件と再生の入力幅（第7節） |
 | `targets[].bin` | U5。名前付き bin と cross を指定するときは対象の `label` に代えて `instance`（5整数の生成 ID）、`point`、`index`（`points[].bin`）、`label`、`name`、`at_least` を持つオブジェクトを指定。対象の `name` は `instances[].type`。`simulation.source_names` に対象ファイルの名前が必要 |
 
 JSON の重複キー、未知の版・計画項目、必須項目の欠落、整数欄の真偽値、重複 ID、同一測定点の二重選択を拒否します。対象列挙は明示式です。計画外の項目数も記録し、選択した点の結果を設計全体の結果として提示しません。
@@ -103,7 +104,7 @@ U3 のコードの点は `count > 0` なら `HIT`、`count = 0` なら `MISS` �
 
 `bin` を持たず `label` で選んだ bin・cross は `UNSUPPORTED` とします。カバレッジの bin の行には計画の完全階層名と照合できる欄がありません（covergroup のインスタンスは不透明な ID です）。そのため U0 は、対象がどの行に当たるかを特定せず、その行を計画外の件数に残します。対象と `report.json` には警告 `UNSELECTED_MAY_INCLUDE_TARGET` を出します。
 
-U5 の `bin` はインスタンス ID、点番号、ビン番号の組で1件を特定し、型、種類、ファイル名、行、列、点のラベル、ビン名、必要回数を照合します。インスタンス内の項目や通常ビンが欠ける場合、定義や番号に矛盾がある場合も `MAPPING_ERROR` です。cross は自身のカウンターを使い、他インスタンスと合算しません。default bin は `UNSUPPORTED`（`DEFAULT_BIN`）です。測定した回数と必要回数を残し、`point_key` と `model_key` に `bin` の全欄を含めます。現段階では未達の bin に対する `analyze` は `NO_FORMAL_TARGET` です。
+U5 の `bin` はインスタンス ID、点番号、ビン番号の組で1件を特定し、型、種類、ファイル名、行、列、点のラベル、ビン名、必要回数を照合します。インスタンス内の項目や通常ビンが欠ける場合、定義や番号に矛盾がある場合も `MAPPING_ERROR` です。cross は自身のカウンターを使い、他インスタンスと合算しません。default bin は `UNSUPPORTED`（`DEFAULT_BIN`）です。測定した回数と必要回数を残し、`point_key` と `model_key` に `bin` の全欄を含めます。探索条件がない未達の bin に対する `analyze` は `NO_FORMAL_TARGET` です。項目の定義と一致する `no-bins` は `UNSUPPORTED`（`UNMEASURED`）で、存在しない bin の回数や測定点キーは作りません。
 
 `attempts=0` で他の件数が正の場合や、`cover-property` で `successes` と `vacuous` の和が `attempts` を超える場合など、矛盾したカウンターは分類前に入力不備とします。`successes` と `vacuous` は別々のカウンターです。差し引きません。`cover-sequence` は `matches` を持ちます。`points[].hits` と `at_least` を使う bin では、一度の到達可能性と必要回数の達成は別の判定です。
 
@@ -156,7 +157,7 @@ kirimasim-unr analyze docs/example/plan.json --out runs/analyze-01
 | `report.json` | `schema=kirimasim-unr.report/1`、`mode`、`exit_code`、`selected`、`unselected`、`scan_counts`、`verdict_counts`、`results` 配列。各 ID に判定、理由、証拠の相対パス、検証器別の生ステータスを記録 |
 | `review-candidates.json` | `schema=kirimasim-unr.review/1` と `candidates` 配列。U0、U1 と `proof` のない計画は常に空。U2b 以降は第6節を満たす候補だけ。各候補は ID、種類、完全階層名、3つのキー、`verdict=UNREACHABLE`、経路、確かめた範囲（`checked_scope`）、適用範囲（`scope`、仮定と役割）、補助不変条件、パラメーターの申告、証明エンジンと証拠の種類、環境の仮定を外した結果（まとめて外した `without_environment` と、1つずつ外した `without_each`）、根拠ファイルの相対パスと SHA-256、回帰の除外の行の下書き（`exclude_draft`、理由の分類は空）、`review=PENDING` を持つ |
 | `evidence/<run_key>/` | U1 以降。検証器ごとの実行引数、版、標準出力・エラー、終了値、生 JSON、トレース、検算・再生結果。U2 ではモデルと証明の検査記録も保持 |
-| `formal.json` | U1d。`--regress-out` を指定したときだけ。`schema=kirimasim-regress.formal/1` で、欄は `schema`、`tools`、`checks` だけ。`tools` は名前と版（UNR の版、元の実行の kirimasim の版とコミット、検証器と再生用の kirimasim は実行ファイルの `sha256:<ハッシュ>`）。計画の対象ごとに、計画順で、名前が対象の ID、種類とモードが `cover` のチェックを1件。判定が `ERROR`、`MAPPING_ERROR`、`INCONSISTENT`、`DISAGREEMENT` なら `error`。それ以外は探索の答え（証明が判定を決めた点は `search` に残した U1 の答え）で、`REACHABLE` は `reached`、深さ、エンジン（再生できた最初の検証器）、秒数と、その到達例の再生の波形 `evidence/<run_key>/<検証器>/replay/replay-<サンプル+1>/wave.vcd` のパス、探索を完了した有界の未達（`NOT_REACHED_WITHIN_DEPTH`）は深さ・エンジン・秒数付きの `unreached`、時間切れは `timeout`、その他は `unknown`（既達の点、試行0回、コードの点を含む）。`UNREACHABLE` の表し方は回帰側の形式に無いので、決まるまで出力しない（証明、候補、除外に関する情報を書かない）。`manifest.json` のハッシュの一覧に入る |
+| `formal.json` | U1d。`--regress-out` を指定したときだけ。`schema=kirimasim-regress.formal/1` で、欄は `schema`、`tools`、`checks` だけ。`tools` は名前と版（UNR の版、元の実行の kirimasim の版とコミット、検証器と再生用の kirimasim は実行ファイルの `sha256:<ハッシュ>`）。計画の対象ごとに、計画順で、名前が対象の ID、種類とモードが `cover` のチェックを1件。判定が `ERROR`、`MAPPING_ERROR`、`INCONSISTENT`、`DISAGREEMENT` なら `error`。それ以外は探索の答え（証明が判定を決めた点は `search` に残した U1 の答え）で、`REACHABLE` は `reached`、深さ、エンジン（再生できた最初の検証器）、秒数と、その到達例の再生の波形 `evidence/<run_key>/<検証器>/replay/replay-<サンプル+1>/wave.vcd` のパス、手書きの bin 条件の未達は `unknown`、それ以外で探索を完了した有界の未達（`NOT_REACHED_WITHIN_DEPTH`）は深さ・エンジン・秒数付きの `unreached`、時間切れは `timeout`、その他は `unknown`（既達の点、試行0回、コードの点を含む）。`UNREACHABLE` の表し方は回帰側の形式に無いので、決まるまで出力しない（証明、候補、除外に関する情報を書かない）。`manifest.json` のハッシュの一覧に入る |
 
 `selected` は計画の対象数、`unselected` は計画外の測定項目数です。後者の内訳は `directives`、`points`、`unmeasured` の各配列と、U3 の `code`（計測したコードの点）、`code_unmeasured`（未計測のコードの点）で種類別に記録します。コードの点の `points.json` の行は `label` が `null` で、`ordinal`、`arm` と、カウンター `{"count": n}`（未計測なら `null`）を持ちます。`instances` は二重集計しません。各対象は一度だけ数え、`scan_counts` と `verdict_counts` はそれぞれ合計が `selected` になります。対象の文字列をファイル名として実行・展開しません。
 
@@ -476,6 +477,16 @@ U3 以降は、既存 cover がない測定点から監視条件を生成しま�
 - **式**　`--expression` はトップの `always_ff` で毎回評価される `if` の条件かノンブロッキング代入の右辺の、2項の論理積・論理和を扱います。位置ごとに全11点を要求し、同じ `left`、`right`、`operator` を照合します。両項の真偽が既知なら探索条件を数え、その他は4値の真理値表で数えます。短絡で未評価の右項と、評価して偽の右項は別の測定点です。X・Z でだけ発生する3点には `condition` がなく、未達なら `FOUR_STATE_ONLY` です。残り8点では、探索条件と独立に作った真理値表の不一致を監視し、その証明書も検査します。片方の項が未知でも起こり得るマスクと右項の決定は、2値の証明だけでは候補を出しません。
 - **FSM**　`--fsm` は同じクロックの `always_ff` で、明示した通常の `case` の各項の中で全体に既知の定数を代入する内部レジスタを扱います。初期値と各代入先が項目の値に含まれること、初期値・幅・宣言名が全点で一致することを確かめます。表の `signal` は宣言名、`initial` は幅付き10進定数です。保持は0回で、初期状態は最初に1回加算します。立ち上がりごとに最後に有効となる代入で次状態を求め、前後の値が異なるときだけ進入先と遷移を数えます。実際に観測した前後の状態と目標の一致は、U4a と同じく別の写しで証明します。クロック間でも変わり得る信号は `FSM_NOT_EDGE_SAMPLED` です。`unknown`、`other` の区分は実測0回を要求し、探索対象外の `FSM_UNCLASSIFIED` とします。
 - **共通**　表の対象となる全点を本体の実測回数と比較します。1点でも異なるとその種類を不合格にします。U3・U4 を通じて、同じ種類の有効な点のうち少なくとも1点で異なる回数を観測することも証明の採用条件です。行・分岐は構造の監視を共有するため一緒に扱います。式と FSM は、環境変数 `UNR_TARGETS` の実行ファイルで元の DUT から表を再生成し、版・各点・条件まで確認します。再生成に失敗した場合は `MAPPING_NOT_PROVEN` で保留します。到達例の再生には元のカウンターを使います。
+
+### U5 の到達例探索と再生（開発版）
+
+[探索用の計画](example-u5/plan-search.json) は `bin` を明記した対象だけを持ちます。任意の `bin_search` は `sample`（`before_posedge`）、`stimulus_width`（入力幅の合計の整数倍で、指定した深さを収容できる65,536ビット以下の幅）、`conditions`（coverpoint の対象 ID ごとに DUT の信号と値の等値条件を列挙した論理積）、任意の `crosses`（cross の対象 ID ごとに同じインスタンスの異なる coverpoint の対象 ID を並べた配列）を持ちます。条件には入力ポートのビット列に対応する符号なし整数（最大64ビット）と、ほかの1ビット信号の0か1を指定できます。各サンプルの入力は `formal.inputs` に書いた順で、各ポートの左端のビットから連結します。`model_key` にはその bin の条件を展開して含めます。
+
+検証器に渡す DUT の写しに、サンプル直前までの成立回数が `at_least - 1` に達し、かつ今の条件が成立するかを調べる cover を加えます。回数は0から始め、必要な直前回数で止めます。cross は各成分が同一サンプルで成立することを求めます。元の測定や別の入力列の回数は足しません。`--rerun-baseline` では測定時の波形でも各条件の回数を照合します。
+
+基準再実行時の `analysis.baseline.bin_search.catalog` は、単純な自動 cross の対応を追加で確認した記録です。本体の `--dump-sir=1` と測定の `design` を functional-1 の規則で照合し、生成位置の `$coverage.new` が持つ項目番号の並び、ソース位置、ラベル、ビン数と直積の番号を検査します。直積は先頭の項目が最上位です。矛盾は入力エラー、設計を確認できない場合や未対応の構築命令は `UNAVAILABLE` とし、後者では入力列の探索と実測による再生を続けます。
+
+到達例は元のテストベンチで `+stim`（左から順に、末尾を0で埋める）と `+edges`（立ち上がり回数）を使って再生します。サンプル t に対して t 回と t+1 回の2実行で同じ入力列を使い、設計、インスタンス、波形、全指定条件と実カウンターを照合します。対象の回数が必要回数の1つ手前から必要回数に変わったときだけ到達を認めます。手書きの条件による探索は証明に使わず、`proof`、`code_targets` との併用を拒否します。
 
 ### U5 の回帰結果との照合（開発版）
 

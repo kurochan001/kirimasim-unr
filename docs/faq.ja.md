@@ -33,7 +33,7 @@ unreachability（到達不能性）の略です。検証の分野でも、カバ
 | コードの対応表を作る（`unr-targets`） | トップの `always_ff` の中の文。開発版 0.3 で式・FSM も選べます |
 | 回帰に渡す `formal.json` を書く（`--regress-out`） | `analyze` の結果 |
 
-`scan` は検証器を起動しません。`analyze` は、確かめた点を `REACHABLE` か `UNREACHABLE` に、決まらない点を `INCONCLUSIVE` にします。[式と FSM の例](example-u4/README.md)で対象範囲と再現方法を確認できます。[機能 bin・cross](example-u5/README.md) は分類までです。
+`scan` は検証器を起動しません。`analyze` は、確かめた点を `REACHABLE` か `UNREACHABLE` に、決まらない点を `INCONCLUSIVE` にします。[式と FSM の例](example-u4/README.md)で対象範囲と再現方法を確認できます。[機能 bin・cross](example-u5/README.md) は、立ち上がり直前に測る点について、探索条件のある計画で到達例を再生できます。到達不能の証明は対象外です。
 
 ### 何を用意すれば動きますか？
 
@@ -152,7 +152,7 @@ U0 はその変更に気付けません。kirimasim の結果ファイルには�
 
 ### 警告 `UNSELECTED_MAY_INCLUDE_TARGET` が出ました
 
-従来の `label` だけで covergroup の bin や cross を選んだときに出ます。カバレッジの bin の行には、計画の完全階層名と照合できる欄がないので、U0 は対象がどの行に当たるかを決められません。その点は `UNSUPPORTED` にし、該当しそうな行は計画外の件数に残します。[U5 の計画](example-u5/plan.json)では、`bin` にインスタンス ID、番号、名前と必要回数を指定できます。
+従来の `label` だけで covergroup の bin や cross を選んだときに出ます。カバレッジの bin の行には、計画の完全階層名と照合できる欄がないので、U0 は対象がどの行に当たるかを決められません。その点は `UNSUPPORTED` にし、該当しそうな行は計画外の件数に残します。[U5 の計画](example-u5/plan.json)では、`bin` にインスタンス ID、番号、名前と必要回数を指定できます。[探索用の計画](example-u5/plan-search.json)では、立ち上がり直前の条件を `bin_search` に指定し、到達例を元のテストベンチで確認できます。
 
 ### どんな kirimasim の実行を受け付けますか？
 

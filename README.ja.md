@@ -48,7 +48,7 @@ kirimasim-unr は、シミュレーションで未達だったカバレッジ点
 | トグル（ビット別・方向別） | 対応 | 対応表で対応（U4a、レジスタ） | 対応表で対応（U4a、経路 A） | U4a |
 | 式・条件 | 対応（`code-3`） | 2項の論理積・論理和 | 2値で判定できる区分のみ | U4b |
 | FSM の状態・遷移 | 対応（`code-4`） | 初期値と通常の `case` を持つ内部レジスタ | 個別の状態と遷移 | U4c |
-| 機能カバレッジの bin・cross | インスタンス ID、名前と必要回数を指定した点 | 計画中 | 計画中 | U5 |
+| 機能カバレッジの bin・cross | インスタンス ID、名前と必要回数を指定した点 | [立ち上がり直前の条件と元のテストベンチでの再生](docs/example-u5/plan-search.json) | 計画中 | U5 |
 
 `scan` は計画に書いた点を照合します。`MISS` は機能カバレッジの bin・cross では必要回数 `at_least` に届かなかったこと、ほかの点では一度もヒットしなかったことを示します。未達の行・分岐・トグルを `analyze` に渡すと、対応表がなければ `UNSUPPORTED`（`NO_FORMAL_TARGET`）になります。行と分岐は、計画に[生成器](tools/targets/README.md)か手書きで作った対応表（`code_targets`）を指定すれば、探索して到達例を元の DUT で再生でき（U3b）、計画に `proof` もあれば到達不能を証明して検査できます（U3c、[U3 の基準回路](docs/example-u3/README.md)）。証明した点を `UNREACHABLE` にするには、対応表の回数を2つ以上の実行で比べ（`code_target_runs`）、目標の構造の監視もすべて証明されている必要があります。トグルは、`always_ff @(posedge <clock>)` の nonblocking 代入だけで更新するレジスタを、同じ対応表で扱えます（U4a、`plan-toggle.json`）。入力、`assign` のネット、時刻スロットの途中で戻るパルスは `UNSUPPORTED` です。探索したものの結論が出ない場合は `INCONCLUSIVE`（undetermined、未決着）です。いずれも除外候補にはなりません。
 
@@ -67,7 +67,7 @@ P12 K1 の `sources` と `--coverage-root` に対応しました。[ファイル
 | U2a〜U2c | 到達不能の証明を独立に検査し、レビュー候補を出す | U2a（[調査](docs/notes/u2a-investigation-2026-12-14.ja.md)）は完了。U2b は経路 A（上流シェルの証明書を固定版の検査器で確認）を実装し、L0・L1 で試験済み。経路 B は1ビットの信号に対応し、目標の否定か人が書いた不変条件を独自版で追加検査。U2c は小規模な1ビット回路の証明書を取り込み、同じ検査を実施 |
 | U3a〜U3c | 行・分岐の目標生成、元の DUT での再生、証明の独立検査 | [行と分岐の分類](docs/example/plan-code.json)まで実装済み。U3a は、cover のない[基準回路](docs/example-u3/README.md)、対応表の例と負例、対応表の検査（測定との対応、監視を加えた再実行での回数）まで。U3b は、計画の対応表（`code_targets`）による探索と、元の DUT の `count` による再生まで。U3c は、監視を加えた DUT の証明と、目標と測定点の対応の検査（複数の実行での回数、構造の監視の証明）まで。本体と同じ slang を使う[生成器の試作](tools/targets/README.md)で基準回路と C01 を確認 |
 | U4a〜U4c | トグル、式・条件、FSM の順で解析を拡張 | レジスタのトグルに加え、本体の生成器の開発版 0.3 で `--expression` と `--fsm` を追加。[基準回路と再現手順](docs/example-u4/README.md)で各11点の測定から再生・証明まで確認できます |
-| U5 | 機能カバレッジと承認済み除外の受け渡し | [名前付き bin・cross の分類と、除外1件を照合する `audit`](docs/example-u5/README.md) を実装。除外を適用するのは kirimasim-regress |
+| U5 | 機能カバレッジと承認済み除外の受け渡し | [名前付き bin・cross の分類、探索、再生と、除外1件を照合する `audit`](docs/example-u5/README.md) を実装。除外を適用するのは kirimasim-regress |
 
 段階ごとの開始条件と順序は[開発の優先順位](docs/development-priorities.ja.md)にあります。
 

@@ -44,6 +44,11 @@ def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
     assumptions, and the target's kind and label. depth, timeout_s and
     backends belong to the run key only.
     """
+    hint = {}
+    if plan.bin_search and (target.id in plan.bin_search.conditions or target.id in plan.bin_search.crosses):
+        # U5. Bind a mapped bin to its resolved simultaneous conditions.
+        # A replay width or another search depth does not change them.
+        hint = {"before_posedge": plan.bin_search.terms(target.id)}
     return digest({
         "key": "model",
         "version": KEY_VERSION,
@@ -55,7 +60,7 @@ def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
         "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
         "assumptions": list(plan.assumptions),
         "target": ({"kind": target.kind, "name": target.name, "bin": target.bin_ref.record(),
-                    "source": list(target.source[1:])} if target.bin_ref is not None else
+                    "source": list(target.source[1:]), **hint} if target.bin_ref is not None else
                    {"kind": target.kind, "label": target.label} if target.ordinal is None else
                    {"kind": target.kind, "name": target.name, "source": list(target.source[1:]),
                     "ordinal": target.ordinal, "arm": target.arm}),

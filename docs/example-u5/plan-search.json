@@ -1,0 +1,62 @@
+{
+  "schema": "kirimasim-unr.plan/1",
+  "simulation": {
+    "result": "../../runs/example-u5/once-result.json",
+    "coverage": "../../runs/example-u5/once.json",
+    "top": "tb",
+    "instance": "tb.dut",
+    "sources": [
+      "pulse.sv",
+      "tb.sv"
+    ],
+    "source_names": [
+      "docs/example-u5/tb.sv",
+      "docs/example-u5/pulse.sv"
+    ]
+  },
+  "formal": {
+    "top": "pulse",
+    "source": "pulse.sv",
+    "clock": "clk",
+    "edge": "posedge",
+    "initial": "declared_or_free",
+    "inputs": [
+      {
+        "name": "en",
+        "width": 1
+      }
+    ],
+    "assumptions": [],
+    "depth": 4,
+    "backends": [
+      "informal", "native"
+    ],
+    "timeout_s": 30
+  },
+  "bin_search": {
+    "sample": "before_posedge",
+    "stimulus_width": 4,
+    "conditions": {
+      "gated_low": {"en": 1, "q": 0},
+      "gated_high": {"en": 1, "q": 1},
+      "inverse_low": {"q": 1},
+      "inverse_high": {"q": 0}
+    },
+    "crosses": {
+      "pairs_low_low": ["gated_low", "inverse_low"],
+      "pairs_low_high": ["gated_low", "inverse_high"],
+      "pairs_high_low": ["gated_high", "inverse_low"],
+      "pairs_high_high": ["gated_high", "inverse_high"]
+    }
+  },
+  "targets": [
+    {"id": "gated_low", "kind": "coverpoint-bin", "name": "tb.observations", "source": [0, 7, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 0, "index": 0, "label": "gated", "name": "low", "at_least": 2}},
+    {"id": "gated_high", "kind": "coverpoint-bin", "name": "tb.observations", "source": [0, 7, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 0, "index": 1, "label": "gated", "name": "high", "at_least": 2}},
+    {"id": "inverse_low", "kind": "coverpoint-bin", "name": "tb.observations", "source": [0, 12, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 1, "index": 0, "label": "inverse", "name": "low", "at_least": 1}},
+    {"id": "inverse_high", "kind": "coverpoint-bin", "name": "tb.observations", "source": [0, 12, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 1, "index": 1, "label": "inverse", "name": "high", "at_least": 1}},
+    {"id": "pairs_low_low", "kind": "cross-bin", "name": "tb.observations", "source": [0, 16, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 2, "index": 0, "label": "pairs", "name": "<low,low>", "at_least": 1}},
+    {"id": "pairs_low_high", "kind": "cross-bin", "name": "tb.observations", "source": [0, 16, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 2, "index": 1, "label": "pairs", "name": "<low,high>", "at_least": 1}},
+    {"id": "pairs_high_low", "kind": "cross-bin", "name": "tb.observations", "source": [0, 16, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 2, "index": 2, "label": "pairs", "name": "<high,low>", "at_least": 1}},
+    {"id": "pairs_high_high", "kind": "cross-bin", "name": "tb.observations", "source": [0, 16, 5], "bin": {"instance": [0, 7, 0, 0, 0], "point": 2, "index": 3, "label": "pairs", "name": "<high,high>", "at_least": 1}}
+  ]
+}

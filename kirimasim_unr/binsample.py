@@ -307,9 +307,16 @@ def _per_bin_sites(calls: list[dict], crosses: dict[str, tuple[str, ...]]) -> tu
     """
     conditions = {}
     sites = {}
-    for key in calls[0]["conditions"]:
+    # One target belongs to exactly one constructor. Keep the indices in
+    # process order, including calls to other handles between these sites.
+    candidates: dict[str, list[int]] = {}
+    for i, call in enumerate(calls):
+        for key in call["conditions"]:
+            candidates.setdefault(key, []).append(i)
+    for key, indices in candidates.items():
         matching = []
-        for i, call in enumerate(calls):
+        for i in indices:
+            call = calls[i]
             terms, guard = call["conditions"][key], call.get("if_true", {})
             if call.get("phase") == "else":
                 # X and Z take the else arm as well. Only the sampled
@@ -342,19 +349,43 @@ def _matching_sites(calls: list[dict]) -> tuple[list[int], dict]:
     return list(common), conditions
 
 
-def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list,
-          selected: dict[str, tuple[int, int]], *, per_bin_crosses: dict | None = None) -> dict:
-    separate = per_bin_crosses is not None
-    blocks, sites = _sites(design, instance, multiple=separate)
+def _collect_calls(design: dict, ports: dict[int, str], groups: dict, selected: dict,
+                   separate: bool) -> tuple[list, dict, set[int], bool]:
+    """Bind a site to its constructor before comparing predicates within each handle."""
     paths, visited = {}, set()
-    all_predicates = []
-    for entry, sample in sites.items():
-        predicates, region, end = _call(design, ports, blocks, entry, sample, items)
-        all_predicates.append(predicates)
-        _require(not visited.intersection(region) and end not in region)
-        visited.update(region)
-        paths[entry] = (end, {"sample": _position(sample),
-                              "conditions": {key: predicates[pair] for key, pair in selected.items()}})
+    same_predicates = True
+    for instance, items in groups.items():
+        blocks, sites = _sites(design, instance, multiple=separate)
+        if len(groups) > 1 and not separate:
+            _require(len(sites) == 1)
+        first_terms = None
+        for entry, sample in sites.items():
+            predicates, region, end = _call(design, ports, blocks, entry, sample, items)
+            if first_terms is None:
+                first_terms = predicates
+            elif predicates != first_terms:
+                same_predicates = False
+            _require(not visited.intersection(region) and end not in region)
+            visited.update(region)
+            conditions = {key: predicates[pair] for key, pair in selected[instance].items()}
+            call = {"sample": _position(sample), "conditions": conditions}
+            if len(groups) > 1:
+                call["instance"] = list(instance)
+            paths[entry] = end, call
+    return blocks, paths, visited, same_predicates
+
+
+def _read(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict, *,
+          per_bin_crosses: dict | None = None) -> dict:
+    separate = per_bin_crosses is not None
+    owner, = {instance[1] for instance in groups}
+    blocks, paths, visited, same_predicates = _collect_calls(design, ports, groups, selected, separate)
+    branches = _selectors(blocks, paths, visited)
+    if len(groups) > 1 and not separate:
+        return _group_calls(design, ports, clock, owner, blocks, paths, visited, branches)
+    if separate:
+        _require(len(paths) > len(groups))
+    instance = next(iter(groups))
 
     # A second call on the same handle is different from a choice between
     # two sites. Both the active and inactive paths must join directly at
@@ -364,27 +395,28 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
         second, first_call = paths[begin]
         high, second_call = paths[second]
         _require(high not in visited)
-        position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
+        position, pulse = _clock_after(design, ports, clock, owner, blocks, begin, visited, high)
         return {"status": "UNAVAILABLE", "message": "同じインスタンスへの2回の採取を別に記録しました",
                 "repeated": {"instance": list(instance), "calls": [first_call, second_call],
-                             "same_predicates": all_predicates[0] == all_predicates[1],
+                             "same_predicates": same_predicates,
                              "clock_write": position, "pulse": pulse}}
 
-    branches = _selectors(blocks, paths, visited)
-    if (separate and len(paths) > 1) or len(paths) == len(branches) == 2:
+    if separate or len(paths) == len(branches) == 2:
         ordered, begin, high = _guarded_calls(design, ports, blocks, paths, visited, branches)
         if not separate:
             _require(all(call["phase"] == "then" for call in ordered))
-        position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
-        _require(pulse["status"] == "CHECKED" and all(p == all_predicates[0] for p in all_predicates))
+        position, pulse = _clock_after(design, ports, clock, owner, blocks, begin, visited, high)
+        _require(pulse["status"] == "CHECKED" and same_predicates)
         if per_bin_crosses is None:
             matching, conditions = _matching_sites(ordered)
             sites = {"matching_calls": matching}
         else:
             by_bin, conditions = _per_bin_sites(ordered, per_bin_crosses)
             sites = {"matching_calls_by_bin": by_bin}
-        return {"status": "UNAVAILABLE", "message": "同じインスタンスへの条件付き採取を別に記録しました",
-                "repeated": {"instance": list(instance), "calls": ordered, "same_predicates": True,
+        identity = ({"instance": list(instance)} if len(groups) == 1
+                    else {"instances": [list(group) for group in groups]})
+        return {"status": "UNAVAILABLE", "message": "同じインスタンスへの複数回の採取を別に記録しました",
+                "repeated": {**identity, "calls": ordered, "same_predicates": True,
                              **sites, "conditions": conditions,
                              "clock_write": position, "pulse": pulse}}
 
@@ -406,7 +438,7 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
             visited.add(end)
             split[arm] = call
 
-    position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
+    position, pulse = _clock_after(design, ports, clock, owner, blocks, begin, visited, high)
     if split is None:
         return {"status": "CHECKED", **direct, "clock_write": position, "pulse": pulse}
 
@@ -416,7 +448,7 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     common = []
     if len(paths) == 2:
         left, right = split["then"]["conditions"], split["else"]["conditions"]
-        common = [key for key in selected if left[key] == right[key]]
+        common = [key for key in left if left[key] == right[key]]
     return {"status": "UNAVAILABLE", "message": "単一の採取箇所ではないため分岐ごとの採取を別に記録しました",
             "paths": {**split, "clock_write": position, "pulse": pulse, "common": common}}
 
@@ -488,22 +520,10 @@ def _guarded_calls(design: dict, ports: dict[int, str], blocks: list, calls: dic
     return [call for step in ordered for call in step], begin, high
 
 
-def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict) -> dict:
-    """Require one static call site per distinct handle in a single process."""
-    body, = {instance[1] for instance in groups}
-    calls = {}
-    visited = set()
-    for instance, items in groups.items():
-        blocks, sites = _sites(design, instance)
-        (entry, sample), = sites.items()
-        terms, region, end = _call(design, ports, blocks, entry, sample, items)
-        _require(not visited.intersection(region) and end not in region)
-        visited.update(region)
-        conditions = {key: terms[pair] for key, pair in selected[instance].items()}
-        calls[entry] = end, {"instance": list(instance), "sample": _position(sample), "conditions": conditions}
-
+def _group_calls(design: dict, ports: dict[int, str], clock: str, body: int, blocks: list,
+                 calls: dict, visited: set[int], branches: list[int]) -> dict:
+    """Order a single static call site per distinct handle in one process."""
     # The plan's order and the construction order do not determine execution order.
-    branches = _selectors(blocks, calls, visited)
     if len(branches) > 1:
         ordered, begin, high = _guarded_calls(design, ports, blocks, calls, visited, branches)
     elif branches:
@@ -616,11 +636,8 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict, *, per_bi
             _require(all(name in ports.values() for name, _ in terms))
             selected[ref.instance][key] = ref.point, ref.index
         try:
-            if len(groups) == 1:
-                result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance],
-                               per_bin_crosses=spec.crosses if per_bin_hits else None)
-            else:
-                result = _group_calls(design, ports, prep.plan.clock, groups, selected)
+            result = _read(design, ports, prep.plan.clock, groups, selected,
+                           per_bin_crosses=spec.crosses if per_bin_hits else None)
         except UNSUPPORTED:
             owner, = {group[1] for group in groups}
             if not _multiple_selectors(design["processes"][owner]["blocks"]):

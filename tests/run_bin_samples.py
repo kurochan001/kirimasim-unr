@@ -6,7 +6,6 @@ This only tests the selected inputs, initial state, bench and seed.
 """
 
 import argparse
-from dataclasses import replace
 from itertools import product
 import json
 import os
@@ -33,7 +32,6 @@ def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four
     bits = sum(i.width for i in prep.plan.inputs)
     if bits * depth * (2 if four_state else 1) > 9:
         raise ValueError("入力列が1,024通りを超えます。--depth で深さを指定してください")
-    model = binsearch.build(prep, prep.dut.data.decode(), [])
     directory.mkdir(parents=True)
     report = {"design": prep.coverage.design, "seed": prep.run.seed, "depth": depth, "alphabet": alphabet,
               "bins": sorted(selected), "trials": 0, "first": {}}
@@ -45,8 +43,8 @@ def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four
         # This diagnostic sweep can still find the shortest real stimulus
         # exposing the difference. Even an empty sweep must report it.
         report["catalog"] = {"status": "MISMATCH", "message": str(error)}
-    model = replace(model, sampling=report["catalog"].get("sampling", {}))
-    if model.sampling.get("line_sites"):
+    model = binsearch.build(prep, prep.dut.data.decode(), [], sampling=report["catalog"].get("sampling"))
+    if model.line_sites:
         report["sample_lines"] = {"trials": 0, "edges": 0, "calls": 0, "skipped": 0}
     limits = {p.target.id: p.bin_row.ref.at_least for p in prep.points if p.target.id in selected}
     for length in range(depth + 1):

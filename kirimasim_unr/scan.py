@@ -114,7 +114,8 @@ def prepare(plan_text: str) -> Prepared:
                     multi_table=multi_table)
 
 
-def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict[str, Any]]:
+def point_rows(prep: Prepared, command: str, tools: dict[str, Any], *,
+               bin_hits_per_match: int = 1) -> list[dict[str, Any]]:
     rows = []
     for point in prep.points:
         target = point.target
@@ -122,7 +123,8 @@ def point_rows(prep: Prepared, command: str, tools: dict[str, Any]) -> list[dict
         p_key = (point_key(prep.coverage.design, target.kind, target.name, row.source,
                            target.ordinal, target.arm, target.bin_ref)
                  if row else None)
-        m_key = model_key(prep.plan, target, [f.sha256 for f in prep.dut_files])
+        m_key = model_key(prep.plan, target, [f.sha256 for f in prep.dut_files],
+                          bin_hits_per_match=bin_hits_per_match)
         r_key = (run_key(p_key, m_key, command, prep.input_hashes, prep.plan.canonical_sha256, tools,
                          prep.plan) if p_key else None)
         rows.append({

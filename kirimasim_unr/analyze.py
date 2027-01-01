@@ -333,8 +333,6 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             files = [search.executable] + [search.executable.parent / c for c in search.backend.companions]
             tools[search.backend.name] = {f.name: sha256_hex(f.read_bytes()) for f in files}
         tools["replay_simulator"] = sha256_hex(simulator.read_bytes())
-        if bins:
-            tools["bin_search"] = {"sha256": sha256_hex(bins.source)}
         if generated is not None:
             tools["code_targets"] = {"sha256": generated.table.sha256, "generator": dict(generated.table.generator),
                                      "runs": [{"result": r.sha256, "coverage": c.sha256}
@@ -419,14 +417,13 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                     if sha256_hex(file.path.read_bytes()) != file.sha256:
                         raise InputError(plan.display, "simulation.sources", f"照合中に {file.text} が変わりました")
             if bins and targets:
-                catalog = None
-                if bins.spec.conditions and "line" in prep.run.code_kinds:
-                    catalog = bincatalog.check(simulator, prep, bins.spec, rerun.directory)
-                    bins = replace(bins, sampling=catalog.get("sampling", {}))
-                rerun.record["bin_search"] = binsearch.check_baseline(bins, rerun.directory)
-                if bins.spec.conditions:
-                    rerun.record["bin_search"]["catalog"] = catalog or bincatalog.check(
-                        simulator, prep, bins.spec, rerun.directory)
+                bins = _bin_baseline(bins, simulator, rerun, targets, dut_text)
+                if bins is None:
+                    for point in targets:
+                        outcomes[point.target.id] = _outcome(
+                            "UNSUPPORTED", "SAMPLE_COUNT_UNCONFIRMED", EXIT_UNDECIDED,
+                            "同一インスタンスの2回の採取条件と各行の実測を確認できません")
+                    targets = []
         except BaseException:
             if rerun:
                 shutil.rmtree(rerun.directory, ignore_errors=True)
@@ -434,7 +431,10 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                 tables.remove(generated.work)
             raise
 
-    rows = point_rows(prep, COMMAND, tools)
+    if bins:
+        # Hash the exact monitors sent to the checkers after resolving sample counts.
+        tools["bin_search"] = {"sha256": sha256_hex(bins.source)}
+    rows = point_rows(prep, COMMAND, tools, bin_hits_per_match=bins.hits_per_match if bins else 1)
     run_keys = {row["id"]: row["run_key"] for row in rows}
     try:
         out.create()
@@ -467,6 +467,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             analysis["bin_search"] = {"source": binsearch.SOURCE, "sha256": sha256_hex(bins.source),
                                       "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
                                       "mapping": plan.data["bin_search"], "proof": False}
+            if bins.hits_per_match > 1:
+                analysis["bin_search"]["hits_per_match"] = bins.hits_per_match
         for search in searches:
             _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated, bins=bins)
             if generated is not None and "reset" in plan.assumption_roles.values():
@@ -552,6 +554,32 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                                for _, _, _, r, c in generated.more for f in (r, c)]
     publish(out, documents, manifest)
     return AnalyzeOutcome(exit_code, out_text, documents.report, len(review), plan.proof is not None)
+
+
+def _bin_baseline(model: binsearch.Model, simulator: Path, rerun: baseline.Baseline,
+                  targets: list[PointResult], text: str) -> binsearch.Model | None:
+    """Resolve the number of calls before comparing with any measured hit count."""
+    catalog = None
+    if model.spec.conditions:
+        try:
+            catalog = bincatalog.check(simulator, model.prep, model.spec, rerun.directory)
+        except InputError as error:
+            raise InputError("基準再実行", None, str(error)) from None
+        sampling = catalog.get("sampling", {})
+        if repeated := sampling.get("repeated"):
+            if repeated["status"] != "CHECKED":
+                # A known second visit rules out a single-call fallback, even
+                # when no edge in the baseline exercises the selected bins.
+                rerun.record["bin_search"] = {"status": "UNAVAILABLE", "catalog": catalog}
+                return None
+            model = binsearch.build(model.prep, text, targets, sampling=sampling)
+        else:
+            model = replace(model, sampling=sampling)
+    record = binsearch.check_baseline(model, rerun.directory)
+    if catalog is not None:
+        record["catalog"] = catalog
+    rerun.record["bin_search"] = record
+    return model
 
 
 def _proof_tools(executables: Executables) -> tuple[Path, certificates.CheckTools]:

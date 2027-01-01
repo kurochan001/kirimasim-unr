@@ -7,6 +7,8 @@ when both paths call sample with the same predicate. Separately recognize
 a low-initialized clock with one high/low pulse around the active site.
 Several distinct handles may each receive one call in an uninterrupted
 sequence before that pulse. Resolve them by construction site and flow.
+For two calls on the same handle, require matching predicates and a
+separate line counter for each call and clock write.
 Keep the waveform and real counter checks even for a successful match.
 """
 
@@ -284,12 +286,28 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
           selected: dict[str, tuple[int, int]]) -> dict:
     blocks, sites = _sites(design, instance)
     paths, visited = {}, set()
+    all_predicates = []
     for entry, sample in sites.items():
         predicates, region, end = _call(design, ports, blocks, entry, sample, items)
+        all_predicates.append(predicates)
         _require(not visited.intersection(region) and end not in region)
         visited.update(region)
         paths[entry] = (end, {"sample": _position(sample),
                               "conditions": {key: predicates[pair] for key, pair in selected.items()}})
+
+    # A second call on the same handle is different from a choice between
+    # two sites. Both the active and inactive paths must join directly at
+    # the next load. Require identical predicates even for unselected bins.
+    if len(paths) == 2 and any(end in paths for end, _ in paths.values()):
+        begin, = paths.keys() - {end for end, _ in paths.values()}
+        second, first_call = paths[begin]
+        high, second_call = paths[second]
+        _require(high not in visited)
+        position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
+        return {"status": "UNAVAILABLE", "message": "同じインスタンスへの2回の採取を別に記録しました",
+                "repeated": {"instance": list(instance), "calls": [first_call, second_call],
+                             "same_predicates": all_predicates[0] == all_predicates[1],
+                             "clock_write": position, "pulse": pulse}}
 
     first = next(iter(paths))
     high, direct = paths[first]
@@ -370,7 +388,7 @@ def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
     places = {"rise": site["clock_write"], "fall": site["pulse"]["low_write"]}
     if paths:
         places.update({arm: paths[arm]["sample"] for arm in ("then", "else") if paths[arm]})
-    elif "sequence" in sampling:
+    elif "calls" in site:
         places.update({f"call_{i}": call["sample"] for i, call in enumerate(site["calls"])})
     else:
         places["call"] = site["sample"]
@@ -413,20 +431,30 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     except UNSUPPORTED:
         return {"status": "UNAVAILABLE", "message": "直結ポートの採取条件と、単一の採取箇所の直後のクロック代入を確認できません"}
     paths = result.get("paths")
+    repeated = result.get("repeated")
     if "sequence" in result:
-        conditions = {k: v for call in result["sequence"]["calls"] for k, v in call["conditions"].items()}
+        calls = result["sequence"]["calls"]
+    elif repeated:
+        calls = repeated["calls"]
     elif paths:
-        conditions = {key: paths["then"]["conditions"][key] for key in paths["common"]}
+        calls = [{"conditions": {key: paths["then"]["conditions"][key] for key in paths["common"]}}]
     else:
-        conditions = result["conditions"]
-    for key, condition in conditions.items():
-        if condition != dict(spec.conditions[key]):
-            raise InputError(prep.plan.display, f"bin_search.conditions.{key}",
-                             f"展開した採取条件 {condition} と一致しません")
+        calls = [result]
+    for call in calls:
+        for key, condition in call["conditions"].items():
+            if condition != dict(spec.conditions[key]):
+                raise InputError(prep.plan.display, f"bin_search.conditions.{key}",
+                                 f"展開した採取条件 {condition} と一致しません")
+    # Keep the two sites with the evidence for the repeated handle. They
+    # cannot establish the original single-call contract independently.
+    site = repeated or result
     if "line" in prep.run.code_kinds:
         try:
-            result["line_sites"] = _line_sites(design, design["processes"][instance[1]], result)
+            site["line_sites"] = _line_sites(design, design["processes"][instance[1]], site)
         except UNSUPPORTED:
             # The code coverage scope can omit the testbench.
-            result["line_sites"] = None
+            site["line_sites"] = None
+    if repeated:
+        verified = repeated["same_predicates"] and repeated.get("line_sites")
+        repeated["status"] = "CHECKED" if verified else "UNAVAILABLE"
     return result

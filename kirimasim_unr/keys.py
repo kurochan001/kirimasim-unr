@@ -36,7 +36,7 @@ def point_key(design: str, kind: str, name: str, source: tuple[int, int, int],
     return digest(content)
 
 
-def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
+def model_key(plan: Plan, target: Target, dut_sha256: list[str], *, bin_hits_per_match: int = 1) -> str:
     """The DUT sources and the formal model conditions, without search limits.
 
     U0 does no semantic analysis, so the model is the DUT source contents in
@@ -49,6 +49,8 @@ def model_key(plan: Plan, target: Target, dut_sha256: list[str]) -> str:
         # U5. Bind a mapped bin to its resolved simultaneous conditions.
         # A replay width or another search depth does not change them.
         hint = {"before_posedge": plan.bin_search.terms(target.id)}
+        if bin_hits_per_match > 1:
+            hint["hits_per_match"] = bin_hits_per_match
     return digest({
         "key": "model",
         **plan.source_layout,

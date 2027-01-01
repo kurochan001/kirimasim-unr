@@ -33,6 +33,12 @@ class Goal:
     terms: tuple[tuple[str, int], ...]
     threshold: int
     widths: dict[str, int] = field(default_factory=dict)
+    hits_per_match: int = 1
+
+    @property
+    def prior_matches(self) -> int:
+        """Matching edges needed strictly before the first threshold crossing."""
+        return (self.threshold - 1) // self.hits_per_match
 
     @property
     def counter(self) -> str:
@@ -44,14 +50,14 @@ class Goal:
                            else name if value else f"!{name}" for name, value in self.terms)
 
     def monitor(self, clock: str) -> list[str]:
-        # A cover sees the state *before* the update. Count only earlier
-        # samples, saturating at at_least - 1. No state for a single hit.
+        # Count matching edges, not individual calls. A cover sees the
+        # counter before the update. No state for a first-edge threshold.
         hit = f"({self.condition})"
         lines = []
-        if self.threshold > 1:
-            width = (self.threshold - 1).bit_length()
+        if self.prior_matches:
+            width = self.prior_matches.bit_length()
             size = f" [{width - 1}:0]" if width > 1 else ""
-            last = f"{width}'d{self.threshold - 1}"
+            last = f"{width}'d{self.prior_matches}"
             update = "1'b1" if width == 1 else f"{self.counter} + {width}'d1"
             lines += [f"logic{size} {self.counter} = {width}'d0;",
                       f"always_ff @(posedge {clock}) if ({hit} && ({self.counter} != {last})) "
@@ -68,13 +74,18 @@ class Model:
     source: bytes
     goals: dict[str, Goal]
     sampling: dict[str, Any] = field(default_factory=dict)
+    hits_per_match: int = 1
+
+    @property
+    def line_sites(self) -> dict | None:
+        return self.sampling.get("repeated", self.sampling).get("line_sites")
 
     @property
     def labels(self) -> set[str]:
         return {label(g.target) for g in self.goals.values()}
 
 
-def build(prep: Prepared, text: str, points: list[coverage.PointResult]) -> Model:
+def build(prep: Prepared, text: str, points: list[coverage.PointResult], *, sampling: dict | None = None) -> Model:
     plan = prep.plan
     spec = plan.bin_search
     assert spec is not None
@@ -82,6 +93,14 @@ def build(prep: Prepared, text: str, points: list[coverage.PointResult]) -> Mode
     empty = {p.target.id for p in prep.points if p.empty_item is not None}
     spec = replace(spec, conditions={k: v for k, v in spec.conditions.items() if k not in empty},
                    crosses={k: v for k, v in spec.crosses.items() if k not in empty})
+    sampling = sampling or {}
+    hits_per_match = 1
+    if repeated := sampling.get("repeated"):
+        # Only a single instance with identical, adjacent calls can use
+        # one predicate for both visits, including all members of a cross.
+        if repeated["status"] != "CHECKED" or not repeated.get("line_sites"):
+            raise InputError(plan.display, "bin_search", "同一インスタンスの採取条件か各行の実測を確認できません")
+        hits_per_match = len(repeated["calls"])
     try:
         module = rtl.Module(text, plan.formal_top)
     except rtl.ReadError as error:
@@ -99,12 +118,12 @@ def build(prep: Prepared, text: str, points: list[coverage.PointResult]) -> Mode
     for point in points:
         target = point.target
         assert point.bin_row is not None
-        goal = Goal(target, spec.terms(target.id), point.bin_row.ref.at_least, widths)
+        goal = Goal(target, spec.terms(target.id), point.bin_row.ref.at_least, widths, hits_per_match)
         goals[target.id] = goal
         lines.extend(goal.monitor(plan.clock))
     end = module.tokens[module.last][1]
     source = text[:end] + "\n".join(lines) + "\n" + text[end:]
-    return Model(prep, spec, source.encode(), goals)
+    return Model(prep, spec, source.encode(), goals, sampling, hits_per_match)
 
 
 def _failure(message: str, reason: str = "REPLAY_FAILED") -> Finding:
@@ -157,7 +176,7 @@ def measure(model: Model, simulator: Path, stimulus: str, edges: int,
             raise _failure(f"{key} の bin を元の測定と照合できません", "REPLAY_MISMATCH")
         hits[key] = row.hits
     record = execution.record()
-    if model.sampling.get("line_sites"):
+    if model.line_sites:
         record["sample_lines"] = check_sample_lines(model, measured, wave)
     return hits, wave, record
 
@@ -172,7 +191,8 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
     if measured.design != model.prep.coverage.design or measured.sources != model.prep.coverage.sources:
         raise _failure("採取の行と元の測定で設計かファイル名が異なります", "REPLAY_MISMATCH")
     edges = replay.rising_edges(wave, plan.instance, plan.clock)
-    sites = sampling["line_sites"]
+    sites = model.line_sites
+    assert sites is not None
     expected = dict.fromkeys(sites, len(edges))
     if "paths" in sampling:
         (signal, wanted), = sampling["paths"]["if_true"].items()
@@ -204,7 +224,7 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
             raise _failure(f"採取の {key} の実測 {observed[key]} 回と波形から求めた {expected[key]} 回が違います",
                            "REPLAY_MISMATCH")
     calls = sum(v for k, v in observed.items() if k not in ("rise", "fall"))
-    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else 1
+    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else model.hits_per_match
     return {"status": "CHECKED", "edges": len(edges), "calls": calls,
             "skipped": len(edges) * per_edge - calls, "counts": observed}
 
@@ -247,7 +267,7 @@ def sample_counts(model: Model, wave: vcd.Vcd, inputs: str | None = None) -> tup
             observed.extend(values[i.name] for i in plan.inputs)
         # An X or Z matches neither binary value. Witnesses below are stricter.
         for key in _active(spec, values):
-            counts[key] += 1
+            counts[key] += model.hits_per_match
     if inputs is not None and "".join(observed) != inputs:
         raise _failure("入力列か立ち上がり回数が指定と異なります", "REPLAY_MISMATCH")
     return len(edges), counts
@@ -267,7 +287,7 @@ def check_baseline(model: Model, directory: Path) -> dict[str, Any]:
             raise InputError(plan.display, "bin_search", f"基準再実行で {key} の実測 {row.hits} 回と"
                              f"立ち上がり直前の条件の {counts[key]} 回が異なります")
     result = {"edges": edges, "hits": counts}
-    if model.sampling.get("line_sites"):
+    if model.line_sites:
         try:
             result["sample_lines"] = check_sample_lines(model, model.prep.coverage, wave)
         except Finding as error:
@@ -279,7 +299,7 @@ def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple
     """Check real DUT signals and independently reconstruct each shadow counter."""
     plan = model.prep.plan
     spec = model.spec
-    counters = {g.counter: g for g in model.goals.values() if g.threshold > 1}
+    counters = {g.counter: g for g in model.goals.values() if g.prior_matches}
     signals = [(name, width) for name, width in witness.signals if name not in counters]
     prefix = replace(witness, sample=edges - 1, signals=signals, rows=witness.rows[:edges])
     states = replay.match_states(wave, plan.top, plan.clock, prefix, instance=plan.instance)
@@ -296,8 +316,8 @@ def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple
         for counter, goal in counters.items():
             value = witness.rows[t].get(counter)
             if value is not None:
-                expected = min(counts[goal.target.id], goal.threshold - 1)
-                if value != format(expected, f"0{(goal.threshold - 1).bit_length()}b"):
+                expected = min(counts[goal.target.id] // goal.hits_per_match, goal.prior_matches)
+                if value != format(expected, f"0{goal.prior_matches.bit_length()}b"):
                     raise _failure(f"サンプル {t} で {counter} が実測と違います", "REPLAY_MISMATCH")
         values = {name: wave.value_before(code, row["time"]) for name, code in codes.items()}
         if any(not v or set(v) - {"0", "1"} for v in values.values()):
@@ -306,8 +326,10 @@ def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple
         row["values"].update(values)
         active = _active(spec, values)
         row["hits"] = sorted(active)
+        if model.hits_per_match > 1:
+            row["hits_per_match"] = model.hits_per_match
         for key in active:
-            counts[key] += 1
+            counts[key] += model.hits_per_match
     return states.rows, counts
 
 
@@ -335,7 +357,9 @@ def check(model: Model, target_id: str, simulator: Path, witness: Witness, direc
     if runs[0]["states"] != runs[1]["states"][:-1]:
         raise _failure("2回の再生で共通部分の波形か該当する bin が変わりました", "REPLAY_MISMATCH")
     before, through = (run["hits"][target_id] for run in runs)
-    if (before, through) != (goal.threshold - 1, goal.threshold):
+    # Both exact prefix counts have already been checked independently.
+    # A jump over the threshold still has to be exactly one matching edge.
+    if not (before < goal.threshold <= through and through - before == goal.hits_per_match):
         raise _failure(f"{target_id} の再生で {before} → {through} 回です。必要な {goal.threshold} 回に"
                        "初めて達した時点と一致しません", "REACH_TIME_MISMATCH")
     return {"testbench_top": plan.top, "instance": plan.instance, "stimulus": stimulus, "replays": runs,

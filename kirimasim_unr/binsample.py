@@ -24,9 +24,9 @@ Term = tuple[str, int]
 UNSUPPORTED = (Unreadable, KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration)
 
 
-def _require(ok: bool) -> None:
+def _require(ok: bool, message: str = "") -> None:
     if not ok:
-        raise Unreadable
+        raise Unreadable(message)
 
 
 def _position(x: dict) -> list[int]:
@@ -321,7 +321,8 @@ def _per_bin_sites(calls: list[dict], crosses: dict[str, tuple[str, ...]]) -> tu
             if call.get("phase") == "else":
                 # X and Z take the else arm as well. Only the sampled
                 # predicate itself may establish a known selector value.
-                _require(guard.keys() <= terms.keys())
+                _require(guard.keys() <= terms.keys(),
+                         f"{key} の条件から call_{i} の else 分岐の選択を確定できません")
                 if guard.items() <= terms.items():
                     continue
                 predicate = terms
@@ -330,14 +331,15 @@ def _per_bin_sites(calls: list[dict], crosses: dict[str, tuple[str, ...]]) -> tu
                     continue
                 predicate = terms | guard
             if key in conditions:
-                _require(conditions[key] == predicate)
+                _require(conditions[key] == predicate,
+                         f"{key} の成立条件が call_{matching[0]} と call_{i} で異なり、増分を確定できません")
             conditions[key] = predicate
             matching.append(i)
-        _require(bool(matching))
+        _require(bool(matching), f"{key} の条件と両立する採取箇所を確認できません")
         sites[key] = matching
     for key, members in crosses.items():
         common = set.intersection(*(set(sites[m]) for m in members))
-        _require(bool(common))
+        _require(bool(common), f"{key} の全項目を同時に採取できる箇所を確認できません")
         sites[key] = sorted(common)
     return sites, conditions
 
@@ -384,7 +386,8 @@ def _read(design: dict, ports: dict[int, str], clock: str, groups: dict, selecte
     if len(groups) > 1 and not separate:
         return _group_calls(design, ports, clock, owner, blocks, paths, visited, branches)
     if separate:
-        _require(len(paths) > len(groups))
+        _require(len(paths) > len(groups), "--per-bin-hits は同じインスタンスに複数の採取箇所があるときに使います")
+        _require(same_predicates, "同じインスタンスの採取箇所で bin の条件が異なります。未選択の bin も照合します")
     instance = next(iter(groups))
 
     # A second call on the same handle is different from a choice between
@@ -638,7 +641,11 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict, *, per_bi
         try:
             result = _read(design, ports, prep.plan.clock, groups, selected,
                            per_bin_crosses=spec.crosses if per_bin_hits else None)
-        except UNSUPPORTED:
+        except UNSUPPORTED as error:
+            if per_bin_hits:
+                detail = str(error) if isinstance(error, Unreadable) else ""
+                return {"status": "UNAVAILABLE",
+                        "message": detail or "各採取箇所からクロック代入までの経路と採取条件を確認できません"}
             owner, = {group[1] for group in groups}
             if not _multiple_selectors(design["processes"][owner]["blocks"]):
                 raise
@@ -679,6 +686,10 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict, *, per_bi
     if repeated:
         verified = repeated["same_predicates"] and repeated.get("line_sites")
         repeated["status"] = "CHECKED" if verified else "UNAVAILABLE"
+        if per_bin_hits and not verified:
+            result["message"] = ("採取とクロック代入の各行を特定できません。テストベンチの測定範囲を確認してください"
+                                 if "line" in prep.run.code_kinds else
+                                 "採取回数の照合にはテストベンチの行の実測が必要です。--code-coverage=line を指定してください")
     if guarded:
         guarded["status"] = "CHECKED" if guarded.get("line_sites") else "UNAVAILABLE"
     return result

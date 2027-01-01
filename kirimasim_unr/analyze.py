@@ -422,10 +422,10 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             if bins and targets:
                 bins = _bin_baseline(bins, simulator, rerun, targets, dut_text, per_bin_hits=executables.per_bin_hits)
                 if bins is None:
+                    message = rerun.record["bin_search"].get("message", "複数の採取箇所の条件と各行の実測を確認できません")
                     for point in targets:
                         outcomes[point.target.id] = _outcome(
-                            "UNSUPPORTED", "SAMPLE_COUNT_UNCONFIRMED", EXIT_UNDECIDED,
-                            "複数の採取箇所の条件と各行の実測を確認できません")
+                            "UNSUPPORTED", "SAMPLE_COUNT_UNCONFIRMED", EXIT_UNDECIDED, message)
                     targets = []
         except BaseException:
             if rerun:
@@ -572,10 +572,13 @@ def _bin_baseline(model: binsearch.Model, simulator: Path, rerun: baseline.Basel
             raise InputError("基準再実行", None, str(error)) from None
         sampling = catalog.get("sampling", {})
         sites = sampling.get("repeated") or sampling.get("guarded")
-        if (per_bin_hits and not sampling.get("repeated")) or (sites and sites["status"] != "CHECKED"):
+        problem = bincatalog.repeated_problem(catalog) if per_bin_hits else None
+        if problem or (sites and sites["status"] != "CHECKED"):
             # Neither repeated visits nor independent selectors can use a
             # single-call fallback, even when the baseline has zero edges.
             rerun.record["bin_search"] = {"status": "UNAVAILABLE", "catalog": catalog}
+            if problem:
+                rerun.record["bin_search"]["message"] = problem
             return None
         if sampling.get("repeated"):
             model = binsearch.build(model.prep, text, targets, sampling=sampling)

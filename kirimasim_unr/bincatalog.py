@@ -140,6 +140,14 @@ def _compare(design: dict, prep: Prepared, spec: BinSearch) -> tuple[dict, dict]
     return checked, groups
 
 
+def repeated_problem(catalog: dict) -> str | None:
+    """The per-bin search and diagnostic sweep require the same evidence."""
+    sampling = catalog.get("sampling", {})
+    if sampling.get("repeated", {}).get("status") == "CHECKED":
+        return None
+    return sampling.get("message") or catalog.get("message") or "同じインスタンスへの複数回の採取を確認できません"
+
+
 def check(simulator: Path, prep: Prepared, spec: BinSearch, directory: Path, *, per_bin_hits: bool = False) -> dict:
     args = ["--state=4", f"--top={prep.plan.top}", "--dump-sir=1"]
     if "--single-unit" in prep.run.args:

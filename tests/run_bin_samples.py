@@ -45,8 +45,8 @@ def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four
         # exposing the difference. Even an empty sweep must report it.
         report["catalog"] = {"status": "MISMATCH", "message": str(error)}
     sampling = report["catalog"].get("sampling", {})
-    if per_bin_hits and not sampling.get("repeated"):
-        raise ValueError("同じインスタンスへの複数回の採取を確認できません")
+    if per_bin_hits and (problem := bincatalog.repeated_problem(report["catalog"])):
+        raise ValueError(problem)
     model = binsearch.build(prep, prep.dut.data.decode(), [], sampling=sampling)
     if isinstance(model.hits_per_match, dict):
         report["hits_per_match_by_bin"] = model.hits_per_match

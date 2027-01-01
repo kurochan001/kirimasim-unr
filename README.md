@@ -2,6 +2,17 @@
 
 We use AI to assist development. People decide specifications and acceptance. [AI policy](AI_POLICY.md)
 
+[日本語](README.ja.md)
+
+[Development status](#development-status) · [Coverage support](#coverage-support) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [Running U2b proofs](#running-u2b-proofs) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
+
+[![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
+[![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
+[![U1c analyze: done](https://img.shields.io/badge/U1c%20analyze-done-40556B)](#running-u1-analyze)
+[![U2b proofs: certificate route](https://img.shields.io/badge/U2b%20proof-certificates-40556B)](#running-u2b-proofs)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
+[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+
 ### Use of commercial simulators and other commercial EDA tools
 
 Commercial software licenses may restrict reverse engineering, use of a product to develop competing products, and publication of comparisons and evaluation results.
@@ -18,16 +29,7 @@ This prohibition also covers third-party results, anonymized excerpts and summar
 
 Base implementation and verification on published standards and specifications, minimal examples you create to reproduce the behavior, analytical solutions, independent reference models and open-source tools approved by the project.
 
-[日本語](README.ja.md)
-
-[Development status](#development-status) · [Coverage support](#coverage-support) · [Running U0 scan](#running-u0-scan) · [Running U1 analyze](#running-u1-analyze) · [Running U2b proofs](#running-u2b-proofs) · [What it decides](#what-it-decides) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Specification (Japanese)](docs/spec.ja.md) · [Acceptance tests (Japanese)](docs/acceptance.ja.md) · [FSM walkthrough (Japanese)](docs/example/README.md) · [Example L1 (Japanese)](docs/example-l1/README.md) · [What UNR is (Japanese)](docs/what-is-unr.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md)
-
-[![Specification: 0.2 draft](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
-[![U0 scan: done](https://img.shields.io/badge/U0%20scan-done-40556B)](#running-u0-scan)
-[![U1c analyze: done](https://img.shields.io/badge/U1c%20analyze-done-40556B)](#running-u1-analyze)
-[![U2b proofs: certificate route](https://img.shields.io/badge/U2b%20proof-certificates-40556B)](#running-u2b-proofs)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
-[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+## Project overview
 
 kirimasim-unr is a proposed tool that sorts the coverage points a simulation did not hit into three groups: points that a stimulus can reach, points proven unreachable, and points that cannot be decided yet. It aims to tell RTL bugs, missing tests and overly strong assumptions apart.
 

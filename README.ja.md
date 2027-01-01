@@ -2,6 +2,17 @@
 
 本プロジェクトの開発に AI を利用しています。人が仕様と変更の採否を判断します。[AI 開発方針](AI_POLICY.ja.md)
 
+[English](README.md)
+
+[開発の状況](#開発の状況) · [カバレッジ別の対応状況](#カバレッジ別の対応状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [使い方の手引き](docs/user-guide.ja.md) · [理由コード一覧](docs/reasons.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
+
+[![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
+[![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
+[![U1c の analyze は完了](https://img.shields.io/badge/U1c%20analyze-done-40556B)](#u1-の-analyze-を動かす)
+[![U2b の証明は経路 A を実装](https://img.shields.io/badge/U2b%20proof-certificates-40556B)](#u2b-の証明を動かす)
+[![Python 3.12 以降](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
+[![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+
 ### 商用シミュレータおよびその他の商用EDAツールの取り扱い
 
 商用製品のライセンス契約では、リバースエンジニアリング、競合製品の開発を目的とした利用、比較・評価結果の公開などが制限されている場合があります。
@@ -18,16 +29,7 @@
 
 実装や検証の根拠には、公開された規格・仕様、自作の最小再現例、解析解、独立した参照モデル、プロジェクトが認めたオープンソースツールを使用してください。
 
-[English](README.md)
-
-[開発の状況](#開発の状況) · [カバレッジ別の対応状況](#カバレッジ別の対応状況) · [U0 の scan を動かす](#u0-の-scan-を動かす) · [U1 の analyze を動かす](#u1-の-analyze-を動かす) · [U2b の証明を動かす](#u2b-の証明を動かす) · [何を判断するか](#何を判断するか) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [要求・動作仕様](docs/spec.ja.md) · [受け入れ試験](docs/acceptance.ja.md) · [FSM の再現手順](docs/example/README.md) · [例題 L1](docs/example-l1/README.md) · [UNR とは何か](docs/what-is-unr.ja.md) · [使い方の手引き](docs/user-guide.ja.md) · [理由コード一覧](docs/reasons.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md)
-
-[![仕様は 0.2 の案](https://img.shields.io/badge/spec-0.2%20draft-875400)](docs/spec.ja.md)
-[![U0 の scan は完了](https://img.shields.io/badge/U0%20scan-done-40556B)](#u0-の-scan-を動かす)
-[![U1c の analyze は完了](https://img.shields.io/badge/U1c%20analyze-done-40556B)](#u1-の-analyze-を動かす)
-[![U2b の証明は経路 A を実装](https://img.shields.io/badge/U2b%20proof-certificates-40556B)](#u2b-の証明を動かす)
-[![Python 3.12 以降](https://img.shields.io/badge/Python-3.12%2B-326487?logo=python&logoColor=white)](pyproject.toml)
-[![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+## プロジェクトの概要
 
 kirimasim-unr は、シミュレーションで未達だったカバレッジ点を、到達例を作れるもの、到達不能を証明できたもの、まだ判断できないものに分けるための、提案中のツールです。RTL の不具合、テスト不足、過剰な仮定を見分けることを目的とします。
 

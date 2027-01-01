@@ -1,5 +1,6 @@
 """U5. Count the contributing sites separately for each bin of a repeated handle."""
 
+from itertools import product
 import json
 import os
 import unittest
@@ -18,6 +19,36 @@ KEYS = ("gated_low", "gated_high")
 
 
 class CrossSites(unittest.TestCase):
+    def test_every_accepted_triple_agrees_for_four_state_selectors(self):
+        selectors = [(name, bit) for name in ("en", "q") for bit in (0, 1)]
+        choices = [{}] + [dict(phase=phase, if_true={name: bit})
+                          for phase in ("then", "else") for name, bit in selectors]
+        terms = [{name: bit} for name, bit in selectors] + [
+            {"en": en, "q": q} for en, q in product((0, 1), repeat=2)]
+        for guards in product(choices, repeat=3):
+            for term in terms:
+                calls = [dict(g, conditions={"target": term}) for g in guards]
+                try:
+                    sites, conditions = binsample._per_bin_sites(calls, {})
+                except Unreadable:
+                    continue
+                for en, q in product((0, 1, "x", "z"), repeat=2):
+                    values = {"en": en, "q": q}
+                    actual = []
+                    for i, g in enumerate(guards):
+                        active = all(values[k] == v for k, v in g.get("if_true", {}).items())
+                        if g.get("phase") == "else":
+                            active = not active
+                        if active and all(values[k] == v for k, v in term.items()):
+                            actual.append(i)
+                    expected = sites["target"] if conditions["target"].items() <= values.items() else []
+                    self.assertEqual(expected, actual, (guards, term, values))
+
+    def test_else_does_not_supply_a_missing_binary_term(self):
+        calls = [dict(phase="else", if_true={"en": 0}, conditions={"inverse_high": {"q": 0}})]
+        with self.assertRaises(Unreadable):
+            binsample._per_bin_sites(calls, {})
+
     def test_only_shared_calls_contribute(self):
         terms = {"a": {"en": 1, "q": 0}, "b": {"en": 1, "q": 1}}
         calls = [{"if_true": guard, "conditions": terms} for guard in ({"en": 1}, {"q": 0})]
@@ -129,6 +160,28 @@ class PerBinHits(example.Measured):
         self.assertEqual(hits, {"gated_low": 2, "gated_high": 0})
         self.assertEqual(binsearch.sample_counts(model, wave), (4, hits))
         self.assertEqual((run["sample_lines"]["calls"], run["sample_lines"]["skipped"]), (2, 6))
+
+    def test_unknown_selector_executes_both_else_calls_without_gated_hits(self):
+        self.setup_sequence(f"if (!en) {CALL} else begin {CALL} {CALL} end")
+        model = self.model()
+        self.assertEqual(model.sampling["repeated"]["matching_calls_by_bin"], dict.fromkeys(KEYS, [1, 2]))
+        hits, wave, run = binsearch.measure(model, guarded.SIM, "xz01", 4, self.tree.path("trial"))
+        self.assertEqual(hits, {"gated_low": 2, "gated_high": 0})
+        self.assertEqual(binsearch.sample_counts(model, wave, "xz01"), (4, hits))
+        self.assertEqual(run["sample_lines"]["counts"],
+                         {"call_0": 1, "call_1": 3, "call_2": 3, "rise": 4, "fall": 4})
+
+    @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
+    def test_different_numbers_of_calls_on_opposite_arms(self):
+        self.setup_sequence(f"if (!q) {CALL} else begin {CALL} {CALL} end")
+        analysis, rows, _ = self.analyze_bins()
+        self.assertEqual(analysis["bin_search"]["hits_per_match_by_bin"], {"gated_low": 1, "gated_high": 2})
+        for key, sample, before in (("gated_low", 2, 1), ("gated_high", 1, 0)):
+            for engine in ("native", "informal"):
+                info = rows[key]["backends"][engine]
+                self.assertEqual((info["sample"], info["witness"]), (sample, "REPLAYED"))
+                check = json.loads((self.out() / info["check"] / "check.json").read_bytes())
+                self.assertEqual(check["reach_time"], {"before": before, "through": 2, "at_least": 2})
 
     @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
     def test_threshold_jump_and_exact_hit_in_one_search(self):

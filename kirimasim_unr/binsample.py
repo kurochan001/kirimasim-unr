@@ -311,9 +311,17 @@ def _per_bin_sites(calls: list[dict], crosses: dict[str, tuple[str, ...]]) -> tu
         matching = []
         for i, call in enumerate(calls):
             terms, guard = call["conditions"][key], call.get("if_true", {})
-            if any(name in terms and terms[name] != value for name, value in guard.items()):
-                continue
-            predicate = terms | guard
+            if call.get("phase") == "else":
+                # X and Z take the else arm as well. Only the sampled
+                # predicate itself may establish a known selector value.
+                _require(guard.keys() <= terms.keys())
+                if guard.items() <= terms.items():
+                    continue
+                predicate = terms
+            else:
+                if any(name in terms and terms[name] != value for name, value in guard.items()):
+                    continue
+                predicate = terms | guard
             if key in conditions:
                 _require(conditions[key] == predicate)
             conditions[key] = predicate
@@ -365,9 +373,8 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     branches = _selectors(blocks, paths, visited)
     if (separate and len(paths) > 1) or len(paths) == len(branches) == 2:
         ordered, begin, high = _guarded_calls(design, ports, blocks, paths, visited, branches)
-        # An else can also take X and Z. It cannot be folded into a
-        # binary conjunction for a repeated handle.
-        _require(all(call.get("phase", "then") == "then" for call in ordered))
+        if not separate:
+            _require(all(call["phase"] == "then" for call in ordered))
         position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
         _require(pulse["status"] == "CHECKED" and all(p == all_predicates[0] for p in all_predicates))
         if per_bin_crosses is None:

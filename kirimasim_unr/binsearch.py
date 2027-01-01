@@ -288,6 +288,11 @@ def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict
     return codes
 
 
+def _executes(call: dict, known: dict[str, int]) -> bool:
+    taken = call.get("if_true", {}).items() <= known.items()
+    return not taken if call.get("phase") == "else" else taken
+
+
 def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str]:
     """A cross uses this sample's hits, even before a member's own threshold."""
     spec = model.spec
@@ -298,7 +303,7 @@ def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str
         # Evaluate the unfolded calls independently of the monitor. A
         # reassignment to a different site can preserve the total count.
         for i, call in enumerate(repeated["calls"]):
-            taken = call.get("if_true", {}).items() <= known.items()
+            taken = _executes(call, known)
             actual = {key for key, terms in call["conditions"].items() if taken and terms.items() <= known.items()}
             planned = {key for key in hits if i in sites[key]}
             if actual != planned:
@@ -307,9 +312,7 @@ def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str
                                "REACH_TIME_MISMATCH")
     elif guarded := model.sampling.get("guarded"):
         for i, call in enumerate(guarded["calls"]):
-            taken = all(known.get(n) == b for n, b in call.get("if_true", {}).items())
-            if call.get("phase") == "else":
-                taken = not taken
+            taken = _executes(call, known)
             for key, terms in call["conditions"].items():
                 actual = taken and all(known.get(n) == b for n, b in terms.items())
                 if (key in hits) != actual:

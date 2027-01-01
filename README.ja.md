@@ -27,7 +27,7 @@
 
 第三者が取得した結果や、匿名化した抜粋・要約も禁止の対象です。ファイルの添付や外部リンクによる共有も禁止します。
 
-実装や検証の根拠には、公開された規格・仕様、自作の最小再現例、解析解、独立した参照モデル、プロジェクトが認めたオープンソースツールを使用してください。
+実装や検証の根拠には、公開された規格・仕様、自作の最小再現例、解析解、独立した参照モデル、[プロジェクトが認めたオープンソースツール](docs/OPEN_SOURCE_TOOLS.ja.md)を使用してください。
 
 ## プロジェクトの概要
 
@@ -232,6 +232,8 @@ python3 -m kirimasim_unr analyze docs/example/plan-induction.json --out runs/ind
 この分け方の「UNR」は点の状態の名前です。このリポジトリの名前の UNR（unreachability）は、未達の点を調べて分ける解析のことで、`UNREACHABLE` はその答えの1つです。同じ表は[はじめての人向けの解説](docs/what-is-unr.ja.md#covered--uncovered--unr--undetermined-との対応)にもあります。
 
 ## 資料
+
+[オープンソースツールと認められた用途](docs/OPEN_SOURCE_TOOLS.ja.md)
 
 設計の資料は現在、日本語だけです。
 

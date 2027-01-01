@@ -52,6 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument("--rerun-baseline", action="store_true",
                                  help="元のシミュレーションを同じ引数と種で再実行し、design とカバレッジが"
                                       "一致することを確かめてから解析します（仕様 IN-02.5）。レビュー候補に必要です")
+            command.add_argument("--per-bin-hits", action="store_true",
+                                 help="同じインスタンスを複数回採取するとき、bin ごとに増分を照合します"
+                                      "（試験用。bin_search、--rerun-baseline と採取行の実測が必要です）")
             command.add_argument("--proof-tools", metavar="DIR",
                                  help="証明書の検査器（certifaiger/bin/certifaiger、aiger/aigsim・aigsplit・aigtocnf、"
                                       "kissat/build/kissat）を置いたディレクトリ（省略時は環境変数 PROOF_TOOLS）。"
@@ -115,7 +118,8 @@ def _main(argv: Sequence[str] | None) -> int:
         if options.command == "analyze":
             executables = Executables(informal=options.informal, native=options.native,
                                       kirimasim=options.kirimasim, rerun_baseline=options.rerun_baseline,
-                                      proof_tools=options.proof_tools, regress_out=options.regress_out)
+                                      proof_tools=options.proof_tools, regress_out=options.regress_out,
+                                      per_bin_hits=options.per_bin_hits)
             analyzed = run_analyze(options.plan, options.out, args_list, executables)
             print(f"analyze を終えました（終了値 {analyzed.exit_code}）")
             for line in summary_lines(analyzed.report):

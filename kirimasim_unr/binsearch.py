@@ -74,7 +74,11 @@ class Model:
     source: bytes
     goals: dict[str, Goal]
     sampling: dict[str, Any] = field(default_factory=dict)
-    hits_per_match: int = 1
+    hits_per_match: int | dict[str, int] = 1
+
+    def increment(self, key: str) -> int:
+        steps = self.hits_per_match
+        return steps[key] if isinstance(steps, dict) else steps
 
     @property
     def line_sites(self) -> dict | None:
@@ -95,16 +99,22 @@ def build(prep: Prepared, text: str, points: list[coverage.PointResult], *, samp
     spec = replace(spec, conditions={k: v for k, v in spec.conditions.items() if k not in empty},
                    crosses={k: v for k, v in spec.crosses.items() if k not in empty})
     sampling = sampling or {}
-    hits_per_match = 1
+    hits_per_match: int | dict[str, int] = 1
     if guarded := sampling.get("guarded"):
         if guarded["status"] != "CHECKED" or not guarded.get("line_sites"):
             raise InputError(plan.display, "bin_search", "独立した分岐ごとの採取条件か各行の実測を確認できません")
     if repeated := sampling.get("repeated"):
-        # Only identical predicates with a fixed set of contributing
-        # sites can share one increment across all members of a cross.
         if repeated["status"] != "CHECKED" or not repeated.get("line_sites"):
             raise InputError(plan.display, "bin_search", "同一インスタンスの採取条件か各行の実測を確認できません")
-        hits_per_match = len(repeated.get("matching_calls", repeated["calls"]))
+        if "matching_calls_by_bin" in repeated:
+            # The replay also measures already covered bins and cross members
+            # for which there is no generated goal.
+            sites = repeated["matching_calls_by_bin"]
+            if sites.keys() != spec.conditions.keys() | spec.crosses.keys() or not all(sites.values()):
+                raise InputError(plan.display, "bin_search", "各 bin の採取箇所を確認できません")
+            hits_per_match = {key: len(indices) for key, indices in sites.items()}
+        else:
+            hits_per_match = len(repeated.get("matching_calls", repeated["calls"]))
     try:
         module = rtl.Module(text, plan.formal_top)
     except rtl.ReadError as error:
@@ -122,7 +132,8 @@ def build(prep: Prepared, text: str, points: list[coverage.PointResult], *, samp
     for point in points:
         target = point.target
         assert point.bin_row is not None
-        goal = Goal(target, spec.terms(target.id), point.bin_row.ref.at_least, widths, hits_per_match)
+        step = hits_per_match[target.id] if isinstance(hits_per_match, dict) else hits_per_match
+        goal = Goal(target, spec.terms(target.id), point.bin_row.ref.at_least, widths, step)
         goals[target.id] = goal
         lines.extend(goal.monitor(plan.clock))
     end = module.tokens[module.last][1]
@@ -216,7 +227,7 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
     sites = model.line_sites
     assert sites is not None
     expected = dict.fromkeys(sites, len(edges))
-    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else model.hits_per_match
+    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else 1
     if group := sampling.get("guarded") or sampling.get("repeated"):
         per_edge = len(group["calls"])
         for i, call in enumerate(group["calls"]):
@@ -254,7 +265,7 @@ def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict
     codes = {}
     names = {name for terms in model.spec.conditions.values() for name, _ in terms}
     # A hint need not mention every selector or signal read by the bench.
-    if guarded := model.sampling.get("guarded"):
+    if guarded := model.sampling.get("guarded") or model.sampling.get("repeated"):
         calls = guarded["calls"]
         for call in calls:
             names.update(call.get("if_true", {}))
@@ -282,7 +293,19 @@ def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str
     spec = model.spec
     known = {name: int(bits, 2) for name, bits in values.items() if bits and not set(bits) - {"0", "1"}}
     hits = {key for key, terms in spec.conditions.items() if all(known.get(n) == b for n, b in terms)}
-    if guarded := model.sampling.get("guarded"):
+    repeated = model.sampling.get("repeated", {})
+    if sites := repeated.get("matching_calls_by_bin"):
+        # Evaluate the unfolded calls independently of the monitor. A
+        # reassignment to a different site can preserve the total count.
+        for i, call in enumerate(repeated["calls"]):
+            taken = call.get("if_true", {}).items() <= known.items()
+            actual = {key for key, terms in call["conditions"].items() if taken and terms.items() <= known.items()}
+            planned = {key for key in hits if i in sites[key]}
+            if actual != planned:
+                key = min(actual ^ planned)
+                raise _failure(f"サンプル {sample} の call_{i} で {key} の採取箇所が異なります",
+                               "REACH_TIME_MISMATCH")
+    elif guarded := model.sampling.get("guarded"):
         for i, call in enumerate(guarded["calls"]):
             taken = all(known.get(n) == b for n, b in call.get("if_true", {}).items())
             if call.get("phase") == "else":
@@ -326,7 +349,7 @@ def sample_counts(model: Model, wave: vcd.Vcd, inputs: str | None = None) -> tup
             observed.extend(values[i.name] for i in plan.inputs)
         # An X or Z matches neither binary value. Witnesses below are stricter.
         for key in _active(model, values, sample):
-            counts[key] += model.hits_per_match
+            counts[key] += model.increment(key)
     if inputs is not None and "".join(observed) != inputs:
         raise _failure("入力列か立ち上がり回数が指定と異なります", "REPLAY_MISMATCH")
     return len(edges), counts
@@ -385,10 +408,12 @@ def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple
         row["values"].update(values)
         active = _active(model, values, t)
         row["hits"] = sorted(active)
-        if model.hits_per_match > 1:
+        if isinstance(model.hits_per_match, dict):
+            row["hits_per_match_by_bin"] = {key: model.increment(key) for key in sorted(active)}
+        elif model.hits_per_match > 1:
             row["hits_per_match"] = model.hits_per_match
         for key in active:
-            counts[key] += model.hits_per_match
+            counts[key] += model.increment(key)
     return states.rows, counts
 
 

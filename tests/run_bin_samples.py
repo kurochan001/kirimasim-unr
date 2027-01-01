@@ -17,7 +17,8 @@ from kirimasim_unr.errors import InputError, UnrError
 from kirimasim_unr.scan import prepare
 
 
-def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four_state: bool) -> dict:
+def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four_state: bool, *,
+            per_bin_hits: bool = False) -> dict:
     prep = prepare(plan)
     spec = prep.plan.bin_search
     if spec is None:
@@ -36,14 +37,19 @@ def compare(plan: str, directory: Path, simulator: Path, depth: int | None, four
     report = {"design": prep.coverage.design, "seed": prep.run.seed, "depth": depth, "alphabet": alphabet,
               "bins": sorted(selected), "trials": 0, "first": {}}
     try:
-        report["catalog"] = bincatalog.check(simulator, prep, spec, directory)
+        report["catalog"] = bincatalog.check(simulator, prep, spec, directory, per_bin_hits=per_bin_hits)
     except InputError as error:
-        if not (error.field or "").startswith("bin_search.conditions."):
+        if per_bin_hits or not (error.field or "").startswith("bin_search.conditions."):
             raise
         # This diagnostic sweep can still find the shortest real stimulus
         # exposing the difference. Even an empty sweep must report it.
         report["catalog"] = {"status": "MISMATCH", "message": str(error)}
-    model = binsearch.build(prep, prep.dut.data.decode(), [], sampling=report["catalog"].get("sampling"))
+    sampling = report["catalog"].get("sampling", {})
+    if per_bin_hits and not sampling.get("repeated"):
+        raise ValueError("同じインスタンスへの複数回の採取を確認できません")
+    model = binsearch.build(prep, prep.dut.data.decode(), [], sampling=sampling)
+    if isinstance(model.hits_per_match, dict):
+        report["hits_per_match_by_bin"] = model.hits_per_match
     if model.line_sites:
         report["sample_lines"] = {"trials": 0, "edges": 0, "calls": 0, "skipped": 0}
     limits = {p.target.id: p.bin_row.ref.at_least for p in prep.points if p.target.id in selected}
@@ -80,12 +86,13 @@ def main() -> int:
     parser.add_argument("directory", type=Path)
     parser.add_argument("--depth", type=int)
     parser.add_argument("--four-state", action="store_true")
+    parser.add_argument("--per-bin-hits", action="store_true")
     args = parser.parse_args()
     if not os.access(os.environ.get("KIRIMASIM", ""), os.X_OK):
         parser.error("KIRIMASIM に本体を指定してください")
     try:
         report = compare(args.plan, args.directory.resolve(), Path(os.environ["KIRIMASIM"]).resolve(),
-                         args.depth, args.four_state)
+                         args.depth, args.four_state, per_bin_hits=args.per_bin_hits)
         (args.directory / "summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                                                      encoding="utf-8")
     except (OSError, UnrError, ValueError) as error:

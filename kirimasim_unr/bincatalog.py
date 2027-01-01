@@ -140,7 +140,7 @@ def _compare(design: dict, prep: Prepared, spec: BinSearch) -> tuple[dict, dict]
     return checked, groups
 
 
-def check(simulator: Path, prep: Prepared, spec: BinSearch, directory: Path) -> dict:
+def check(simulator: Path, prep: Prepared, spec: BinSearch, directory: Path, *, per_bin_hits: bool = False) -> dict:
     args = ["--state=4", f"--top={prep.plan.top}", "--dump-sir=1"]
     if "--single-unit" in prep.run.args:
         args.append("--single-unit")
@@ -165,5 +165,5 @@ def check(simulator: Path, prep: Prepared, spec: BinSearch, directory: Path) -> 
         record["crosses"], groups = _compare(design, prep, spec)
     except (modelgap.Unreadable, KeyError, IndexError, TypeError, ValueError, AttributeError):
         return {**record, "message": "この covergroup の構築命令には対応していません"}
-    record["sampling"] = binsample.check(design, prep, spec, groups)
+    record["sampling"] = binsample.check(design, prep, spec, groups, per_bin_hits=per_bin_hits)
     return {**record, "status": "CHECKED", "design": prep.coverage.design}

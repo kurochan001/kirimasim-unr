@@ -298,15 +298,15 @@ def _selectors(blocks: list, calls: dict, visited: set[int]) -> list[int]:
             and any(a[""] == "block" and a["id"] in calls for a in block["instrs"][-1]["operands"])]
 
 
-def _matching_sites(calls: list[dict]) -> tuple[list[int], dict]:
-    """Require a single conjunction and the same contributing sites for every bin.
+def _per_bin_sites(calls: list[dict], crosses: dict[str, tuple[str, ...]]) -> tuple[dict, dict]:
+    """Find the fixed set of sites contributing to each bin on a matching edge.
 
     A contradictory guard can never contribute. Two possible sites with
-    different conditions could produce a variable increment. Even equal
-    increments from different sites cannot establish a simultaneous cross.
+    different conditions could produce a variable increment. Cross members
+    must be sampled together at the very same call.
     """
     conditions = {}
-    sites = set()
+    sites = {}
     for key in calls[0]["conditions"]:
         matching = []
         for i, call in enumerate(calls):
@@ -319,13 +319,23 @@ def _matching_sites(calls: list[dict]) -> tuple[list[int], dict]:
             conditions[key] = predicate
             matching.append(i)
         _require(bool(matching))
-        sites.add(tuple(matching))
-    common, = sites
+        sites[key] = matching
+    for key, members in crosses.items():
+        common = set.intersection(*(set(sites[m]) for m in members))
+        _require(bool(common))
+        sites[key] = sorted(common)
+    return sites, conditions
+
+
+def _matching_sites(calls: list[dict]) -> tuple[list[int], dict]:
+    """The default model uses the same sites for all bins and crosses."""
+    sites, conditions = _per_bin_sites(calls, {})
+    common, = {tuple(indices) for indices in sites.values()}
     return list(common), conditions
 
 
 def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list,
-          selected: dict[str, tuple[int, int]]) -> dict:
+          selected: dict[str, tuple[int, int]], *, per_bin_crosses: dict | None = None) -> dict:
     blocks, sites = _sites(design, instance)
     paths, visited = {}, set()
     all_predicates = []
@@ -359,10 +369,15 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
         _require(all(call["phase"] == "then" for call in ordered))
         position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
         _require(pulse["status"] == "CHECKED" and all_predicates[0] == all_predicates[1])
-        matching, conditions = _matching_sites(ordered)
+        if per_bin_crosses is None:
+            matching, conditions = _matching_sites(ordered)
+            sites = {"matching_calls": matching}
+        else:
+            by_bin, conditions = _per_bin_sites(ordered, per_bin_crosses)
+            sites = {"matching_calls_by_bin": by_bin}
         return {"status": "UNAVAILABLE", "message": "同じインスタンスへの条件付き採取を別に記録しました",
                 "repeated": {"instance": list(instance), "calls": ordered, "same_predicates": True,
-                             "matching_calls": matching, "conditions": conditions,
+                             **sites, "conditions": conditions,
                              "clock_write": position, "pulse": pulse}}
 
     first = next(iter(paths))
@@ -581,7 +596,7 @@ def _condition_difference(planned: dict[str, int], actual: dict[str, int]) -> st
     return "。".join(details)
 
 
-def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
+def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict, *, per_bin_hits: bool = False) -> dict:
     try:
         instance = next(iter(groups))
         widths = {i.name: i.width for i in prep.plan.inputs}
@@ -594,7 +609,8 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
             selected[ref.instance][key] = ref.point, ref.index
         try:
             if len(groups) == 1:
-                result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance])
+                result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance],
+                               per_bin_crosses=spec.crosses if per_bin_hits else None)
             else:
                 result = _group_calls(design, ports, prep.plan.clock, groups, selected)
         except UNSUPPORTED:
@@ -611,7 +627,7 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     if "sequence" in result:
         calls = result["sequence"]["calls"]
     elif repeated:
-        calls = [repeated] if "matching_calls" in repeated else repeated["calls"]
+        calls = [repeated] if "conditions" in repeated else repeated["calls"]
     elif guarded:
         # Check unconditional sites even on a zero-edge baseline. The
         # remaining predicates apply only on edges taking their own branch.

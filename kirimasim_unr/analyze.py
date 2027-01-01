@@ -65,6 +65,7 @@ class Executables:
     rerun_baseline: bool = False
     proof_tools: str | None = None
     regress_out: str | None = None  # U1d: the attempt's out/ of kirimasim-regress; write formal.json.
+    per_bin_hits: bool = False
 
     def given(self, backend: Backend) -> str | None:
         return getattr(self, backend.name)
@@ -216,6 +217,8 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
     regress_root = regress.root(executables.regress_out, out_text) if executables.regress_out is not None else None
     prep = prepare(plan_text)
     plan = prep.plan
+    if executables.per_bin_hits and not (executables.rerun_baseline and plan.bin_search):
+        raise InputError(plan.display, "--per-bin-hits", "bin_search と --rerun-baseline が必要です")
     if regress_root is not None:
         regress.check_names([p.target.id for p in prep.points])
 
@@ -417,7 +420,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                     if sha256_hex(file.path.read_bytes()) != file.sha256:
                         raise InputError(plan.display, "simulation.sources", f"照合中に {file.text} が変わりました")
             if bins and targets:
-                bins = _bin_baseline(bins, simulator, rerun, targets, dut_text)
+                bins = _bin_baseline(bins, simulator, rerun, targets, dut_text, per_bin_hits=executables.per_bin_hits)
                 if bins is None:
                     for point in targets:
                         outcomes[point.target.id] = _outcome(
@@ -467,7 +470,9 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
             analysis["bin_search"] = {"source": binsearch.SOURCE, "sha256": sha256_hex(bins.source),
                                       "inputs": [{"name": i.name, "width": i.width} for i in plan.inputs],
                                       "mapping": plan.data["bin_search"], "proof": False}
-            if bins.hits_per_match > 1:
+            if isinstance(bins.hits_per_match, dict):
+                analysis["bin_search"]["hits_per_match_by_bin"] = bins.hits_per_match
+            elif bins.hits_per_match > 1:
                 analysis["bin_search"]["hits_per_match"] = bins.hits_per_match
         for search in searches:
             _search(prep, out, search, targets, dut_text, simulator, tools, run_keys, analysis, generated, bins=bins)
@@ -557,17 +562,17 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
 
 
 def _bin_baseline(model: binsearch.Model, simulator: Path, rerun: baseline.Baseline,
-                  targets: list[PointResult], text: str) -> binsearch.Model | None:
+                  targets: list[PointResult], text: str, *, per_bin_hits: bool = False) -> binsearch.Model | None:
     """Resolve the number of calls before comparing with any measured hit count."""
     catalog = None
     if model.spec.conditions:
         try:
-            catalog = bincatalog.check(simulator, model.prep, model.spec, rerun.directory)
+            catalog = bincatalog.check(simulator, model.prep, model.spec, rerun.directory, per_bin_hits=per_bin_hits)
         except InputError as error:
             raise InputError("基準再実行", None, str(error)) from None
         sampling = catalog.get("sampling", {})
         sites = sampling.get("repeated") or sampling.get("guarded")
-        if sites and sites["status"] != "CHECKED":
+        if (per_bin_hits and not sampling.get("repeated")) or (sites and sites["status"] != "CHECKED"):
             # Neither repeated visits nor independent selectors can use a
             # single-call fallback, even when the baseline has zero edges.
             rerun.record["bin_search"] = {"status": "UNAVAILABLE", "catalog": catalog}

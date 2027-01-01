@@ -115,6 +115,13 @@ def _sweep(model: binsearch.Model, directory: Path, simulator: Path, report: dic
                 if first:
                     row["directory"] = trial.name
                 archive.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
+                # Buffered gzip output can remain empty for many thousands
+                # of simulations. Report only prefixes already written.
+                finished = report["trials"]
+                planned = report["compact"]["planned"]
+                if finished < planned and (finished == 1 or finished % 1024 == 0):
+                    archive.flush()
+                    print(f"{finished:,}/{planned:,} 通りを照合しました", file=sys.stderr, flush=True)
                 if not first:
                     # measure() created this trial in our fresh directory.
                     shutil.rmtree(trial)

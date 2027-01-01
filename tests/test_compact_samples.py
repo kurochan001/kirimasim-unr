@@ -4,9 +4,12 @@ import gzip
 from itertools import product
 import json
 import os
+from pathlib import Path
 import unittest
+from unittest.mock import patch
+import zlib
 
-from run_bin_samples import trial_count
+from run_bin_samples import compare, trial_count
 import test_binsearch as example
 import test_per_bin_hits as separate
 from test_sample_lines import TB
@@ -57,6 +60,22 @@ class CompactSweep(example.Measured):
                          ["".join(w) for d in range(3) for w in product("01xz", repeat=d)])
         self.assertEqual(self.sweep("limited", "--depth", "0", "--compact", "1").returncode, 2)
         self.assertEqual(self.read_rows("limited"), (report, rows))
+
+    def test_progress_follows_the_compressed_prefix(self):
+        self.measure("+once")
+        folder = self.tree.path("stream")
+        observed = []
+
+        def progress(message, **kwargs):
+            # Read before the writer closes the gzip stream.
+            data = (folder / "measurements.jsonl.gz").read_bytes()
+            rows = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data).splitlines()
+            observed.append((message, [json.loads(r)["edges"] for r in rows]))
+
+        with patch("run_bin_samples.print", side_effect=progress):
+            report = compare(str(self.tree.path(example.PLAN)), folder, Path(example.SIM).resolve(), 1, True, compact=5)
+        self.assertEqual(report["trials"], 5)
+        self.assertEqual(observed, [("1/5 通りを照合しました", [0])])
 
     def test_per_bin_first_thresholds_and_site_counts(self):
         self.setup_guards("!q", keys=separate.KEYS)

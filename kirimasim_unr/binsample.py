@@ -6,7 +6,7 @@ an if before the clock write. Only compare a predicate across alternatives
 when both paths call sample with the same predicate. Separately recognize
 a low-initialized clock with one high/low pulse around the active site.
 Several distinct handles may each receive one call in an uninterrupted
-sequence before that pulse. Resolve them by construction site and flow.
+sequence or around a single branch. Resolve them by construction site and flow.
 For two calls on the same handle, require matching predicates and a
 separate line counter for each call and clock write.
 Keep the waveform and real counter checks even for a successful match.
@@ -273,6 +273,15 @@ def _jump(blocks: list, index: int) -> int:
     return target["id"]
 
 
+def _branch(design: dict, ports: dict[int, str], block: dict) -> tuple[dict, int, int]:
+    *inputs, branch = block["instrs"]
+    test, yes, no = branch["operands"]
+    _require(branch["op"] == "br.if" and yes[""] == no[""] == "block" and yes["id"] != no["id"])
+    _, tests = _inputs(design, ports, inputs)
+    signal, value = tests[_temp(test)]
+    return {"branch": _position(branch), "if_true": {signal: value}}, yes["id"], no["id"]
+
+
 def _clock_after(design: dict, ports: dict[int, str], clock: str, owner: int, blocks: list,
                  begin: int, visited: set[int], high: int) -> tuple[list[int], dict]:
     write = blocks[high]["instrs"][0]
@@ -319,15 +328,10 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
         # the condition: the else arm also takes X and Z.
         begin, = [i for i, b in enumerate(blocks) if b["instrs"] and b["instrs"][-1]["op"] == "br.if"
                   and any(a[""] == "block" and a["id"] == first for a in b["instrs"][-1]["operands"])]
-        *inputs, branch = blocks[begin]["instrs"]
-        test, yes, no = branch["operands"]
-        _require(yes[""] == no[""] == "block" and yes["id"] != no["id"])
-        _, tests = _inputs(design, ports, inputs)
-        signal, value = tests[_temp(test)]
-        _require(paths.keys() <= {yes["id"], no["id"]} and begin not in visited)
+        split, yes, no = _branch(design, ports, blocks[begin])
+        _require(paths.keys() <= {yes, no} and begin not in visited)
         high = _jump(blocks, high)
-        split = {"branch": _position(branch), "if_true": {signal: value}}
-        for arm, index in (("then", yes["id"]), ("else", no["id"])):
+        for arm, index in (("then", yes), ("else", no)):
             end, call = paths.get(index, (index, None))
             _require(end not in visited and _jump(blocks, end) == high)
             visited.add(end)
@@ -348,8 +352,50 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
             "paths": {**split, "clock_write": position, "pulse": pulse, "common": common}}
 
 
-def _sequence(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict) -> dict:
-    """Require one direct call per distinct handle, with no intervening code."""
+def _chain(calls: dict, start: int) -> tuple[list, int]:
+    """Consume each site at most once, following its active/inactive join."""
+    ordered = []
+    while start in calls:
+        start, call = calls.pop(start)
+        ordered.append(call)
+    return ordered, start
+
+
+def _group_paths(design: dict, ports: dict[int, str], blocks: list, calls: dict, visited: set[int],
+                 branch: int) -> tuple[dict, int, int]:
+    """One branch with back-to-back calls before, inside or after it."""
+    paths, yes, no = _branch(design, ports, blocks[branch])
+    visited.add(branch)
+    chains = {}
+    joins = set()
+    for arm, start in (("then", yes), ("else", no)):
+        chains[arm], end = _chain(calls, start)
+        _require(end not in visited)
+        joins.add(_jump(blocks, end))
+        visited.add(end)
+    join, = joins
+    chains["after"], high = _chain(calls, join)
+    begin = branch
+    chains["before"] = []
+    if calls:
+        begin, = calls.keys() - {end for end, _ in calls.values()}
+        chains["before"], end = _chain(calls, begin)
+        _require(end == branch and not calls)
+    _require(high not in visited)
+
+    # All handles are distinct. Preserve each physical site once for
+    # counters, and expose the predicates executed along each whole path.
+    paths["calls"] = [dict(call, phase=phase) for phase in ("before", "then", "else", "after")
+                      for call in chains[phase]]
+    paths["common"] = [key for call in chains["before"] + chains["after"] for key in call["conditions"]]
+    for arm in ("then", "else"):
+        executed = chains["before"] + chains[arm] + chains["after"]
+        paths[arm] = {"conditions": {k: v for call in executed for k, v in call["conditions"].items()}}
+    return paths, begin, high
+
+
+def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict) -> dict:
+    """Require one static call site per distinct handle in a single process."""
     body, = {instance[1] for instance in groups}
     calls = {}
     visited = set()
@@ -363,15 +409,21 @@ def _sequence(design: dict, ports: dict[int, str], clock: str, groups: dict, sel
         calls[entry] = end, {"instance": list(instance), "sample": _position(sample), "conditions": conditions}
 
     # The plan's order and the construction order do not determine execution order.
-    begin, = calls.keys() - {end for end, _ in calls.values()}
-    high = begin
-    ordered = []
-    while high in calls:
-        high, call = calls.pop(high)
-        ordered.append(call)
-    _require(not calls and high not in visited)
+    branches = [i for i, block in enumerate(blocks) if i not in visited and block["instrs"]
+                and block["instrs"][-1]["op"] == "br.if"
+                and any(a[""] == "block" and a["id"] in calls for a in block["instrs"][-1]["operands"])]
+    if branches:
+        branch, = branches
+        paths, begin, high = _group_paths(design, ports, blocks, calls, visited, branch)
+    else:
+        begin, = calls.keys() - {end for end, _ in calls.values()}
+        ordered, high = _chain(calls, begin)
+        _require(not calls and high not in visited)
     position, pulse = _clock_after(design, ports, clock, body, blocks, begin, visited, high)
     _require(pulse["status"] == "CHECKED")
+    if branches:
+        return {"status": "UNAVAILABLE", "message": "複数のインスタンスの採取を分岐ごとに記録しました",
+                "paths": {**paths, "clock_write": position, "pulse": pulse}}
     return {"status": "UNAVAILABLE", "message": "複数のインスタンスの連続した採取を呼び出し順に記録しました",
             "sequence": {"status": "CHECKED", "calls": ordered, "clock_write": position, "pulse": pulse}}
 
@@ -386,10 +438,10 @@ def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
     site = paths or sampling.get("sequence") or sampling
     _require(site["pulse"]["status"] == "CHECKED")
     places = {"rise": site["clock_write"], "fall": site["pulse"]["low_write"]}
-    if paths:
-        places.update({arm: paths[arm]["sample"] for arm in ("then", "else") if paths[arm]})
-    elif "calls" in site:
+    if "calls" in site:
         places.update({f"call_{i}": call["sample"] for i, call in enumerate(site["calls"])})
+    elif paths:
+        places.update({arm: paths[arm]["sample"] for arm in ("then", "else") if paths[arm]})
     else:
         places["call"] = site["sample"]
     _require(len({tuple(p) for p in places.values()}) == len(places))
@@ -427,7 +479,7 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
         if len(groups) == 1:
             result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance])
         else:
-            result = _sequence(design, ports, prep.plan.clock, groups, selected)
+            result = _group_calls(design, ports, prep.plan.clock, groups, selected)
     except UNSUPPORTED:
         return {"status": "UNAVAILABLE", "message": "直結ポートの採取条件と、単一の採取箇所の直後のクロック代入を確認できません"}
     paths = result.get("paths")

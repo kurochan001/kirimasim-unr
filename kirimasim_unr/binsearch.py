@@ -194,8 +194,9 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
     sites = model.line_sites
     assert sites is not None
     expected = dict.fromkeys(sites, len(edges))
-    if "paths" in sampling:
-        (signal, wanted), = sampling["paths"]["if_true"].items()
+    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else model.hits_per_match
+    if paths := sampling.get("paths"):
+        (signal, wanted), = paths["if_true"].items()
         variables = [v for v in wave.scope_vars(tuple(plan.instance.split("."))) if v.name == signal]
         width = next((p.width for p in plan.inputs if p.name == signal), 1)
         if len(variables) != 1 or variables[0].width != width:
@@ -208,10 +209,13 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
             # An unknown comparison takes the else path, even for !signal.
             if bits == f"{wanted:0{width}b}":
                 taken += 1
-        if "then" in sites:
-            expected["then"] = taken
-        if "else" in sites:
-            expected["else"] = len(edges) - taken
+        arm_counts = {"then": taken, "else": len(edges) - taken}
+        if "calls" in paths:
+            per_edge = len(paths["calls"])
+            for i, call in enumerate(paths["calls"]):
+                expected[f"call_{i}"] = arm_counts.get(call["phase"], len(edges))
+        else:
+            expected.update({arm: count for arm, count in arm_counts.items() if arm in sites})
     observed = {}
     for key, site in sites.items():
         rows = [p for p in measured.code or () if p.kind == "line" and p.instance == site["instance"]
@@ -224,7 +228,6 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
             raise _failure(f"採取の {key} の実測 {observed[key]} 回と波形から求めた {expected[key]} 回が違います",
                            "REPLAY_MISMATCH")
     calls = sum(v for k, v in observed.items() if k not in ("rise", "fall"))
-    per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else model.hits_per_match
     return {"status": "CHECKED", "edges": len(edges), "calls": calls,
             "skipped": len(edges) * per_edge - calls, "counts": observed}
 

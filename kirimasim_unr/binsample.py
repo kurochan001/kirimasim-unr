@@ -8,8 +8,8 @@ a low-initialized clock with one high/low pulse around the active site.
 Several distinct handles may each receive one call in an uninterrupted
 sequence, around a single branch, or under successive independent guards.
 Resolve them by construction site and flow.
-For two calls on the same handle, require matching predicates and a
-separate line counter for each call and clock write.
+For two calls on the same handle, require matching predicates, a fixed
+set of contributing sites and a counter for each call and clock write.
 Keep the waveform and real counter checks even for a successful match.
 """
 
@@ -292,6 +292,38 @@ def _clock_after(design: dict, ports: dict[int, str], clock: str, owner: int, bl
     return _position(write), pulse
 
 
+def _selectors(blocks: list, calls: dict, visited: set[int]) -> list[int]:
+    return [i for i, block in enumerate(blocks) if i not in visited and block["instrs"]
+            and block["instrs"][-1]["op"] == "br.if"
+            and any(a[""] == "block" and a["id"] in calls for a in block["instrs"][-1]["operands"])]
+
+
+def _matching_sites(calls: list[dict]) -> tuple[list[int], dict]:
+    """Require a single conjunction and the same contributing sites for every bin.
+
+    A contradictory guard can never contribute. Two possible sites with
+    different conditions could produce a variable increment. Even equal
+    increments from different sites cannot establish a simultaneous cross.
+    """
+    conditions = {}
+    sites = set()
+    for key in calls[0]["conditions"]:
+        matching = []
+        for i, call in enumerate(calls):
+            terms, guard = call["conditions"][key], call["if_true"]
+            if any(name in terms and terms[name] != value for name, value in guard.items()):
+                continue
+            predicate = terms | guard
+            if key in conditions:
+                _require(conditions[key] == predicate)
+            conditions[key] = predicate
+            matching.append(i)
+        _require(bool(matching))
+        sites.add(tuple(matching))
+    common, = sites
+    return list(common), conditions
+
+
 def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list,
           selected: dict[str, tuple[int, int]]) -> dict:
     blocks, sites = _sites(design, instance)
@@ -319,6 +351,17 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
                              "same_predicates": all_predicates[0] == all_predicates[1],
                              "clock_write": position, "pulse": pulse}}
 
+    branches = _selectors(blocks, paths, visited)
+    if len(paths) == len(branches) == 2:
+        ordered, begin, high = _guarded_calls(design, ports, blocks, paths, visited, branches)
+        position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
+        _require(pulse["status"] == "CHECKED" and all_predicates[0] == all_predicates[1])
+        matching, conditions = _matching_sites(ordered)
+        return {"status": "UNAVAILABLE", "message": "同じインスタンスへの条件付き採取を別に記録しました",
+                "repeated": {"instance": list(instance), "calls": ordered, "same_predicates": True,
+                             "matching_calls": matching, "conditions": conditions,
+                             "clock_write": position, "pulse": pulse}}
+
     first = next(iter(paths))
     high, direct = paths[first]
     split = None
@@ -327,8 +370,7 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     else:
         # A single if with two arms. Never infer the else guard by inverting
         # the condition: the else arm also takes X and Z.
-        begin, = [i for i, b in enumerate(blocks) if b["instrs"] and b["instrs"][-1]["op"] == "br.if"
-                  and any(a[""] == "block" and a["id"] == first for a in b["instrs"][-1]["operands"])]
+        begin, = branches
         split, yes, no = _branch(design, ports, blocks[begin])
         _require(paths.keys() <= {yes, no} and begin not in visited)
         high = _jump(blocks, high)
@@ -434,9 +476,7 @@ def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, 
         calls[entry] = end, {"instance": list(instance), "sample": _position(sample), "conditions": conditions}
 
     # The plan's order and the construction order do not determine execution order.
-    branches = [i for i, block in enumerate(blocks) if i not in visited and block["instrs"]
-                and block["instrs"][-1]["op"] == "br.if"
-                and any(a[""] == "block" and a["id"] in calls for a in block["instrs"][-1]["operands"])]
+    branches = _selectors(blocks, calls, visited)
     if len(branches) > 1:
         ordered, begin, high = _guarded_calls(design, ports, blocks, calls, visited, branches)
     elif branches:
@@ -548,17 +588,17 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
             ref = rows[key].ref
             _require(all(name in ports.values() for name, _ in terms))
             selected[ref.instance][key] = ref.point, ref.index
-        if len(groups) == 1:
-            result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance])
-        else:
-            try:
+        try:
+            if len(groups) == 1:
+                result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance])
+            else:
                 result = _group_calls(design, ports, prep.plan.clock, groups, selected)
-            except UNSUPPORTED:
-                owner, = {group[1] for group in groups}
-                if not _multiple_selectors(design["processes"][owner]["blocks"]):
-                    raise
-                return {"status": "UNAVAILABLE", "message": "各分岐の採取からクロック代入までの順序を確認できません",
-                        "guarded": {"status": "UNAVAILABLE"}}
+        except UNSUPPORTED:
+            owner, = {group[1] for group in groups}
+            if not _multiple_selectors(design["processes"][owner]["blocks"]):
+                raise
+            return {"status": "UNAVAILABLE", "message": "各分岐の採取回数かクロック代入までの順序を確認できません",
+                    "guarded": {"status": "UNAVAILABLE"}}
     except UNSUPPORTED:
         return {"status": "UNAVAILABLE", "message": "直結ポートの採取条件と、単一の採取箇所の直後のクロック代入を確認できません"}
     paths = result.get("paths")
@@ -567,7 +607,7 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     if "sequence" in result:
         calls = result["sequence"]["calls"]
     elif repeated:
-        calls = repeated["calls"]
+        calls = [repeated] if "matching_calls" in repeated else repeated["calls"]
     elif guarded:
         # Check unconditional sites even on a zero-edge baseline. The
         # remaining predicates apply only on edges taking their own branch.

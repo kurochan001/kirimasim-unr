@@ -100,11 +100,11 @@ def build(prep: Prepared, text: str, points: list[coverage.PointResult], *, samp
         if guarded["status"] != "CHECKED" or not guarded.get("line_sites"):
             raise InputError(plan.display, "bin_search", "独立した分岐ごとの採取条件か各行の実測を確認できません")
     if repeated := sampling.get("repeated"):
-        # Only a single instance with identical, adjacent calls can use
-        # one predicate for both visits, including all members of a cross.
+        # Only identical predicates with a fixed set of contributing
+        # sites can share one increment across all members of a cross.
         if repeated["status"] != "CHECKED" or not repeated.get("line_sites"):
             raise InputError(plan.display, "bin_search", "同一インスタンスの採取条件か各行の実測を確認できません")
-        hits_per_match = len(repeated["calls"])
+        hits_per_match = len(repeated.get("matching_calls", repeated["calls"]))
     try:
         module = rtl.Module(text, plan.formal_top)
     except rtl.ReadError as error:
@@ -217,9 +217,9 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
     assert sites is not None
     expected = dict.fromkeys(sites, len(edges))
     per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else model.hits_per_match
-    if guarded := sampling.get("guarded"):
-        per_edge = len(guarded["calls"])
-        for i, call in enumerate(guarded["calls"]):
+    if group := sampling.get("guarded") or sampling.get("repeated"):
+        per_edge = len(group["calls"])
+        for i, call in enumerate(group["calls"]):
             if "if_true" in call:
                 expected[f"call_{i}"] = _taken(model, wave, edges, call["if_true"])
     elif paths := sampling.get("paths"):

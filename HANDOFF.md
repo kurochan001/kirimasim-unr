@@ -1,5 +1,9 @@
 # kirimasim-unr 開発引き継ぎ
 
+## 2027年1月1日　Claude Code で再開する方へ
+
+まず [1月1日の引き継ぎ資料](HANDOFF-2027-01-01.md) を読んでください。`dev/unr-coverage-review` に U5 の独立した分岐と複数回の採取を実装し、[Issue #14](https://github.com/kurochan001/kirimasim-unr/issues/14) を完了しました。次は [#15 の4値入力の検証](https://github.com/kurochan001/kirimasim-unr/issues/15)、続いて [#16 の複数ファイルにまたがる子モジュール対応](https://github.com/kurochan001/kirimasim-unr/issues/16) に進んでください。
+
 [開発順](docs/development-priorities.ja.md#開発の順序と依存関係)と直近の記録から再開してください。旧版のビルドと試験の準備は [12月17日の再開メモ](HANDOFF-2026-12-17.md)にあります。
 
 ## 12月31日　プロパティを残した対応表と機能カバレッジの採取条件

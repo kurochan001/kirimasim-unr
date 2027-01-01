@@ -220,7 +220,8 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
     if guarded := sampling.get("guarded"):
         per_edge = len(guarded["calls"])
         for i, call in enumerate(guarded["calls"]):
-            expected[f"call_{i}"] = _taken(model, wave, edges, call["if_true"])
+            if "if_true" in call:
+                expected[f"call_{i}"] = _taken(model, wave, edges, call["if_true"])
     elif paths := sampling.get("paths"):
         taken = _taken(model, wave, edges, paths["if_true"])
         arm_counts = {"then": taken, "else": len(edges) - taken}
@@ -255,7 +256,7 @@ def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict
     if guarded := model.sampling.get("guarded"):
         calls = guarded["calls"]
         for call in calls:
-            names.update(call["if_true"])
+            names.update(call.get("if_true", {}))
     elif paths := model.sampling.get("paths"):
         names.update(paths["if_true"])
         calls = [paths[arm] for arm in ("then", "else") if paths[arm]]
@@ -282,8 +283,7 @@ def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str
     hits = {key for key, terms in spec.conditions.items() if all(known.get(n) == b for n, b in terms)}
     if guarded := model.sampling.get("guarded"):
         for i, call in enumerate(guarded["calls"]):
-            (signal, wanted), = call["if_true"].items()
-            taken = known.get(signal) == wanted
+            taken = all(known.get(n) == b for n, b in call.get("if_true", {}).items())
             for key, terms in call["conditions"].items():
                 actual = taken and all(known.get(n) == b for n, b in terms.items())
                 if (key in hits) != actual:

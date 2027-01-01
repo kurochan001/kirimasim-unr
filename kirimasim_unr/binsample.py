@@ -410,7 +410,9 @@ def _guarded_calls(design: dict, ports: dict[int, str], blocks: list, calls: dic
         join = _jump(blocks, end)
         _require(_jump(blocks, no) == join)
         guarded[branch] = join, {**test, **call}
-    _require(not calls)
+    # Collapse each branch to one step, then follow the same joins for
+    # unconditional calls before, between or after independent tests.
+    guarded.update(calls)
     begin, = guarded.keys() - {join for join, _ in guarded.values()}
     ordered, high = _chain(guarded, begin)
     _require(not guarded and high not in visited)
@@ -567,9 +569,9 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     elif repeated:
         calls = repeated["calls"]
     elif guarded:
-        # Each predicate only applies when its own guard is true. Compare
-        # the executed calls with the plan on each measured edge.
-        calls = []
+        # Check unconditional sites even on a zero-edge baseline. The
+        # remaining predicates apply only on edges taking their own branch.
+        calls = [c for c in guarded["calls"] if "if_true" not in c]
     elif paths:
         calls = [{"conditions": {key: paths["then"]["conditions"][key] for key in paths["common"]}}]
     else:

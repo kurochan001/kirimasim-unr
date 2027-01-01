@@ -214,6 +214,54 @@ class GuardedGroups(example.Measured):
         self.assertEqual(baseline["sample_lines"]["skipped"], 6)
         self.assertEqual(rows["other_high"]["backends"]["native"]["sample"], 1)
 
+    def mixed_sites(self, gap=""):
+        self.tree.edit_text(groups.TB, "observations seen;", "observations seen, other, head, mid, tail;")
+        names = ("other", "tail", "seen", "head", "mid")
+        self.tree.edit_text(groups.TB, "seen = new;", " ".join(f"{name} = new;" for name in names))
+        self.tree.edit_text(groups.TB, FIRST, f"head.sample(en, q, !q); if (en) {FIRST} "
+                            f"mid.sample(en, q, !q); {gap}if (!en) {SECOND} tail.sample(en, q, !q);")
+        self.measure("--code-coverage=line,branch", "+edges=0")
+        instances = self.tree.read("runs/example-u5/once.json")["instances"]
+        ids = {name: row["id"] for name, row in zip(names, instances, strict=True)}
+        plan = self.tree.read(PLAN)
+        high = plan["targets"][1]
+        plan["targets"] = []
+        terms = {}
+        for name in reversed(names):
+            target = deepcopy(high)
+            target["id"] = name
+            target["bin"]["instance"] = ids[name]
+            plan["targets"].append(target)
+            terms[name] = {"en": 0, "q": 0} if name == "other" else {"en": 1, "q": 1}
+        plan["bin_search"].update(conditions=terms, crosses={})
+        self.tree.write(PLAN, plan)
+        return ids
+
+    def test_unconditional_calls_before_between_and_after_selectors(self):
+        ids = self.mixed_sites()
+        model = self.model()
+        calls = model.sampling["guarded"]["calls"]
+        order = ("head", "seen", "mid", "other", "tail")
+        self.assertEqual([c["instance"] for c in calls], [ids[name] for name in order])
+        self.assertEqual([c.get("if_true") for c in calls], [None, {"en": 1}, None, {"en": 0}, None])
+        for bits in ("", "01xz", "1110", "xxxx"):
+            hits, wave, lines = self.trial(model, bits)
+            n = len(bits)
+            self.assertEqual(lines["counts"], {"rise": n, "fall": n, "call_0": n, "call_1": bits.count("1"),
+                                              "call_2": n, "call_3": bits.count("0"), "call_4": n})
+            self.assertEqual(lines["skipped"], 2 * n - bits.count("1") - bits.count("0"))
+            self.assertEqual(binsearch.sample_counts(model, wave, bits), (n, hits))
+
+    def test_middle_call_has_no_implicit_guard_on_an_empty_baseline(self):
+        self.mixed_sites()
+        self.tree.edit(PLAN, lambda doc: doc["bin_search"]["conditions"]["mid"].pop("en"))
+        with self.assertRaisesRegex(InputError, "mid.*計画に不足.*en=1"):
+            self.inspect()
+
+    def test_unconditional_call_does_not_hide_a_delay(self):
+        self.mixed_sites("#1 ")
+        self.assertEqual(self.inspect()["guarded"]["status"], "UNAVAILABLE")
+
     @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
     def test_both_backends_check_each_prefix_and_cross(self):
         _, second = self.setup_calls(SEPARATE)

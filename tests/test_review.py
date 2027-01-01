@@ -1,5 +1,6 @@
 """C05 / G2. A location alone can never authorize an exclusion."""
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from kirimasim_unr.jsonutil import sha256_hex
 from kirimasim_unr.review import audit, code_reference
@@ -189,10 +191,25 @@ class RealReview(ScanCase):
         code = root / regress.FILE
         code.parent.mkdir()
 
-        def score(entries):
+        # Newer collectors recheck a bound exclusion through the CLI. Use
+        # this checkout's real audit command, independent of installed tools.
+        live_review = "review_root" in inspect.signature(regress.collect).parameters
+        if live_review:
+            command = root / "kirimasim-unr"
+            command.write_text(f"""#!{sys.executable}
+import sys
+sys.path.insert(0, {str(REPO)!r})
+from kirimasim_unr.cli import main
+sys.exit(main())
+""", encoding="utf-8")
+            command.chmod(0o755)
+
+        def score(entries, *, review=True):
             goal = dict(build="demo", scope="tb.dut", branch=100)
             model = dict(plan={}, defaults={}, item=[], build=[build], coverage=dict(code=[goal], exclude=entries))
-            report = regress.collect(model, [attempt], root.resolve(), False, False, None)
+            options = {"review_root": root / "out"} if live_review and review else {}
+            with patch.dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"]):
+                report = regress.collect(model, [attempt], root.resolve(), False, False, None, **options)
             self.assertIsNone(report["measurements"][0]["error"])
             write(code, report)
             saved = regress.read_saved(root, regress.digest(model), required=True)
@@ -210,6 +227,8 @@ class RealReview(ScanCase):
 
         self.assertEqual(score([]), (8, 10, 8, 10))
         self.assertEqual(check(), "MATCHED")
+        if live_review:
+            self.assertEqual(score([entry], review=False), (8, 10, 8, 10))
         self.assertEqual(score([entry]), (8, 10, 8, 9))
         self.assertEqual(check(), "MATCHED")
         write(self.out("row.json"), dict(entry, point=candidates[1]["regress"]["point"]))
@@ -217,4 +236,6 @@ class RealReview(ScanCase):
         write(self.out("row.json"), entry)
         (self.out("reviewed") / candidates[0]["evidence"][0]["path"]).write_bytes(b"changed")
         self.assertEqual(check(), "RECHECK")
+        if live_review:
+            self.assertEqual(score([entry]), (8, 10, 8, 10))
         self.assertEqual(score([]), (8, 10, 8, 10))

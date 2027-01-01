@@ -221,7 +221,8 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
         per_edge = len(group["calls"])
         for i, call in enumerate(group["calls"]):
             if "if_true" in call:
-                expected[f"call_{i}"] = _taken(model, wave, edges, call["if_true"])
+                taken = _taken(model, wave, edges, call["if_true"])
+                expected[f"call_{i}"] = len(edges) - taken if call["phase"] == "else" else taken
     elif paths := sampling.get("paths"):
         taken = _taken(model, wave, edges, paths["if_true"])
         arm_counts = {"then": taken, "else": len(edges) - taken}
@@ -284,6 +285,8 @@ def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str
     if guarded := model.sampling.get("guarded"):
         for i, call in enumerate(guarded["calls"]):
             taken = all(known.get(n) == b for n, b in call.get("if_true", {}).items())
+            if call.get("phase") == "else":
+                taken = not taken
             for key, terms in call["conditions"].items():
                 actual = taken and all(known.get(n) == b for n, b in terms.items())
                 if (key in hits) != actual:

@@ -215,11 +215,15 @@ class GuardedGroups(example.Measured):
         self.assertEqual(rows["other_high"]["backends"]["native"]["sample"], 1)
 
     def mixed_sites(self, gap=""):
+        body = (f"head.sample(en, q, !q); if (en) {FIRST} "
+                f"mid.sample(en, q, !q); {gap}if (!en) {SECOND} tail.sample(en, q, !q);")
+        return self.five_handles(body, {"other"})
+
+    def five_handles(self, statement, inverted):
         self.tree.edit_text(groups.TB, "observations seen;", "observations seen, other, head, mid, tail;")
         names = ("other", "tail", "seen", "head", "mid")
         self.tree.edit_text(groups.TB, "seen = new;", " ".join(f"{name} = new;" for name in names))
-        self.tree.edit_text(groups.TB, FIRST, f"head.sample(en, q, !q); if (en) {FIRST} "
-                            f"mid.sample(en, q, !q); {gap}if (!en) {SECOND} tail.sample(en, q, !q);")
+        self.tree.edit_text(groups.TB, FIRST, statement)
         self.measure("--code-coverage=line,branch", "+edges=0")
         instances = self.tree.read("runs/example-u5/once.json")["instances"]
         ids = {name: row["id"] for name, row in zip(names, instances, strict=True)}
@@ -232,7 +236,7 @@ class GuardedGroups(example.Measured):
             target["id"] = name
             target["bin"]["instance"] = ids[name]
             plan["targets"].append(target)
-            terms[name] = {"en": 0, "q": 0} if name == "other" else {"en": 1, "q": 1}
+            terms[name] = {"en": 0, "q": 0} if name in inverted else {"en": 1, "q": 1}
         plan["bin_search"].update(conditions=terms, crosses={})
         self.tree.write(PLAN, plan)
         return ids
@@ -261,6 +265,62 @@ class GuardedGroups(example.Measured):
     def test_unconditional_call_does_not_hide_a_delay(self):
         self.mixed_sites("#1 ")
         self.assertEqual(self.inspect()["guarded"]["status"], "UNAVAILABLE")
+
+    def two_choices(self, gap=""):
+        body = (f"if (en) {FIRST} else {gap}head.sample(!en, !q, q); mid.sample(en, q, !q); "
+                f"if (!en) {SECOND} else tail.sample(en, q, !q);")
+        return self.five_handles(body, {"head", "other"})
+
+    def test_each_else_takes_unknowns_independently(self):
+        ids = self.two_choices()
+        model = self.model()
+        calls = model.sampling["guarded"]["calls"]
+        self.assertEqual([c["instance"] for c in calls], [ids[n] for n in ("seen", "head", "mid", "other", "tail")])
+        self.assertEqual([c.get("phase") for c in calls], ["then", "else", None, "then", "else"])
+        for bits in ("", "01xz", "1x1z", "0z0x", "xxxx"):
+            hits, wave, lines = self.trial(model, bits)
+            n, ones, zeros = len(bits), bits.count("1"), bits.count("0")
+            self.assertEqual(lines["counts"], {"rise": n, "fall": n, "call_0": ones, "call_1": n - ones,
+                                              "call_2": n, "call_3": zeros, "call_4": n - zeros})
+            self.assertEqual((lines["calls"], lines["skipped"]), (3 * n, 2 * n))
+            self.assertEqual(binsearch.sample_counts(model, wave, bits), (n, hits))
+
+    def test_both_else_only_calls_execute_on_unknowns(self):
+        self.setup_calls(f"if (en) ; else {SECOND} if (!en) ; else {FIRST}")
+        model = self.model()
+        hits, wave, lines = self.trial(model, "01xz")
+        self.assertEqual(lines["counts"], {"call_0": 3, "call_1": 3, "rise": 4, "fall": 4})
+        self.assertEqual(binsearch.sample_counts(model, wave), (4, hits))
+
+    def test_two_calls_in_one_arm_are_counted_separately(self):
+        body = (f"if (en) begin {FIRST} mid.sample(en, q, !q); end else head.sample(!en, !q, q); "
+                f"if (!en) {SECOND} else tail.sample(en, q, !q);")
+        self.five_handles(body, {"head", "other"})
+        model = self.model()
+        hits, wave, lines = self.trial(model, "110x")
+        self.assertEqual(lines["counts"], {"rise": 4, "fall": 4, "call_0": 2, "call_1": 2,
+                                          "call_2": 2, "call_3": 1, "call_4": 3})
+        self.assertEqual(binsearch.sample_counts(model, wave), (4, hits))
+
+    def test_delay_in_an_else_arm_blocks_confirmation(self):
+        self.two_choices("#1 ")
+        self.assertEqual(self.inspect()["guarded"]["status"], "UNAVAILABLE")
+
+    @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
+    def test_both_backends_replay_the_two_choices(self):
+        self.two_choices()
+        _, rows = self.analyze(0)
+        for key in ("seen", "head", "mid", "other", "tail"):
+            first = 2 if key in ("other", "head") else 4
+            for engine in ("informal", "native"):
+                info = rows[key]["backends"][engine]
+                self.assertEqual((info["sample"], info["witness"]), (first - 1, "REPLAYED"))
+                check = json.loads((self.out() / info["check"] / "check.json").read_bytes())
+                for n, prefix in zip((first - 1, first), check["replays"], strict=True):
+                    ones = check["stimulus"][:n].count("1")
+                    self.assertEqual(prefix["sample_lines"]["counts"],
+                                     {"rise": n, "fall": n, "call_0": ones, "call_1": n - ones,
+                                      "call_2": n, "call_3": n - ones, "call_4": ones})
 
     @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
     def test_both_backends_check_each_prefix_and_cross(self):

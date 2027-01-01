@@ -354,6 +354,9 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     branches = _selectors(blocks, paths, visited)
     if len(paths) == len(branches) == 2:
         ordered, begin, high = _guarded_calls(design, ports, blocks, paths, visited, branches)
+        # An else can also take X and Z. It cannot be folded into a
+        # binary conjunction for a repeated handle.
+        _require(all(call["phase"] == "then" for call in ordered))
         position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
         _require(pulse["status"] == "CHECKED" and all_predicates[0] == all_predicates[1])
         matching, conditions = _matching_sites(ordered)
@@ -404,9 +407,10 @@ def _chain(calls: dict, start: int) -> tuple[list, int]:
     return ordered, start
 
 
-def _group_paths(design: dict, ports: dict[int, str], blocks: list, calls: dict, visited: set[int],
-                 branch: int) -> tuple[dict, int, int]:
-    """One branch with back-to-back calls before, inside or after it."""
+def _branch_arms(design: dict, ports: dict[int, str], blocks: list, calls: dict, visited: set[int],
+                 branch: int) -> tuple[dict, dict, int]:
+    """Both arms must rejoin directly, without an intervening write or wait."""
+    _require(branch not in visited)
     paths, yes, no = _branch(design, ports, blocks[branch])
     visited.add(branch)
     chains = {}
@@ -417,6 +421,13 @@ def _group_paths(design: dict, ports: dict[int, str], blocks: list, calls: dict,
         joins.add(_jump(blocks, end))
         visited.add(end)
     join, = joins
+    return paths, chains, join
+
+
+def _group_paths(design: dict, ports: dict[int, str], blocks: list, calls: dict, visited: set[int],
+                 branch: int) -> tuple[dict, int, int]:
+    """One branch with back-to-back calls before, inside or after it."""
+    paths, chains, join = _branch_arms(design, ports, blocks, calls, visited, branch)
     chains["after"], high = _chain(calls, join)
     begin = branch
     chains["before"] = []
@@ -439,26 +450,19 @@ def _group_paths(design: dict, ports: dict[int, str], blocks: list, calls: dict,
 
 def _guarded_calls(design: dict, ports: dict[int, str], blocks: list, calls: dict, visited: set[int],
                    branches: list[int]) -> tuple[list, int, int]:
-    """Each if executes one call or bypasses it, then rejoins before the next test."""
+    """Order independent branches by their joins and retain each physical site."""
     guarded = {}
     for branch in branches:
-        test, yes, no = _branch(design, ports, blocks[branch])
-        end, call = calls.pop(yes)
-        # Both arms must jump directly to the same continuation. In particular,
-        # neither may change the next selector, delay the clock or call again.
-        region = {branch, end, no}
-        _require(len(region) == 3 and not visited.intersection(region))
-        visited.update(region)
-        join = _jump(blocks, end)
-        _require(_jump(blocks, no) == join)
-        guarded[branch] = join, {**test, **call}
+        test, arms, join = _branch_arms(design, ports, blocks, calls, visited, branch)
+        guarded[branch] = join, [{**test, **call, "phase": arm}
+                                 for arm in ("then", "else") for call in arms[arm]]
     # Collapse each branch to one step, then follow the same joins for
     # unconditional calls before, between or after independent tests.
-    guarded.update(calls)
+    guarded.update({start: (end, [call]) for start, (end, call) in calls.items()})
     begin, = guarded.keys() - {join for join, _ in guarded.values()}
     ordered, high = _chain(guarded, begin)
     _require(not guarded and high not in visited)
-    return ordered, begin, high
+    return [call for step in ordered for call in step], begin, high
 
 
 def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict) -> dict:

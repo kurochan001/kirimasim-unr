@@ -123,6 +123,11 @@ class GuardedRepeats(example.Measured):
         with self.assertRaises(InputError):
             self.model()
 
+    def test_else_site_is_not_a_second_identical_positive_guard(self):
+        self.setup_guards("en", other=f"; else {CALL}")
+        with self.assertRaises(InputError):
+            self.model()
+
     @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
     def test_both_prefixes_for_bin_and_cross_in_one_call(self):
         self.setup_guards("en", keys=("gated_low", "inverse_high", "pairs_low_high"))

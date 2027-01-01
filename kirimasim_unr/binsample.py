@@ -465,6 +465,18 @@ def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
     return found
 
 
+def _condition_difference(planned: dict[str, int], actual: dict[str, int]) -> str:
+    details = []
+    missing = [f"{name}={actual[name]}" for name in sorted(actual.keys() - planned.keys())]
+    extra = [f"{name}={planned[name]}" for name in sorted(planned.keys() - actual.keys())]
+    changed = [f"{name} は計画 {planned[name]}、展開後 {actual[name]}"
+               for name in sorted(planned.keys() & actual.keys()) if planned[name] != actual[name]]
+    for label, terms in (("計画に不足", missing), ("計画に余分", extra), ("値の違い", changed)):
+        if terms:
+            details.append(f"{label}（{'、'.join(terms)}）")
+    return "。".join(details)
+
+
 def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     try:
         instance = next(iter(groups))
@@ -494,9 +506,11 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
         calls = [result]
     for call in calls:
         for key, condition in call["conditions"].items():
-            if condition != dict(spec.conditions[key]):
+            planned = dict(spec.conditions[key])
+            if condition != planned:
+                difference = _condition_difference(planned, condition)
                 raise InputError(prep.plan.display, f"bin_search.conditions.{key}",
-                                 f"展開した採取条件 {condition} と一致しません")
+                                 f"展開した採取条件と一致しません。{difference}")
     # Keep the two sites with the evidence for the repeated handle. They
     # cannot establish the original single-call contract independently.
     site = repeated or result

@@ -11,6 +11,7 @@ from kirimasim_unr.modelgap import Unreadable
 from kirimasim_unr.scan import prepare
 import test_binsearch as example
 import test_guarded_repeats as guarded
+from test_sample_lines import CALL, TB
 
 PLAN = example.PLAN
 KEYS = ("gated_low", "gated_high")
@@ -44,6 +45,20 @@ class PerBinHits(example.Measured):
         docs = self.documents()
         self.assertEqual(docs["review"]["candidates"], [])
         return docs["report"]["analysis"], *self.by_id(docs)
+
+    def setup_sequence(self, statements, threshold=2):
+        self.tree.edit_text(TB, CALL, statements)
+        if threshold != 2:
+            self.tree.edit_text(TB, "option.at_least = 2;", f"option.at_least = {threshold};")
+        self.measure("--code-coverage=line,branch", "+edges=0")
+        plan = self.tree.read(PLAN)
+        plan["targets"] = [t for t in plan["targets"] if t["id"] in KEYS]
+        for target in plan["targets"]:
+            target["bin"]["at_least"] = threshold
+        search = plan["bin_search"]
+        search["conditions"] = {k: search["conditions"][k] for k in KEYS}
+        search["crosses"] = {}
+        self.tree.write(PLAN, plan)
 
     def test_baseline_evidence_is_required(self):
         self.setup_guards("!q", keys=KEYS)
@@ -94,6 +109,52 @@ class PerBinHits(example.Measured):
         hits, wave, _ = binsearch.measure(model, guarded.SIM, "11z1", 4, self.tree.path("trial"))
         self.assertEqual((hits["pairs_low_high"], hits["pairs_high_low"]), (2, 1))
         self.assertEqual(binsearch.sample_counts(model, wave), (4, hits))
+
+    def test_unconditional_call_between_guards(self):
+        self.setup_sequence(f"if (!q) {CALL} {CALL} if (en) {CALL}")
+        model = self.model()
+        calls = model.sampling["repeated"]["matching_calls_by_bin"]
+        self.assertEqual(calls, {"gated_low": [0, 1, 2], "gated_high": [1, 2]})
+        hits, wave, run = binsearch.measure(model, guarded.SIM, "x1z1", 4, self.tree.path("trial"))
+        self.assertEqual(hits, {"gated_low": 3, "gated_high": 2})
+        self.assertEqual(binsearch.sample_counts(model, wave, "x1z1"), (4, hits))
+        self.assertEqual(run["sample_lines"]["counts"],
+                         {"call_0": 2, "call_1": 4, "call_2": 2, "rise": 4, "fall": 4})
+        self.assertEqual(run["sample_lines"]["skipped"], 4)
+
+    def test_consecutive_calls_in_one_arm(self):
+        self.setup_sequence(f"if (en) begin {CALL} {CALL} end")
+        model = self.model()
+        hits, wave, run = binsearch.measure(model, guarded.SIM, "0x1z", 4, self.tree.path("trial"))
+        self.assertEqual(hits, {"gated_low": 2, "gated_high": 0})
+        self.assertEqual(binsearch.sample_counts(model, wave), (4, hits))
+        self.assertEqual((run["sample_lines"]["calls"], run["sample_lines"]["skipped"]), (2, 6))
+
+    @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
+    def test_threshold_jump_and_exact_hit_in_one_search(self):
+        self.setup_sequence(f"{CALL} if (!q) {CALL} if (en) {CALL}", threshold=4)
+        analysis, rows, _ = self.analyze_bins()
+        self.assertEqual(analysis["bin_search"]["hits_per_match_by_bin"], {"gated_low": 3, "gated_high": 2})
+        for key, sample, before, through in (("gated_low", 2, 3, 6), ("gated_high", 3, 2, 4)):
+            for engine in ("native", "informal"):
+                info = rows[key]["backends"][engine]
+                self.assertEqual((info["sample"], info["witness"]), (sample, "REPLAYED"))
+                check = json.loads((self.out() / info["check"] / "check.json").read_bytes())
+                self.assertEqual(check["reach_time"], {"before": before, "through": through, "at_least": 4})
+
+    @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
+    def test_delay_before_final_call_rejects_the_whole_sequence(self):
+        self.setup_sequence(f"{CALL} if (!q) {CALL} #1 {CALL}")
+        analysis, rows, _ = self.analyze_bins(4)
+        self.assertEqual(analysis["backends"], {})
+        self.assertEqual({row["reason"] for row in rows.values()}, {"SAMPLE_COUNT_UNCONFIRMED"})
+
+    @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
+    def test_different_unselected_predicate_in_last_call(self):
+        self.setup_sequence(f"{CALL} if (en) {CALL} seen.sample(en, q, q);")
+        analysis, rows, _ = self.analyze_bins(4)
+        self.assertEqual(analysis["backends"], {})
+        self.assertEqual({row["reason"] for row in rows.values()}, {"SAMPLE_COUNT_UNCONFIRMED"})
 
     @unittest.skipUnless(example.TOOLS, "本体と両検証器が必要です")
     def test_mixed_first_crossings_and_keys(self):

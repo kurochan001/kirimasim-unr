@@ -8,7 +8,7 @@ a low-initialized clock with one high/low pulse around the active site.
 Several distinct handles may each receive one call in an uninterrupted
 sequence, around a single branch, or under successive independent guards.
 Resolve them by construction site and flow.
-For two calls on the same handle, require matching predicates, a fixed
+For multiple calls on the same handle, require matching predicates, a fixed
 set of contributing sites and a counter for each call and clock write.
 Keep the waveform and real counter checks even for a successful match.
 """
@@ -74,7 +74,7 @@ def _ports(design: dict, instance: str, widths: dict[str, int]) -> dict[int, str
     return ports
 
 
-def _sites(design: dict, instance: tuple[int, ...]) -> tuple[list, dict[int, dict]]:
+def _sites(design: dict, instance: tuple[int, ...], *, multiple: bool = False) -> tuple[list, dict[int, dict]]:
     kind, body, block, index, serial = instance
     _require(kind == serial == 0 and block == 0)
     proc = design["processes"][body]
@@ -93,7 +93,7 @@ def _sites(design: dict, instance: tuple[int, ...]) -> tuple[list, dict[int, dic
     uses = [x for p in design["processes"] for b in p["blocks"] for x in b["instrs"]
             if any(a[""] == "slot" and a["id"] == slot for a in x["operands"])]
     loads = [x for x in uses if x["op"] == "load"]
-    _require(1 <= len(loads) <= 2 and len(uses) == len(loads) + 1)
+    _require(bool(loads) and (multiple or len(loads) <= 2) and len(uses) == len(loads) + 1)
     sites = {}
     for load in loads:
         handle = {"": "temp", "id": load["result"]}
@@ -310,7 +310,7 @@ def _per_bin_sites(calls: list[dict], crosses: dict[str, tuple[str, ...]]) -> tu
     for key in calls[0]["conditions"]:
         matching = []
         for i, call in enumerate(calls):
-            terms, guard = call["conditions"][key], call["if_true"]
+            terms, guard = call["conditions"][key], call.get("if_true", {})
             if any(name in terms and terms[name] != value for name, value in guard.items()):
                 continue
             predicate = terms | guard
@@ -336,7 +336,8 @@ def _matching_sites(calls: list[dict]) -> tuple[list[int], dict]:
 
 def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, ...], items: list,
           selected: dict[str, tuple[int, int]], *, per_bin_crosses: dict | None = None) -> dict:
-    blocks, sites = _sites(design, instance)
+    separate = per_bin_crosses is not None
+    blocks, sites = _sites(design, instance, multiple=separate)
     paths, visited = {}, set()
     all_predicates = []
     for entry, sample in sites.items():
@@ -350,7 +351,7 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
     # A second call on the same handle is different from a choice between
     # two sites. Both the active and inactive paths must join directly at
     # the next load. Require identical predicates even for unselected bins.
-    if len(paths) == 2 and any(end in paths for end, _ in paths.values()):
+    if not separate and len(paths) == 2 and any(end in paths for end, _ in paths.values()):
         begin, = paths.keys() - {end for end, _ in paths.values()}
         second, first_call = paths[begin]
         high, second_call = paths[second]
@@ -362,13 +363,13 @@ def _read(design: dict, ports: dict[int, str], clock: str, instance: tuple[int, 
                              "clock_write": position, "pulse": pulse}}
 
     branches = _selectors(blocks, paths, visited)
-    if len(paths) == len(branches) == 2:
+    if (separate and len(paths) > 1) or len(paths) == len(branches) == 2:
         ordered, begin, high = _guarded_calls(design, ports, blocks, paths, visited, branches)
         # An else can also take X and Z. It cannot be folded into a
         # binary conjunction for a repeated handle.
-        _require(all(call["phase"] == "then" for call in ordered))
+        _require(all(call.get("phase", "then") == "then" for call in ordered))
         position, pulse = _clock_after(design, ports, clock, instance[1], blocks, begin, visited, high)
-        _require(pulse["status"] == "CHECKED" and all_predicates[0] == all_predicates[1])
+        _require(pulse["status"] == "CHECKED" and all(p == all_predicates[0] for p in all_predicates))
         if per_bin_crosses is None:
             matching, conditions = _matching_sites(ordered)
             sites = {"matching_calls": matching}

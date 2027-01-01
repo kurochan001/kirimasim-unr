@@ -234,6 +234,14 @@ def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict
     widths = {item.name: item.width for item in model.prep.plan.inputs}
     codes = {}
     names = {name for terms in model.spec.conditions.values() for name, _ in terms}
+    if paths := model.sampling.get("paths"):
+        # A hint need not mention the selector or every signal read on
+        # the other path. Obtain these from the real pre-edge waveform.
+        names.update(paths["if_true"])
+        for arm in ("then", "else"):
+            if call := paths[arm]:
+                for condition in call["conditions"].values():
+                    names.update(condition)
     if include_inputs:
         names.update(widths)
     for name in sorted(names):
@@ -245,10 +253,25 @@ def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict
     return codes
 
 
-def _active(spec: BinSearch, values: dict[str, str | None]) -> set[str]:
+def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str]:
     """A cross uses this sample's hits, even before a member's own threshold."""
+    spec = model.spec
     known = {name: int(bits, 2) for name, bits in values.items() if bits and not set(bits) - {"0", "1"}}
     hits = {key for key, terms in spec.conditions.items() if all(known.get(n) == b for n, b in terms)}
+    if paths := model.sampling.get("paths"):
+        # Counts alone cannot detect a missed hit followed by a spurious
+        # one. Evaluate the actual call selected on this edge. An unknown
+        # selector takes the else branch, including for a negated guard.
+        (signal, wanted), = paths["if_true"].items()
+        arm = "then" if known.get(signal) == wanted else "else"
+        call = paths[arm]
+        conditions = call["conditions"] if call else {}
+        selected = {key for key, terms in conditions.items() if all(known.get(n) == b for n, b in terms.items())}
+        if hits != selected:
+            key = min(hits ^ selected)
+            raise _failure(f"サンプル {sample} の {arm} 経路で {key} の採取条件が異なります"
+                           f"（計画 {int(key in hits)}、展開した回路 {int(key in selected)}）",
+                           "REACH_TIME_MISMATCH")
     return hits | {key for key, members in spec.crosses.items() if all(m in hits for m in members)}
 
 
@@ -259,14 +282,14 @@ def sample_counts(model: Model, wave: vcd.Vcd, inputs: str | None = None) -> tup
     edges = replay.rising_edges(wave, plan.instance, plan.clock)
     codes = _codes(model, wave, include_inputs=inputs is not None)
     observed = []
-    for edge in edges:
+    for sample, edge in enumerate(edges):
         values = {name: wave.value_before(code, edge) for name, code in codes.items()}
         if None in values.values():
             raise _failure(f"時刻 {edge} の直前の値がありません")
         if inputs is not None:
             observed.extend(values[i.name] for i in plan.inputs)
         # An X or Z matches neither binary value. Witnesses below are stricter.
-        for key in _active(spec, values):
+        for key in _active(model, values, sample):
             counts[key] += model.hits_per_match
     if inputs is not None and "".join(observed) != inputs:
         raise _failure("入力列か立ち上がり回数が指定と異なります", "REPLAY_MISMATCH")
@@ -324,7 +347,7 @@ def _samples(model: Model, wave: vcd.Vcd, witness: Witness, edges: int) -> tuple
             raise Finding("UNSUPPORTED", "FOUR_STATE_DIFFERENCE", EXIT_UNDECIDED,
                           f"サンプル {t} で bin の条件に X または Z があります")
         row["values"].update(values)
-        active = _active(spec, values)
+        active = _active(model, values, t)
         row["hits"] = sorted(active)
         if model.hits_per_match > 1:
             row["hits_per_match"] = model.hits_per_match

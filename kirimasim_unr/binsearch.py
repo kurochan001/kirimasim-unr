@@ -78,7 +78,8 @@ class Model:
 
     @property
     def line_sites(self) -> dict | None:
-        return self.sampling.get("repeated", self.sampling).get("line_sites")
+        site = self.sampling.get("repeated") or self.sampling.get("guarded") or self.sampling
+        return site.get("line_sites")
 
     @property
     def labels(self) -> set[str]:
@@ -95,6 +96,9 @@ def build(prep: Prepared, text: str, points: list[coverage.PointResult], *, samp
                    crosses={k: v for k, v in spec.crosses.items() if k not in empty})
     sampling = sampling or {}
     hits_per_match = 1
+    if guarded := sampling.get("guarded"):
+        if guarded["status"] != "CHECKED" or not guarded.get("line_sites"):
+            raise InputError(plan.display, "bin_search", "独立した分岐ごとの採取条件か各行の実測を確認できません")
     if repeated := sampling.get("repeated"):
         # Only a single instance with identical, adjacent calls can use
         # one predicate for both visits, including all members of a cross.
@@ -181,6 +185,24 @@ def measure(model: Model, simulator: Path, stimulus: str, edges: int,
     return hits, wave, record
 
 
+def _taken(model: Model, wave: vcd.Vcd, edges: list[int], guard: dict[str, int]) -> int:
+    """Only a known match takes the true arm, including for a negated signal."""
+    plan = model.prep.plan
+    (signal, wanted), = guard.items()
+    variables = [v for v in wave.scope_vars(tuple(plan.instance.split("."))) if v.name == signal]
+    width = next((p.width for p in plan.inputs if p.name == signal), 1)
+    if len(variables) != 1 or variables[0].width != width:
+        raise _failure(f"採取の分岐条件 {signal} を特定できません", "REPLAY_SIGNAL_MISSING")
+    taken = 0
+    for edge in edges:
+        bits = wave.value_before(variables[0].code, edge)
+        if bits is None:
+            raise _failure(f"時刻 {edge} の直前の {signal} がありません")
+        if bits == f"{wanted:0{width}b}":
+            taken += 1
+    return taken
+
+
 def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd) -> dict[str, Any]:
     """Compare call-site and clock-write counts with independent pre-edge values.
 
@@ -195,20 +217,12 @@ def check_sample_lines(model: Model, measured: coverage.Coverage, wave: vcd.Vcd)
     assert sites is not None
     expected = dict.fromkeys(sites, len(edges))
     per_edge = len(sampling["sequence"]["calls"]) if "sequence" in sampling else model.hits_per_match
-    if paths := sampling.get("paths"):
-        (signal, wanted), = paths["if_true"].items()
-        variables = [v for v in wave.scope_vars(tuple(plan.instance.split("."))) if v.name == signal]
-        width = next((p.width for p in plan.inputs if p.name == signal), 1)
-        if len(variables) != 1 or variables[0].width != width:
-            raise _failure(f"採取の分岐条件 {signal} を特定できません", "REPLAY_SIGNAL_MISSING")
-        taken = 0
-        for edge in edges:
-            bits = wave.value_before(variables[0].code, edge)
-            if bits is None:
-                raise _failure(f"時刻 {edge} の直前の {signal} がありません")
-            # An unknown comparison takes the else path, even for !signal.
-            if bits == f"{wanted:0{width}b}":
-                taken += 1
+    if guarded := sampling.get("guarded"):
+        per_edge = len(guarded["calls"])
+        for i, call in enumerate(guarded["calls"]):
+            expected[f"call_{i}"] = _taken(model, wave, edges, call["if_true"])
+    elif paths := sampling.get("paths"):
+        taken = _taken(model, wave, edges, paths["if_true"])
         arm_counts = {"then": taken, "else": len(edges) - taken}
         if "calls" in paths:
             per_edge = len(paths["calls"])
@@ -237,14 +251,19 @@ def _codes(model: Model, wave: vcd.Vcd, *, include_inputs: bool = False) -> dict
     widths = {item.name: item.width for item in model.prep.plan.inputs}
     codes = {}
     names = {name for terms in model.spec.conditions.values() for name, _ in terms}
-    if paths := model.sampling.get("paths"):
-        # A hint need not mention the selector or every signal read on
-        # the other path. Obtain these from the real pre-edge waveform.
+    # A hint need not mention every selector or signal read by the bench.
+    if guarded := model.sampling.get("guarded"):
+        calls = guarded["calls"]
+        for call in calls:
+            names.update(call["if_true"])
+    elif paths := model.sampling.get("paths"):
         names.update(paths["if_true"])
-        for arm in ("then", "else"):
-            if call := paths[arm]:
-                for condition in call["conditions"].values():
-                    names.update(condition)
+        calls = [paths[arm] for arm in ("then", "else") if paths[arm]]
+    else:
+        calls = []
+    for call in calls:
+        for condition in call["conditions"].values():
+            names.update(condition)
     if include_inputs:
         names.update(widths)
     for name in sorted(names):
@@ -261,7 +280,18 @@ def _active(model: Model, values: dict[str, str | None], sample: int) -> set[str
     spec = model.spec
     known = {name: int(bits, 2) for name, bits in values.items() if bits and not set(bits) - {"0", "1"}}
     hits = {key for key, terms in spec.conditions.items() if all(known.get(n) == b for n, b in terms)}
-    if paths := model.sampling.get("paths"):
+    if guarded := model.sampling.get("guarded"):
+        for i, call in enumerate(guarded["calls"]):
+            (signal, wanted), = call["if_true"].items()
+            taken = known.get(signal) == wanted
+            for key, terms in call["conditions"].items():
+                actual = taken and all(known.get(n) == b for n, b in terms.items())
+                if (key in hits) != actual:
+                    action = "実行" if taken else "省略"
+                    raise _failure(f"サンプル {sample} の call_{i}（{action}）で {key} の採取条件が異なります"
+                                   f"（計画 {int(key in hits)}、展開した回路 {int(actual)}）",
+                                   "REACH_TIME_MISMATCH")
+    elif paths := model.sampling.get("paths"):
         # Counts alone cannot detect a missed hit followed by a spurious
         # one. Evaluate the actual call selected on this edge. An unknown
         # selector takes the else branch, including for a negated guard.

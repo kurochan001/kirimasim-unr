@@ -6,7 +6,8 @@ an if before the clock write. Only compare a predicate across alternatives
 when both paths call sample with the same predicate. Separately recognize
 a low-initialized clock with one high/low pulse around the active site.
 Several distinct handles may each receive one call in an uninterrupted
-sequence or around a single branch. Resolve them by construction site and flow.
+sequence, around a single branch, or under successive independent guards.
+Resolve them by construction site and flow.
 For two calls on the same handle, require matching predicates and a
 separate line counter for each call and clock write.
 Keep the waveform and real counter checks even for a successful match.
@@ -394,6 +395,28 @@ def _group_paths(design: dict, ports: dict[int, str], blocks: list, calls: dict,
     return paths, begin, high
 
 
+def _guarded_calls(design: dict, ports: dict[int, str], blocks: list, calls: dict, visited: set[int],
+                   branches: list[int]) -> tuple[list, int, int]:
+    """Each if executes one call or bypasses it, then rejoins before the next test."""
+    guarded = {}
+    for branch in branches:
+        test, yes, no = _branch(design, ports, blocks[branch])
+        end, call = calls.pop(yes)
+        # Both arms must jump directly to the same continuation. In particular,
+        # neither may change the next selector, delay the clock or call again.
+        region = {branch, end, no}
+        _require(len(region) == 3 and not visited.intersection(region))
+        visited.update(region)
+        join = _jump(blocks, end)
+        _require(_jump(blocks, no) == join)
+        guarded[branch] = join, {**test, **call}
+    _require(not calls)
+    begin, = guarded.keys() - {join for join, _ in guarded.values()}
+    ordered, high = _chain(guarded, begin)
+    _require(not guarded and high not in visited)
+    return ordered, begin, high
+
+
 def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, selected: dict) -> dict:
     """Require one static call site per distinct handle in a single process."""
     body, = {instance[1] for instance in groups}
@@ -412,7 +435,9 @@ def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, 
     branches = [i for i, block in enumerate(blocks) if i not in visited and block["instrs"]
                 and block["instrs"][-1]["op"] == "br.if"
                 and any(a[""] == "block" and a["id"] in calls for a in block["instrs"][-1]["operands"])]
-    if branches:
+    if len(branches) > 1:
+        ordered, begin, high = _guarded_calls(design, ports, blocks, calls, visited, branches)
+    elif branches:
         branch, = branches
         paths, begin, high = _group_paths(design, ports, blocks, calls, visited, branch)
     else:
@@ -421,11 +446,44 @@ def _group_calls(design: dict, ports: dict[int, str], clock: str, groups: dict, 
         _require(not calls and high not in visited)
     position, pulse = _clock_after(design, ports, clock, body, blocks, begin, visited, high)
     _require(pulse["status"] == "CHECKED")
+    if len(branches) > 1:
+        return {"status": "UNAVAILABLE", "message": "独立した分岐ごとに採取を記録しました",
+                "guarded": {"calls": ordered, "clock_write": position, "pulse": pulse}}
     if branches:
         return {"status": "UNAVAILABLE", "message": "複数のインスタンスの採取を分岐ごとに記録しました",
                 "paths": {**paths, "clock_write": position, "pulse": pulse}}
     return {"status": "UNAVAILABLE", "message": "複数のインスタンスの連続した採取を呼び出し順に記録しました",
             "sequence": {"status": "CHECKED", "calls": ordered, "clock_write": position, "pulse": pulse}}
+
+
+def _multiple_selectors(blocks: list) -> bool:
+    """Detect separate selectors even if a write or delay prevents site validation.
+
+    This weaker check can only veto the single-call fallback. Count selectors,
+    not arms, so an if/else guarding two calls is still one selector.
+    """
+    active = {i for i, block in enumerate(blocks) for x in block["instrs"]
+              if x["op"] == "syscall" and x["operands"][0].get("text") == "$coverage.active"}
+    selectors = set()
+    for i, block in enumerate(blocks):
+        branch = block["instrs"][-1]
+        if branch["op"] != "br.if" or i in active:
+            continue
+        for arm in branch["operands"]:
+            if arm[""] != "block":
+                continue
+            target = arm["id"]
+            seen = set()
+            while target not in seen:
+                if target in active:
+                    selectors.add(i)
+                    break
+                seen.add(target)
+                end = blocks[target]["instrs"][-1]
+                if end["op"] != "wait.delay":
+                    break
+                target = end["operands"][1]["id"]
+    return len(selectors) > 1
 
 
 def _line_sites(design: dict, owner: dict, sampling: dict) -> dict:
@@ -491,15 +549,27 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
         if len(groups) == 1:
             result = _read(design, ports, prep.plan.clock, instance, groups[instance], selected[instance])
         else:
-            result = _group_calls(design, ports, prep.plan.clock, groups, selected)
+            try:
+                result = _group_calls(design, ports, prep.plan.clock, groups, selected)
+            except UNSUPPORTED:
+                owner, = {group[1] for group in groups}
+                if not _multiple_selectors(design["processes"][owner]["blocks"]):
+                    raise
+                return {"status": "UNAVAILABLE", "message": "各分岐の採取からクロック代入までの順序を確認できません",
+                        "guarded": {"status": "UNAVAILABLE"}}
     except UNSUPPORTED:
         return {"status": "UNAVAILABLE", "message": "直結ポートの採取条件と、単一の採取箇所の直後のクロック代入を確認できません"}
     paths = result.get("paths")
     repeated = result.get("repeated")
+    guarded = result.get("guarded")
     if "sequence" in result:
         calls = result["sequence"]["calls"]
     elif repeated:
         calls = repeated["calls"]
+    elif guarded:
+        # Each predicate only applies when its own guard is true. Compare
+        # the executed calls with the plan on each measured edge.
+        calls = []
     elif paths:
         calls = [{"conditions": {key: paths["then"]["conditions"][key] for key in paths["common"]}}]
     else:
@@ -511,9 +581,8 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
                 difference = _condition_difference(planned, condition)
                 raise InputError(prep.plan.display, f"bin_search.conditions.{key}",
                                  f"展開した採取条件と一致しません。{difference}")
-    # Keep the two sites with the evidence for the repeated handle. They
-    # cannot establish the original single-call contract independently.
-    site = repeated or result
+    # Repeated or independently guarded sites require individual counters.
+    site = repeated or guarded or result
     if "line" in prep.run.code_kinds:
         try:
             site["line_sites"] = _line_sites(design, design["processes"][instance[1]], site)
@@ -523,4 +592,6 @@ def check(design: dict, prep: Prepared, spec: BinSearch, groups: dict) -> dict:
     if repeated:
         verified = repeated["same_predicates"] and repeated.get("line_sites")
         repeated["status"] = "CHECKED" if verified else "UNAVAILABLE"
+    if guarded:
+        guarded["status"] = "CHECKED" if guarded.get("line_sites") else "UNAVAILABLE"
     return result

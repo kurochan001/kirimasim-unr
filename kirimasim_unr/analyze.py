@@ -422,7 +422,7 @@ def run_analyze(plan_text: str, out_text: str, argv: list[str], executables: Exe
                     for point in targets:
                         outcomes[point.target.id] = _outcome(
                             "UNSUPPORTED", "SAMPLE_COUNT_UNCONFIRMED", EXIT_UNDECIDED,
-                            "同一インスタンスの2回の採取条件と各行の実測を確認できません")
+                            "複数の採取箇所の条件と各行の実測を確認できません")
                     targets = []
         except BaseException:
             if rerun:
@@ -566,12 +566,13 @@ def _bin_baseline(model: binsearch.Model, simulator: Path, rerun: baseline.Basel
         except InputError as error:
             raise InputError("基準再実行", None, str(error)) from None
         sampling = catalog.get("sampling", {})
-        if repeated := sampling.get("repeated"):
-            if repeated["status"] != "CHECKED":
-                # A known second visit rules out a single-call fallback, even
-                # when no edge in the baseline exercises the selected bins.
-                rerun.record["bin_search"] = {"status": "UNAVAILABLE", "catalog": catalog}
-                return None
+        sites = sampling.get("repeated") or sampling.get("guarded")
+        if sites and sites["status"] != "CHECKED":
+            # Neither repeated visits nor independent selectors can use a
+            # single-call fallback, even when the baseline has zero edges.
+            rerun.record["bin_search"] = {"status": "UNAVAILABLE", "catalog": catalog}
+            return None
+        if sampling.get("repeated"):
             model = binsearch.build(model.prep, text, targets, sampling=sampling)
         else:
             model = replace(model, sampling=sampling)
